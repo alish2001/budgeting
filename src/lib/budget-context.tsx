@@ -19,7 +19,9 @@ import {
   BudgetPlan,
   BudgetPlanSettings,
   CategoryKind,
+  DebtDetails,
   IncomeItem,
+  PayDetails,
   SavedBudget,
   SerializedBudgetV4,
   SpecialSelectionId,
@@ -56,6 +58,7 @@ import {
   normalizeSerializedBudget,
 } from "@/lib/budget-normalize";
 import { isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
+import { syncPay, withSavingsCategory } from "@/lib/pay";
 import { formatMoney } from "@/lib/utils";
 
 // v3 storage keys
@@ -114,6 +117,11 @@ type BudgetAction =
   | { type: "ADD_INCOME_ITEM"; item: IncomeItem }
   | { type: "UPDATE_INCOME_ITEM"; id: string; label: string; amount: number; coalesceKey?: string }
   | { type: "REMOVE_INCOME_ITEM"; id: string }
+  /** Adds the salary, or replaces the income item with the same id. */
+  | { type: "SET_SALARY"; id: string; label: string; pay: PayDetails }
+  /** Adds the payment with its debt, or updates the item with the same id. */
+  | { type: "SET_DEBT"; item: BudgetLineItem & { debt: DebtDetails } }
+  | { type: "REMOVE_DEBT"; id: string }
   | { type: "ADD_CATEGORY"; category: BudgetCategory }
   | { type: "RENAME_CATEGORY"; categoryId: string; name: string }
   | { type: "UPDATE_CATEGORY_TARGET"; categoryId: string; targetPercentage: number }
@@ -455,7 +463,7 @@ function withPlan(
   state: BudgetStoreState,
   updater: (plan: BudgetPlan) => BudgetPlan,
 ): BudgetStoreState {
-  const updated = updater(state.currentPlan);
+  const updated = syncPay(updater(state.currentPlan));
   if (updated === state.currentPlan) return state;
   return {
     ...state,
@@ -493,6 +501,41 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
       return withPlan(state, (plan) => ({
         ...plan,
         incomeItems: plan.incomeItems.filter((item) => item.id !== action.id),
+      }));
+
+    case "SET_SALARY":
+      return withPlan(state, (plan) => {
+        const existing = plan.incomeItems.find((item) => item.id === action.id);
+        const salary: IncomeItem = {
+          id: action.id,
+          label: action.label,
+          amount: 0, // filled in by syncPay
+          sortOrder: existing?.sortOrder ?? nextIncomeSortOrder(plan),
+          pay: action.pay,
+        };
+        const incomeItems = existing
+          ? plan.incomeItems.map((item) => (item.id === action.id ? salary : item))
+          : [...plan.incomeItems, salary];
+        const updated = { ...plan, incomeItems };
+        return action.pay.ownRrspPercent + action.pay.employerRrspPercent > 0
+          ? withSavingsCategory(updated)
+          : updated;
+      });
+
+    case "SET_DEBT":
+      return withPlan(state, (plan) => ({
+        ...plan,
+        budgetItems: plan.budgetItems.some((item) => item.id === action.item.id)
+          ? plan.budgetItems.map((item) => (item.id === action.item.id ? action.item : item))
+          : [...plan.budgetItems, action.item],
+      }));
+
+    case "REMOVE_DEBT":
+      return withPlan(state, (plan) => ({
+        ...plan,
+        budgetItems: plan.budgetItems.map((item) =>
+          item.id === action.id ? { ...item, debt: undefined } : item,
+        ),
       }));
 
     case "ADD_CATEGORY":
@@ -657,10 +700,23 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
       }));
 
     case "REMOVE_BUDGET_ITEM":
-      return withPlan(state, (plan) => ({
-        ...plan,
-        budgetItems: plan.budgetItems.filter((item) => item.id !== action.id),
-      }));
+      return withPlan(state, (plan) => {
+        // An RRSP line comes from a salary: removing it stops the contribution.
+        const fromPay = plan.budgetItems.find((item) => item.id === action.id)?.fromPay;
+        const stopped =
+          fromPay?.part === "own" ? { ownRrspPercent: 0 } : { employerRrspPercent: 0 };
+        return {
+          ...plan,
+          incomeItems: fromPay
+            ? plan.incomeItems.map((item) =>
+                item.id === fromPay.incomeId && item.pay
+                  ? { ...item, pay: { ...item.pay, ...stopped } }
+                  : item,
+              )
+            : plan.incomeItems,
+          budgetItems: plan.budgetItems.filter((item) => item.id !== action.id),
+        };
+      });
 
     case "MOVE_BUDGET_ITEM":
       return withPlan(state, (plan) => {
@@ -766,7 +822,7 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
       plan.settings = state.currentPlan.settings;
       return {
         ...state,
-        currentPlan: plan,
+        currentPlan: syncPay(plan),
         revision: state.revision + 1,
       };
     }
@@ -848,6 +904,16 @@ function describeAction(
     case "UPDATE_INCOME_ITEM":
     case "UPDATE_BUDGET_ITEM":
       return quiet(`Changed ${itemLabel(action.id)}`);
+    case "SET_SALARY":
+      return quiet(
+        `${plan.incomeItems.some((item) => item.id === action.id) ? "Changed" : "Added"} ${action.label}`,
+      );
+    case "SET_DEBT":
+      return quiet(
+        `${plan.budgetItems.some((item) => item.id === action.item.id) ? "Changed" : "Added"} ${action.item.label}`,
+      );
+    case "REMOVE_DEBT":
+      return loud(`Stopped tracking what’s owed on ${itemLabel(action.id)}`);
     case "REMOVE_INCOME_ITEM":
     case "REMOVE_BUDGET_ITEM":
       return loud(`Removed ${itemLabel(action.id)}`);
@@ -991,6 +1057,12 @@ interface BudgetContextType {
     coalesceKey?: string,
   ) => void;
   removeIncomeItem: (id: string) => void;
+  /** Add a salary entered before tax, or turn the income item `id` into one. */
+  setSalary: (id: string | null, label: string, pay: PayDetails) => void;
+  /** Track what's owed on a new payment, or on the budget item `id`. */
+  setDebt: (id: string | null, payment: DebtPayment) => void;
+  /** Forget what's owed but keep the payment. */
+  removeDebt: (id: string) => void;
 
   // categories
   addCategory: (
@@ -1062,6 +1134,15 @@ interface BudgetContextType {
   renameSavedBudget: (id: string, newName: string) => SavedBudget | null;
   deleteSavedBudget: (id: string) => boolean;
   getSavedBudgetById: (id: string) => SavedBudget | null;
+}
+
+export interface DebtPayment {
+  label: string;
+  /** Monthly payment. */
+  amount: number;
+  debt: DebtDetails;
+  /** Where a new payment goes. Ignored for one already in the plan. */
+  categoryId: string | null;
 }
 
 const BudgetContext = createContext<BudgetContextType | undefined>(undefined);
@@ -1323,6 +1404,34 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     dispatch({ type: "REMOVE_INCOME_ITEM", id });
   }, []);
 
+  const setSalary = useCallback((id: string | null, label: string, pay: PayDetails) => {
+    dispatch({ type: "SET_SALARY", id: id ?? createId(), label, pay });
+  }, []);
+
+  const setDebt = useCallback(
+    (
+      id: string | null,
+      { categoryId, ...payment }: DebtPayment,
+    ) => {
+      const plan = latestStoreStateRef.current.currentPlan;
+      const existing = plan.budgetItems.find((item) => item.id === id);
+      dispatch({
+        type: "SET_DEBT",
+        item: {
+          ...(existing ?? {
+            id: createId(),
+            categoryId,
+            sortOrder: nextItemSortOrder(plan, categoryId),
+          }),
+          ...payment,
+        },
+      });
+    },
+    [],
+  );
+
+  const removeDebt = useCallback((id: string) => dispatch({ type: "REMOVE_DEBT", id }), []);
+
   // --- categories ---
   const addCategory = useCallback(
     (
@@ -1524,7 +1633,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       name: budgetName,
       createdAt: now,
       lastModifiedAt: now,
-      data: serializePlan(current),
+      data: serializePlan(current, { includePrivate: true }),
     };
     dispatch({ type: "SAVE_CURRENT_BUDGET", budget, budgetName });
     return budget;
@@ -1590,6 +1699,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         addIncomeItem,
         updateIncomeItem,
         removeIncomeItem,
+        setSalary,
+        setDebt,
+        removeDebt,
         addCategory,
         renameCategory,
         deleteCategory,

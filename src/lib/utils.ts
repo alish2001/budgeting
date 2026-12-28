@@ -43,6 +43,14 @@ export function formatCompactMoney(amount: number): string {
   return compactCurrencyFormatter.format(amount);
 }
 
+/** "March 2030", counted in months from now. */
+export function formatMonth(monthsFromNow: number): string {
+  const now = new Date();
+  return new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(
+    new Date(now.getFullYear(), now.getMonth() + monthsFromNow, 1),
+  );
+}
+
 export function formatPercent(value: number): string {
   if (value > 0 && value < 1) return "<1%";
   return `${Math.round(value)}%`;

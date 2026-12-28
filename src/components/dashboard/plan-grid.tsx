@@ -24,6 +24,8 @@ import {
 } from "@dnd-kit/sortable";
 import { Plus } from "lucide-react";
 import { CategorySection, InlineField } from "@/components/dashboard/category-section";
+import { DebtSection } from "@/components/dashboard/debt-section";
+import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import {
   EditingProvider,
   LedgerRow,
@@ -177,7 +179,9 @@ export function PlanGrid({ highlightedId }: { highlightedId: string | null }) {
 
   const showUnassigned = unassigned.length > 0 || activeItem !== null;
   const showPromoteZone = activeCategory?.parentCategoryId != null;
-  const cells = 1 + categories.length + (showUnassigned ? 1 : 0) + (showPromoteZone ? 1 : 0);
+  const hasDebts = state.budgetItems.some((item) => item.debt);
+  const cells =
+    1 + categories.length + (hasDebts ? 1 : 0) + (showUnassigned ? 1 : 0) + (showPromoteZone ? 1 : 0);
 
   return (
     <EditingProvider value={editing}>
@@ -213,8 +217,9 @@ export function PlanGrid({ highlightedId }: { highlightedId: string | null }) {
             </motion.div>
           ))}
           {showUnassigned && <UnassignedSection />}
+          {hasDebts && <DebtSection />}
           {showPromoteZone && <PromoteZone />}
-          <AddCategory isWide={cells % 2 === 0} />
+          <AddCategory isWide={cells % 2 === 0} offersDebt={!hasDebts} />
         </div>
 
         <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }}>
@@ -266,6 +271,7 @@ function SectionHeading({ name, color, total }: { name: string; color: string; t
 
 function IncomeSection() {
   const { state, getTotalIncome, addIncomeItem } = useBudget();
+  const { openPay } = useDetailDialogs();
   const { designLanguage } = useDesignLanguage();
   const period = usePeriod();
   const items = getSortedIncomeItems(state);
@@ -290,7 +296,15 @@ function IncomeSection() {
         onAdd={addIncomeItem}
       />
       <p className="px-2.5 pt-2 text-xs text-muted-foreground">
-        Use take-home pay, after tax. Amounts are monthly; add /yr, /wk or biweekly to convert.
+        Use take-home pay, or{" "}
+        <button
+          type="button"
+          onClick={() => openPay()}
+          className="rounded-sm font-medium text-foreground underline decoration-border underline-offset-4 outline-none transition-colors hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2"
+        >
+          work it out from a salary before tax
+        </button>
+        . Amounts are monthly; add /yr, /wk or biweekly to convert.
       </p>
     </section>
   );
@@ -357,7 +371,8 @@ function PromoteZone() {
   );
 }
 
-function AddCategory({ isWide }: { isWide: boolean }) {
+function AddCategory({ isWide, offersDebt }: { isWide: boolean; offersDebt: boolean }) {
+  const { openDebt } = useDetailDialogs();
   const { addCategory } = useBudget();
   const [isAdding, setIsAdding] = useState(false);
   const [addedId, setAddedId] = useState<string | null>(null);
@@ -389,6 +404,16 @@ function AddCategory({ isWide }: { isWide: boolean }) {
         >
           <Plus className="size-4" aria-hidden="true" />
           Add category
+        </button>
+      )}
+      {!isAdding && offersDebt && (
+        <button
+          type="button"
+          onClick={() => openDebt()}
+          className="flex h-11 items-center gap-2.5 rounded-lg px-2.5 text-sm text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Plus className="size-4" aria-hidden="true" />
+          Add debt
         </button>
       )}
     </div>

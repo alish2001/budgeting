@@ -1,7 +1,9 @@
 "use client";
 
 import { AddDialog } from "@/components/dashboard/add-dialog";
+import { DebtDialog } from "@/components/dashboard/debt-dialog";
 import { ImportDialog } from "@/components/dashboard/import-dialog";
+import { PayDialog } from "@/components/dashboard/pay-dialog";
 import { PlansDialog } from "@/components/dashboard/plans-dialog";
 import { ShareDialog } from "@/components/dashboard/share-dialog";
 import { ShortcutsDialog } from "@/components/dashboard/shortcuts-dialog";
@@ -12,6 +14,8 @@ import { CommandPalette } from "@/components/command-palette";
 
 interface DashboardOverlaysProps {
   dialog: DashboardDialog | null;
+  /** What the pay or debt dialog is about; null adds something new. */
+  detailId: string | null;
   onDialogChange: (dialog: DashboardDialog | null) => void;
   isTouring: boolean;
   onStartTour: () => void;
@@ -21,6 +25,7 @@ interface DashboardOverlaysProps {
 /** Everything that opens on top of the dashboard. Loaded after the first paint. */
 export function DashboardOverlays({
   dialog,
+  detailId,
   onDialogChange,
   isTouring,
   onStartTour,
@@ -35,6 +40,8 @@ export function DashboardOverlays({
     <>
       <CommandPalette onOpen={onDialogChange} onStartTour={onStartTour} />
       <AddDialog {...dialogProps("add")} />
+      <PayDialog {...dialogProps("pay")} incomeId={detailId} />
+      <DebtDialog {...dialogProps("debt")} itemId={detailId} />
       <ShareDialog {...dialogProps("share")} />
       <ImportDialog {...dialogProps("import")} />
       <PlansDialog {...dialogProps("plans")} />
