@@ -1,11 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
 import { clearAppStorage, goToDashboardWithData } from "./helpers";
-import pako from "pako";
+import { deflate } from "pako";
 
 // Build a v2-style share code in Node (pako runs fine in the test process)
 function buildV2ShareCode(payload: object): string {
   const json = JSON.stringify(payload);
-  const compressed = pako.deflate(json);
+  const compressed = deflate(json);
   return Buffer.from(compressed)
     .toString("base64")
     .replace(/\+/g, "-")

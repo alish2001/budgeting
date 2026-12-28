@@ -339,3 +339,53 @@ html.dark[data-design-language="delight"] {
     color: var(--muted-foreground);
   }
 }
+
+/* The outline shown while the app loads. The attributes come from boot-script.ts. */
+html[data-boot="plan"] .boot-shell [data-boot-in]:not([data-boot-in~="plan"]),
+html[data-boot="empty"] .boot-shell [data-boot-in]:not([data-boot-in~="empty"]),
+html[data-boot="flow"] .boot-shell [data-boot-in]:not([data-boot-in~="flow"]),
+html[data-boot="future"] .boot-shell [data-boot-in]:not([data-boot-in~="future"]),
+html[data-boot="bare"] .boot-shell [data-boot-in]:not([data-boot-in~="bare"]),
+html[data-boot="shared"] .boot-shell [data-boot-in]:not([data-boot-in~="shared"]) {
+  display: none;
+}
+
+/* On a first visit, fonts would hold up the app's own scripts. Later they are cached. */
+html:not([data-returning]) .boot-shell {
+  --font-sans: system-ui, sans-serif;
+  --font-serif: Georgia, "Times New Roman", serif;
+  font-family: var(--font-sans);
+}
+
+html:not([data-sample]) .boot-sample,
+html[data-boot="shared"] .boot-sample {
+  display: none;
+}
+
+/* On a phone, a plan's own name takes the place of the wordmark. */
+.boot-plan-name {
+  display: none;
+}
+
+@media (width < 40rem) {
+  html:is([data-boot="plan"], [data-boot="future"]) .boot-wordmark {
+    display: none;
+  }
+
+  html:is([data-boot="plan"], [data-boot="future"]) .boot-plan-name {
+    display: block;
+  }
+}
+
+html[data-view="plan"] [data-boot-option="view-plan"],
+html[data-view="flow"] [data-boot-option="view-flow"],
+html[data-view="future"] [data-boot-option="view-future"],
+html:not([data-period="year"]) [data-boot-option="period-month"],
+html[data-period="year"] [data-boot-option="period-year"] {
+  background: var(--boot-thumb, var(--card));
+  color: var(--foreground);
+}
+
+html.dark .boot-shell {
+  --boot-thumb: var(--accent);
+}

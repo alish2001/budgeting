@@ -1,3 +1,6 @@
+// Here rather than in budget-context.tsx so that server code can read it too.
+export const CURRENT_PLAN_STORAGE_KEY = "oversight-current-plan-v3";
+
 /**
  * Generate a human-readable auto name for a budget.
  */

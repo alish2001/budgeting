@@ -26,14 +26,14 @@ The application provides real-time visualization, income tracking, and detailed 
 
 ### Core Framework & Runtime
 
-- **Next.js 16.1.0** (App Router, Turbopack)
-- **React 19.2.3** with React DOM 19.2.3
-- **Bun 1.3.5** (Runtime & Package Manager)
-- **TypeScript 5.9.3**
+- **Next.js 16.5.3** (App Router, Turbopack)
+- **React 19.3.1** with React DOM 19.3.1
+- **Bun 1.5.0** (Runtime & Package Manager)
+- **TypeScript 6.0.3**
 
 ### Styling & UI
 
-- **Tailwind CSS v4.1.18** (with PostCSS)
+- **Tailwind CSS v4.3.5** (with PostCSS)
 - **ShadCN/UI** (New York style) - Component library
 - **Radix UI** - Accessible primitives:
   - `@radix-ui/react-dialog`
@@ -42,8 +42,8 @@ The application provides real-time visualization, income tracking, and detailed 
   - `@radix-ui/react-slider`
   - `@radix-ui/react-slot`
   - `@radix-ui/react-visually-hidden`
-- **Framer Motion 12.23.26** - Animations
-- **Lucide React 0.562.0** - Icons
+- **Framer Motion 15.0.3** - Animations
+- **Lucide React 1.96.0** - Icons
 
 ### Data Visualization
 
@@ -65,20 +65,20 @@ The application provides real-time visualization, income tracking, and detailed 
 ### Utilities
 
 - **clsx 2.1.1** - Conditional classnames
-- **tailwind-merge 3.4.0** - Tailwind class merging
+- **tailwind-merge 3.7.3** - Tailwind class merging
 - **class-variance-authority 0.7.1** - Component variants
-- **pako 2.1.0** - Gzip compression for budget sharing
+- **pako 3.0.3** - Gzip compression for budget sharing
 
 ### Development Tools
 
-- **ESLint 9.39.2** with `eslint-config-next`
-- **tw-animate-css 1.4.0** - Tailwind animations
+- **ESLint 9.39.5** with `eslint-config-next`
+- **tw-animate-css 1.5.0** - Tailwind animations
 
 ### Deployment & Monitoring
 
 - **Vercel** (configured in `vercel.json`)
-- **Vercel Analytics 1.6.1** - Web analytics tracking
-- **Vercel Speed Insights 1.3.1** - Performance monitoring
+- **Vercel Analytics 2.0.1** - Web analytics tracking
+- **Vercel Speed Insights 2.1.1** - Performance monitoring
 
 ## 📁 Project Structure
 
@@ -106,6 +106,7 @@ budgeting/
 │   │   │   ├── toaster.tsx        # Notices with Undo, storage-failure warning
 │   │   │   └── money.tsx, segmented.tsx
 │   │   ├── command-palette/       # Cmd/Ctrl+K (dashboard only)
+│   │   ├── boot-shell.tsx         # Outline sent with the page, shown until the app loads
 │   │   ├── telemetry.tsx          # Analytics with shared plans stripped from URLs
 │   │   └── theme-provider.tsx
 │   ├── lib/
@@ -117,6 +118,7 @@ budgeting/
 │   │   ├── projection.ts          # Net worth maths
 │   │   ├── plan-summary.ts        # Headline figures and the shareable text
 │   │   ├── flow-layout.ts         # Geometry for the flow diagram
+│   │   ├── boot-script.ts         # Pre-paint guess at which screen is opening
 │   │   ├── url-state.ts           # ?view=, ?per=, #budget=
 │   │   ├── use-tweened.ts, use-visible-area.ts # The latter: what an on-screen keyboard leaves visible
 │   │   ├── design-language*.ts(x), tour-storage.ts, sample-plan.ts, budget-storage.ts, utils.ts
@@ -124,7 +126,7 @@ budgeting/
 │   └── types/budget.ts
 ├── tests/e2e/                     # Playwright
 ├── public/                        # Static assets
-├── .nvmrc                         # Node version (24.12.0)
+├── .nvmrc                         # Node version (24.24.0)
 ├── components.json                 # ShadCN configuration
 ├── next.config.ts                  # Next.js configuration
 ├── package.json                    # Dependencies & scripts
@@ -138,7 +140,8 @@ budgeting/
 
 ### `package.json`
 
-- **Package Manager**: Bun 1.3.5 (enforced)
+- **Package Manager**: Bun 1.5.0 (enforced), text lockfile (`bun.lock`)
+- **Updating**: `bun outdated`, `bun audit`. TypeScript stays on 6.0 and ESLint on 9 until `eslint-config-next` and its plugins support newer ones. ShadCN’s CLI isn’t installed; run it with `bunx shadcn`
 - **Scripts**:
   - `bun dev` - Development server (Turbopack)
   - `bun run build` - Production build
@@ -179,15 +182,15 @@ budgeting/
 
 ### `.nvmrc`
 
-- **Node Version**: 24.12.0
+- **Node Version**: 24.24.0
 - **Note**: Use `nvm use` before running commands if using nvm
 
 ## 🚀 Development Environment Setup
 
 ### Prerequisites
 
-1. **Bun** v1.3.5+ ([Installation Guide](https://bun.sh))
-2. **Node.js** v24.12.0+ (or use nvm: `nvm use`)
+1. **Bun** v1.5.0+ ([Installation Guide](https://bun.sh))
+2. **Node.js** v24.24.0+ (or use nvm: `nvm use`)
 3. **Git** (for version control)
 
 ### Initial Setup
@@ -315,6 +318,7 @@ The application uses a dedicated context for UI design language selection:
 
 - **Targets are optional.** Check `areTargetsShown(plan)` before showing anything about them; setting one turns them on.
 - **Undo instead of confirm.** Plan edits go through the reducer and are undoable, so they need no confirmation. Pass a `coalesceKey` when one gesture makes many edits (dragging a slider, typing an amount) so it undoes as one step.
+- **Dialogs, the palette and the tour load after the first paint**, through `dashboard-overlays.tsx` and `loadLater`. Add new ones there, not to `dashboard.tsx`.
 - **Dialogs stay above the keyboard.** `DialogContent` sizes itself to the visible area and sets `data-keyboard="open"`, so a dialog can drop what it doesn’t need. Test with about 265px of height (a folding phone).
 - **Adding a tour step**: put `data-tour="name"` on the element and add an entry to `STEPS` in `tour.tsx`.
 - **Only one row is open at a time**, tracked by `EditingProvider` in `ledger-row.tsx`.
@@ -379,7 +383,7 @@ The sharing system uses compression and URL-safe encoding:
 
 ### Animation System
 
-**Library**: Framer Motion 12.23.26
+**Library**: Framer Motion 15.0.3
 
 **Performance Optimizations**:
 
@@ -402,9 +406,9 @@ The sharing system uses compression and URL-safe encoding:
 
 **Hydration Strategy**:
 
-1. Server renders with empty initial state
-2. Client hydrates and loads v3 keys (or migrates v2) from localStorage
-3. Parsed values are normalized/validated before dispatching hydrate action
+1. The page is prerendered with `BootShell`, an outline of the first screen. An inline script (`boot-script.ts`) reads the URL and localStorage before paint and sets `data-boot`, `data-view`, `data-period`, `data-sample` and `data-returning` on `<html>`; CSS in `globals.css` picks the parts to show
+2. Once hydrated, `BudgetProvider` mounts and reads v3 keys (or migrates v2) while creating its first state, so an empty plan never flashes up. Don't move that read into an effect
+3. Parsed values are normalized/validated on the way in
 4. Subsequent in-memory changes persist via debounced writes
 5. Pending writes flush on `visibilitychange`/`beforeunload` and when the provider unmounts
 6. Cross-tab `storage` events reconcile by revision (last write wins)
@@ -425,6 +429,8 @@ The sharing system uses compression and URL-safe encoding:
 **URL Sharing**:
 - `/#budget=<code>` opens `SharedPlanView`; nothing is stored until "Make a copy", which saves the current plan first
 - Links made before the fragment change (`?budget=`) still work
+
+**When the hero, top bar or shared view changes size, change `boot-shell.tsx` to match.** `tests/e2e/boot-shell.spec.ts` compares the two. The shell is only an outline: never put amounts or controls in it.
 
 **Important**: Always check `isHydrated` before rendering components that depend on localStorage.
 
@@ -493,7 +499,7 @@ Look for `transition={{ duration: X }}` in components:
 ### Hydration Mismatches
 
 - **Solution**: Always use `isHydrated` check before rendering localStorage-dependent UI
-- **Pattern**: `if (!isHydrated) return null;` or render placeholder
+- **Pattern**: render a placeholder the size of the real thing (`BootShell` does this for the whole page)
 
 ### Performance
 

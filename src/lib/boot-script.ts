@@ -1,0 +1,33 @@
+import { CURRENT_PLAN_STORAGE_KEY } from "@/lib/budget-storage";
+import { SAMPLE_PLAN } from "@/lib/sample-plan";
+
+/**
+ * Runs before anything is painted, so that `BootShell` can outline the screen
+ * that is about to appear. It ships as text inside the page, so it can't call
+ * the app's own code. A wrong guess only affects the outline.
+ */
+export const BOOT_SCRIPT = `(() => {
+  const root = document.documentElement;
+  let boot = "empty";
+  let view = "plan";
+  try {
+    const query = new URLSearchParams(location.search);
+    const asked = query.get("view");
+    if (asked === "flow" || asked === "future") view = asked;
+    root.dataset.period = query.get("per") === "year" ? "year" : "month";
+    let hasPlan = false;
+    const stored = localStorage.getItem("${CURRENT_PLAN_STORAGE_KEY}");
+    if (stored) {
+      root.dataset.returning = "";
+      const plan = JSON.parse(stored).currentPlan;
+      hasPlan = plan.incomeItems.length + plan.budgetItems.length > 0;
+      if (hasPlan && plan.name === ${JSON.stringify(SAMPLE_PLAN.name)}) root.dataset.sample = "";
+    }
+    if (query.has("budget") || new URLSearchParams(location.hash.slice(1)).has("budget")) boot = "shared";
+    else if (view === "flow") boot = "flow";
+    else if (view === "future") boot = hasPlan ? "future" : "bare";
+    else if (hasPlan) boot = "plan";
+  } catch {}
+  root.dataset.boot = boot;
+  root.dataset.view = view;
+})();`;

@@ -130,6 +130,23 @@ test.describe("trust", () => {
   });
 });
 
+test("dialogs still open after their download fails once", async ({ page }) => {
+  const html = await (await page.request.get("/")).text();
+  const failed = new Set<string>();
+  await page.route("**/_next/static/**/*.js", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    // Scripts missing from the page itself are the ones loaded later
+    if (html.includes(path) || failed.has(path)) return route.continue();
+    failed.add(path);
+    return route.abort();
+  });
+  await page.reload();
+  await expect(headline(page)).toHaveText("$2,000");
+  await page.keyboard.press("n");
+  await expect(page.getByRole("dialog")).toBeVisible({ timeout: 15000 });
+  expect(failed.size).toBeGreaterThan(0);
+});
+
 test.describe("phone", () => {
   test.use({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
 
@@ -148,7 +165,8 @@ test.describe("phone", () => {
       await expect(headline(page)).toBeVisible();
       const overflow = await page.evaluate(
         // Not innerWidth: phones zoom out to fit content that overflows
-        () => document.documentElement.scrollWidth - screen.width,
+        (width) => document.documentElement.scrollWidth - width,
+        page.viewportSize()!.width,
       );
       expect(overflow).toBe(0);
     }

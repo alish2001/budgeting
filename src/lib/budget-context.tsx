@@ -46,7 +46,7 @@ import {
   serializedV2ToV3,
   wouldCreateCycle,
 } from "@/lib/budget-plan";
-import { generateBudgetName } from "@/lib/budget-storage";
+import { CURRENT_PLAN_STORAGE_KEY, generateBudgetName } from "@/lib/budget-storage";
 import {
   isRecord,
   normalizeAmount,
@@ -59,7 +59,6 @@ import { isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
 import { formatMoney } from "@/lib/utils";
 
 // v3 storage keys
-export const CURRENT_PLAN_STORAGE_KEY = "oversight-current-plan-v3";
 export const SAVED_PLANS_STORAGE_KEY = "oversight-saved-plans-v3";
 export const APP_STATE_META_STORAGE_KEY = "oversight-app-meta-v3";
 
@@ -1068,13 +1067,15 @@ interface BudgetContextType {
 const BudgetContext = createContext<BudgetContextType | undefined>(undefined);
 
 export function BudgetProvider({ children }: { children: ReactNode }) {
-  const [history, dispatch] = useReducer(historyReducer, undefined, () =>
-    createHistory(createInitialStoreState()),
+  const isHydrated = useIsHydrated();
+  // Mounted in the browser, start from the stored plan, so an empty one never
+  // flashes up first. Mounted by the server, the effect below loads it.
+  const [history, dispatch] = useReducer(historyReducer, isHydrated, (canReadStorage) =>
+    createHistory(canReadStorage ? loadStoreFromStorage() : createInitialStoreState()),
   );
   const storeState = history.store;
   const [persistFailed, setPersistFailed] = useState(false);
-  const isHydrated = useIsHydrated();
-  const hasLoadedFromStorage = useRef(false);
+  const hasLoadedFromStorage = useRef(isHydrated);
   const latestStoreStateRef = useRef(storeState);
   const persistTimeoutRef = useRef<number | null>(null);
   const pendingSlicesRef = useRef({ currentPlan: false, savedBudgets: false });

@@ -25,7 +25,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { DeleteCategoryDialog } from "@/components/dashboard/delete-category-dialog";
 import { LedgerRow, Reveal } from "@/components/dashboard/ledger-row";
 import { Money } from "@/components/dashboard/money";
 import { QuickEntry } from "@/components/dashboard/quick-entry";
@@ -42,8 +41,15 @@ import {
 } from "@/lib/budget-plan";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { getGradientEnd, resolveCategoryColor } from "@/lib/design-language";
+import { loadLater } from "@/lib/load-later";
 import { usePeriod } from "@/lib/url-state";
 import { cn, formatMoney, formatPercent } from "@/lib/utils";
+
+const DeleteCategoryDialog = loadLater(() =>
+  import("@/components/dashboard/delete-category-dialog").then(
+    (module) => module.DeleteCategoryDialog,
+  ),
+);
 
 const EXAMPLES: [RegExp, string][] = [
   [/need|essential|bill|fixed/i, "Groceries 550"],
