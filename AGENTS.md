@@ -325,7 +325,8 @@ The application uses a dedicated context for UI design language selection:
 - **Amounts are always stored monthly.** Year view multiplies for display only.
 - **Rows ease their height** (`Reveal`). This is the one deliberate exception to transform/opacity-only animation: neighbours have to move with the panel.
 - **Savings** are categories with `kind: "save"`, or named like savings when unset; use `isSavingsCategory()`.
-- Private settings (`currentNetWorth`, `annualReturn`, `keepUnplanned`, `showTargets`) are never serialized into links.
+- **Projections are in today’s dollars.** `projectNetWorth` removes inflation from returns and assumes monthly amounts rise with prices. Convert anything fixed in ordinary dollars, such as a loan payment, before adding it.
+- Private settings (`currentNetWorth`, `annualReturn`, `annualInflation`, `keepUnplanned`, `showTargets`) are never serialized into links.
 
 ### Serialization System
 
