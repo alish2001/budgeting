@@ -118,3 +118,46 @@ test.describe("screenshots", () => {
     await page.keyboard.press("Escape");
   });
 });
+
+for (const { name, options } of [
+  { name: "lab-desktop", options: { viewport: { width: 1280, height: 1560 } } },
+  {
+    name: "lab-phone",
+    options: {
+      viewport: { width: 390, height: 1900 },
+      hasTouch: true,
+      isMobile: true,
+      colorScheme: "dark" as const,
+    },
+  },
+]) {
+  test.describe(name, () => {
+    test.use({ ...options, deviceScaleFactor: 2 });
+
+    test("the Lab with a car and a mattress on finance", async ({ page }) => {
+      await page.goto("/");
+      await clearAppStorage(page);
+      await page.evaluate(() => localStorage.setItem("oversight-tour-seen", "true"));
+      await page.goto("/?view=lab");
+      await page.getByRole("button", { name: "Try a sample plan" }).click();
+      await page.waitForTimeout(400);
+      if (name === "lab-desktop") {
+        await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "lab-start.png"), clip: { x: 0, y: 0, width: 1280, height: 620 } });
+      }
+      await page.getByRole("button", { name: /buy a car/i }).click();
+      await page.getByLabel("Net worth today").fill("42000");
+      await page.getByRole("button", { name: "Done" }).click();
+      await page.getByRole("button", { name: "Try something else" }).click();
+      await page.getByRole("menuitem", { name: "Buy something" }).click();
+      await page.getByLabel("Name").fill("Eight Sleep");
+      await page.getByLabel("Price").fill("4500");
+      await page.getByRole("radio", { name: "Finance it" }).click();
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await expect(page.getByRole("status").filter({ hasText: "Opened the sample" })).toHaveCount(0, { timeout: 10000 });
+      await page.waitForTimeout(600);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: path.join(SCREENSHOTS_DIR, `${name}.png`) });
+    });
+  });
+}

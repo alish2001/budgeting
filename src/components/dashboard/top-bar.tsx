@@ -48,6 +48,7 @@ export const VIEW_OPTIONS: { value: DashboardView; label: string; hint: string }
   { value: "plan", label: "Plan", hint: "1" },
   { value: "flow", label: "Flow", hint: "2" },
   { value: "future", label: "Future", hint: "3" },
+  { value: "lab", label: "Lab", hint: "4" },
 ];
 
 export type DashboardDialog = "share" | "import" | "plans" | "targets" | "shortcuts" | "add";

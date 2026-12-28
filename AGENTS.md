@@ -13,7 +13,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **The answer first**: the dashboard opens on what you spend a month (or a year), with income, saving and what's left over beside it
 - **Quick entry**: type `Groceries 550`, press Enter, repeat. Amounts accept sums and periods (`45+10`, `1200/yr`, `biweekly`)
 - **Live editing**: open a row to edit it inline with a field or slider; every figure follows as you go
-- **Three views** (`?view=`): **Plan** (editable sheet), **Flow** (income → categories → items), **Future** (net worth projection, what-if slider, milestones)
+- **Four views** (`?view=`): **Plan** (editable sheet), **Flow** (income → categories → items), **Future** (net worth projection, what-if slider, milestones), **Lab** (try a purchase, loan, home or pay change on the plan)
 - **Undo/redo** for every change to the current plan, plus downloadable backups
 - **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server
 - **Keyboard first**: `Cmd/Ctrl+K` palette (also a calculator and quick add), arrow keys between rows, single-key shortcuts (`?` lists them)
@@ -100,6 +100,7 @@ budgeting/
 │   │   │   ├── category-section.tsx, ledger-row.tsx, quick-entry.tsx
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
 │   │   │   ├── future-view.tsx, value-chart.tsx
+│   │   │   ├── lab-view.tsx, scenario-editor.tsx, lab-fields.tsx
 │   │   │   ├── shared-plan-view.tsx  # What a share link opens
 │   │   │   ├── *-dialog.tsx       # add, share, import, plans, targets, shortcuts, delete-category
 │   │   │   ├── tour.tsx           # First-visit tips, anchored by `data-tour` attributes
@@ -116,6 +117,8 @@ budgeting/
 │   │   ├── budget-serialization.ts # Encode/decode for sharing
 │   │   ├── money-input.ts         # parseAmount, parseQuickEntry
 │   │   ├── projection.ts          # Net worth maths
+│   │   ├── loan.ts                # Payments, balances and payoff
+│   │   ├── lab.ts                 # Lab simulation: scenarios on a timeline, opportunity cost
 │   │   ├── plan-summary.ts        # Headline figures and the shareable text
 │   │   ├── flow-layout.ts         # Geometry for the flow diagram
 │   │   ├── boot-script.ts         # Pre-paint guess at which screen is opening
@@ -309,7 +312,7 @@ The application uses a dedicated context for UI design language selection:
           ├── SharedPlanView          when the URL carries a plan
           └── Dashboard               (with Tour on a first visit; /onboarding redirects here)
               ├── TopBar              figures slide in once the hero scrolls away
-              ├── PlanView | FlowView | FutureView
+              ├── PlanView | FlowView | FutureView | LabView
               ├── MobileNav, dialogs, Toaster
               └── CommandPalette
 ```
@@ -325,6 +328,8 @@ The application uses a dedicated context for UI design language selection:
 - **Amounts are always stored monthly.** Year view multiplies for display only.
 - **Rows ease their height** (`Reveal`). This is the one deliberate exception to transform/opacity-only animation: neighbours have to move with the panel.
 - **Savings** are categories with `kind: "save"`, or named like savings when unset; use `isSavingsCategory()`.
+- **Lab scenarios** (`plan.scenarios`) are what-ifs: they never change the plan’s own figures and are never serialized into links. Saved plans keep theirs beside `data` (`SavedBudget.scenarios`), because `data` is also the share format.
+- **Mortgages compound twice a year** (Canada). Convert with `fromSemiAnnualRate` before calling `loan.ts`, which compounds monthly.
 - Private settings (`currentNetWorth`, `annualReturn`, `keepUnplanned`, `showTargets`) are never serialized into links.
 
 ### Serialization System

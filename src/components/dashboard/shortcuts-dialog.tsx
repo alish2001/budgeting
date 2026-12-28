@@ -11,7 +11,7 @@ import {
 const SHORTCUTS: [string, string[]][] = [
   ["Command menu, or do a sum", ["⌘", "K"]],
   ["Add items", ["N"]],
-  ["Plan, Flow, Future", ["1", "2", "3"]],
+  ["Plan, Flow, Future, Lab", ["1", "2", "3", "4"]],
   ["Move between rows", ["↑", "↓"]],
   ["Edit row", ["↵"]],
   ["Remove row", ["⌫"]],

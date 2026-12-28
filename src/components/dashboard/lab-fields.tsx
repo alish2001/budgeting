@@ -1,0 +1,210 @@
+"use client";
+
+import { useId, useState } from "react";
+import { addMonths, monthsBetween } from "@/lib/lab";
+import { parseAmount } from "@/lib/money-input";
+import { cn, formatMoney } from "@/lib/utils";
+
+const FIELD_CLASS =
+  "h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-base text-foreground outline-none transition-shadow focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 md:text-sm pointer-coarse:h-11";
+
+export function Field({
+  label,
+  htmlFor,
+  children,
+  className,
+}: {
+  label: string;
+  htmlFor: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn("min-w-0", className)}>
+      <label htmlFor={htmlFor} className="mb-1 block truncate text-xs text-muted-foreground">
+        {label}
+      </label>
+      {children}
+    </div>
+  );
+}
+
+export function TextField({
+  label,
+  value,
+  onChange,
+  placeholder,
+  autoFocus,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  autoFocus?: boolean;
+}) {
+  const id = useId();
+  return (
+    <Field label={label} htmlFor={id}>
+      <input
+        id={id}
+        value={value}
+        autoComplete="off"
+        autoCapitalize="sentences"
+        placeholder={placeholder}
+        autoFocus={autoFocus}
+        onChange={(event) => onChange(event.target.value)}
+        className={cn(FIELD_CLASS, "placeholder:text-muted-foreground")}
+      />
+    </Field>
+  );
+}
+
+/** Reads sums and periods like the rest of the app: "45*12", "1200/yr". */
+export function NumberField({
+  label,
+  value,
+  unit = "money",
+  allowNegative,
+  placeholder,
+  onChange,
+  autoFocus,
+  className,
+}: {
+  label: string;
+  /** 0 shows as empty when there is a placeholder. */
+  value: number;
+  unit?: "money" | "percent";
+  allowNegative?: boolean;
+  placeholder?: string;
+  /** Called with every readable amount; an emptied field counts as 0. */
+  onChange: (value: number) => void;
+  autoFocus?: boolean;
+  className?: string;
+}) {
+  const id = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+
+  const parse = (text: string): number | null => {
+    if (!text.trim()) return 0;
+    const isNegative = allowNegative && /^\s*[-−]/.test(text);
+    const parsed = parseAmount(text.replace(/^\s*[-−]/, "").replace(/%\s*$/, ""));
+    return parsed === null ? null : isNegative ? -parsed : parsed;
+  };
+  const shown =
+    value === 0 && placeholder ? "" : unit === "percent" ? `${value}%` : formatMoney(value);
+
+  return (
+    <Field label={label} htmlFor={id} className={className}>
+      <input
+        id={id}
+        value={draft ?? shown}
+        autoComplete="off"
+        inputMode={allowNegative ? "text" : "decimal"}
+        placeholder={placeholder}
+        autoFocus={autoFocus}
+        aria-invalid={draft !== null && parse(draft) === null}
+        onFocus={(event) => event.currentTarget.select()}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          const parsed = parse(event.target.value);
+          if (parsed !== null) onChange(parsed);
+        }}
+        onBlur={() => setDraft(null)}
+        className={cn(
+          FIELD_CLASS,
+          "font-medium tabular-nums placeholder:font-normal placeholder:text-muted-foreground aria-invalid:border-negative",
+        )}
+      />
+    </Field>
+  );
+}
+
+export function SelectField<T extends string | number>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  const id = useId();
+  return (
+    <Field label={label} htmlFor={id}>
+      <select
+        id={id}
+        value={value}
+        onChange={(event) => {
+          const option = options.find(({ value }) => String(value) === event.target.value);
+          if (option) onChange(option.value);
+        }}
+        className={cn(FIELD_CLASS, "px-2")}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
+const YEARS_AHEAD = 30;
+
+/** Two native selects: month inputs still don't work in every browser. */
+export function MonthField({
+  label,
+  value,
+  thisMonth,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  thisMonth: string;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  const shown = monthsBetween(thisMonth, value) < 0 ? thisMonth : value;
+  const [year, month] = shown.split("-");
+  const thisYear = Number(thisMonth.slice(0, 4));
+  const lastYear = Math.max(thisYear + YEARS_AHEAD, Number(year));
+  const commit = (next: string) =>
+    onChange(monthsBetween(thisMonth, next) < 0 ? thisMonth : next);
+
+  return (
+    <Field label={label} htmlFor={id}>
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
+        <select
+          id={id}
+          value={month}
+          onChange={(event) => commit(`${year}-${event.target.value}`)}
+          className={cn(FIELD_CLASS, "px-2")}
+        >
+          {Array.from({ length: 12 }, (_, index) => {
+            const key = addMonths(`${year}-01`, index);
+            return (
+              <option key={index} value={key.slice(5)} disabled={monthsBetween(thisMonth, key) < 0}>
+                {new Intl.DateTimeFormat("en-US", { month: "short" }).format(new Date(2000, index, 1))}
+              </option>
+            );
+          })}
+        </select>
+        <select
+          aria-label={`${label}, year`}
+          value={year}
+          onChange={(event) => commit(`${event.target.value}-${month}`)}
+          className={cn(FIELD_CLASS, "px-2 tabular-nums")}
+        >
+          {Array.from({ length: lastYear - thisYear + 1 }, (_, index) => (
+            <option key={index} value={thisYear + index}>
+              {thisYear + index}
+            </option>
+          ))}
+        </select>
+      </div>
+    </Field>
+  );
+}

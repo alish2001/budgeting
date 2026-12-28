@@ -4,6 +4,8 @@ import type {
   BudgetPlan,
   BudgetPlanSettings,
   IncomeItem,
+  PurchaseScenario,
+  Scenario,
   SerializedBudgetV4,
   SerializedCategoryV4,
 } from "@/types/budget";
@@ -33,6 +35,54 @@ export function normalizeAmount(amount: unknown): number | null {
 
 export function normalizeLabel(label: unknown): string {
   return typeof label === "string" ? label.trim() : "";
+}
+
+function normalizeScenario(raw: unknown): Scenario | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.startMonth !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(raw.startMonth)) return null;
+  const base = {
+    id: typeof raw.id === "string" && raw.id.trim() ? raw.id : createId(),
+    label: normalizeLabel(raw.label) || "Untitled",
+    startMonth: raw.startMonth,
+    ...(raw.isOff === true ? { isOff: true } : {}),
+  };
+
+  if (raw.kind === "cash") {
+    const { amount, repeats } = raw;
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount === 0) return null;
+    if (repeats !== "once" && repeats !== "monthly") return null;
+    return { ...base, kind: "cash", amount, repeats };
+  }
+
+  if (raw.kind !== "purchase" && raw.kind !== "home") return null;
+  const price = normalizeAmount(raw.price);
+  if (!price) return null;
+  const scenario: PurchaseScenario = { ...base, kind: raw.kind, price };
+  if (isRecord(raw.loan)) {
+    const downPayment = normalizeAmount(raw.loan.downPayment);
+    const annualRate = normalizeAmount(raw.loan.annualRate);
+    const months = normalizeAmount(raw.loan.months);
+    if (downPayment !== null && annualRate !== null && months !== null && months >= 1) {
+      scenario.loan = { downPayment, annualRate, months: Math.min(Math.round(months), 600) };
+    }
+  }
+  if (typeof raw.yearlyValueChange === "number" && Number.isFinite(raw.yearlyValueChange)) {
+    scenario.yearlyValueChange = Math.max(-100, raw.yearlyValueChange);
+  }
+  const monthlyCosts = normalizeAmount(raw.monthlyCosts);
+  if (monthlyCosts) scenario.monthlyCosts = monthlyCosts;
+  const monthlySavings = normalizeAmount(raw.monthlySavings);
+  if (monthlySavings) scenario.monthlySavings = monthlySavings;
+  return scenario;
+}
+
+/** Undefined when there are none, so plans without any stay as they were. */
+export function normalizeScenarios(value: unknown): Scenario[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const scenarios = value
+    .map(normalizeScenario)
+    .filter((scenario): scenario is Scenario => scenario !== null);
+  return scenarios.length > 0 ? scenarios : undefined;
 }
 
 export function normalizePlan(value: unknown): BudgetPlan | null {
@@ -145,6 +195,7 @@ export function normalizePlan(value: unknown): BudgetPlan | null {
     typeof value.name === "string" && value.name.trim()
       ? value.name.trim()
       : undefined;
+  const scenarios = normalizeScenarios(value.scenarios);
 
   return {
     id: typeof value.id === "string" && value.id.trim() ? value.id : createId(),
@@ -154,6 +205,7 @@ export function normalizePlan(value: unknown): BudgetPlan | null {
     categories: repairCategoryTree(categories),
     budgetItems,
     settings,
+    ...(scenarios ? { scenarios } : {}),
     selectedCategoryId: null,
     createdAt: normalizeIsoDate(value.createdAt, now),
     updatedAt: normalizeIsoDate(value.updatedAt, now),

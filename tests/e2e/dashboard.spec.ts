@@ -160,9 +160,10 @@ test.describe("phone", () => {
     await page.keyboard.press("Escape");
     await expect(headline(page)).toHaveText("$2,200");
 
-    for (const view of ["Flow", "Future", "Plan"]) {
+    for (const view of ["Flow", "Future", "Lab", "Plan"]) {
       await page.getByRole("navigation").getByRole("radio", { name: view }).tap();
-      await expect(headline(page)).toBeVisible();
+      if (view === "Lab") await expect(page.getByRole("heading", { name: "What if…" })).toBeVisible();
+      else await expect(headline(page)).toBeVisible();
       const overflow = await page.evaluate(
         // Not innerWidth: phones zoom out to fit content that overflows
         (width) => document.documentElement.scrollWidth - width,

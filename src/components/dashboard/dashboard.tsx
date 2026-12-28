@@ -5,6 +5,7 @@ import { useTheme } from "next-themes";
 import { AnimatePresence, motion } from "framer-motion";
 import { FlowView } from "@/components/dashboard/flow-view";
 import { FutureView } from "@/components/dashboard/future-view";
+import { LabView } from "@/components/dashboard/lab-view";
 import { MobileNav } from "@/components/dashboard/mobile-nav";
 import { PlanView } from "@/components/dashboard/plan-view";
 import { Toaster } from "@/components/dashboard/toaster";
@@ -106,7 +107,7 @@ export function Dashboard() {
       }
       if (event.altKey || event.repeat || document.querySelector("[role=dialog], [role=menu]")) return;
 
-      const viewIndex = ["1", "2", "3"].indexOf(key);
+      const viewIndex = ["1", "2", "3", "4"].indexOf(key);
       if (viewIndex !== -1) setDashboardView(DASHBOARD_VIEWS[viewIndex]);
       else if (key === "n") setDialog("add");
       else if (key === "s" && hasData) setDialog("share");
@@ -172,6 +173,7 @@ export function Dashboard() {
             )}
             {view === "flow" && <FlowView heroRef={heroRef} />}
             {view === "future" && <FutureView heroRef={heroRef} />}
+            {view === "lab" && <LabView heroRef={heroRef} />}
           </motion.div>
         </AnimatePresence>
         <footer className="mt-12 flex flex-wrap justify-between gap-x-6 gap-y-1 text-xs text-muted-foreground">

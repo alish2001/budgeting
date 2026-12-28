@@ -1,0 +1,305 @@
+import type { PurchaseScenario, Scenario, ScenarioLoan } from "@/types/budget";
+import { loanBalances, loanPayment } from "@/lib/loan";
+import { projectNetWorth } from "@/lib/projection";
+
+// ---------------------------------------------------------------------------
+// Months
+// ---------------------------------------------------------------------------
+
+/** "2027-06" for any day in June 2027, in local time. */
+export function toMonthKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+export function addMonths(key: string, count: number): string {
+  return toMonthKey(new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1 + count, 1));
+}
+
+/** Whole months from one "YYYY-MM" to another; negative when it's earlier. */
+export function monthsBetween(from: string, to: string): number {
+  const count = (key: string) => Number(key.slice(0, 4)) * 12 + Number(key.slice(5, 7));
+  return count(to) - count(from);
+}
+
+/**
+ * The projected month a scenario first affects. Today's balance is a given, so
+ * that is month 1 at the earliest. A date that has gone by means "now": it is
+ * still only a what-if.
+ */
+export function getStart(scenario: Scenario, thisMonth: string): number {
+  return Math.max(1, monthsBetween(thisMonth, scenario.startMonth));
+}
+
+// ---------------------------------------------------------------------------
+// Loans
+// ---------------------------------------------------------------------------
+
+export interface LoanSummary {
+  borrowed: number;
+  /** The rate loan.ts expects: compounded monthly. */
+  monthlyCompoundedRate: number;
+  payment: number;
+  /** All the interest paid by the time it's gone. */
+  interest: number;
+}
+
+/** Fixed-rate mortgages in Canada compound twice a year, not monthly. */
+export function fromSemiAnnualRate(annualRate: number): number {
+  return ((1 + annualRate / 200) ** (1 / 6) - 1) * 1200;
+}
+
+export function summarizeLoan(
+  { price, kind }: Pick<PurchaseScenario, "price" | "kind">,
+  loan: ScenarioLoan,
+): LoanSummary {
+  const borrowed = Math.max(0, price - loan.downPayment);
+  const monthlyCompoundedRate =
+    kind === "home" ? fromSemiAnnualRate(loan.annualRate) : loan.annualRate;
+  const payment = loanPayment(borrowed, monthlyCompoundedRate, loan.months);
+  return {
+    borrowed,
+    monthlyCompoundedRate,
+    payment,
+    interest: Math.max(0, payment * loan.months - borrowed),
+  };
+}
+
+export interface AmortizationYear {
+  year: number;
+  interest: number;
+  principal: number;
+  owed: number;
+}
+
+/** Where each year's payments go. The last year may be a short one. */
+export function getAmortization(
+  scenario: Pick<PurchaseScenario, "price" | "kind">,
+  loan: ScenarioLoan,
+): AmortizationYear[] {
+  const { borrowed, monthlyCompoundedRate, payment } = summarizeLoan(scenario, loan);
+  const balances = loanBalances(
+    { balance: borrowed, annualRate: monthlyCompoundedRate, payment },
+    loan.months,
+  );
+  const years: AmortizationYear[] = [];
+  for (let from = 0; from < loan.months; from += 12) {
+    const to = Math.min(from + 12, loan.months);
+    const principal = balances[from] - balances[to];
+    years.push({
+      year: years.length + 1,
+      principal,
+      interest: Math.max(0, payment * (to - from) - principal),
+      owed: balances[to],
+    });
+  }
+  return years;
+}
+
+// ---------------------------------------------------------------------------
+// Simulation
+// ---------------------------------------------------------------------------
+
+/** What a scenario does, month by month. Index 0 is today, so always 0. */
+export interface Timeline {
+  start: number;
+  /** Paid (negative) or received once, in the first month. */
+  once: number;
+  /** Regular money in or out. */
+  recurring: number[];
+  /** Resale value less what's owed on it. */
+  equity: number[];
+}
+
+export function getTimeline(scenario: Scenario, thisMonth: string, months: number): Timeline {
+  const start = getStart(scenario, thisMonth);
+  const byMonth = (valueAt: (sinceStart: number) => number) =>
+    Array.from({ length: months + 1 }, (_, month) => (month < start ? 0 : valueAt(month - start)));
+
+  if (scenario.kind === "cash") {
+    const isMonthly = scenario.repeats === "monthly";
+    return {
+      start,
+      once: isMonthly ? 0 : scenario.amount,
+      recurring: byMonth(() => (isMonthly ? scenario.amount : 0)),
+      equity: byMonth(() => 0),
+    };
+  }
+
+  const { price, loan, yearlyValueChange } = scenario;
+  const running = (scenario.monthlySavings ?? 0) - (scenario.monthlyCosts ?? 0);
+  const summary = loan && summarizeLoan(scenario, loan);
+  const balances = summary
+    ? loanBalances(
+        {
+          balance: summary.borrowed,
+          annualRate: summary.monthlyCompoundedRate,
+          payment: summary.payment,
+        },
+        months,
+      )
+    : null;
+
+  return {
+    start,
+    once: -(summary ? price - summary.borrowed : price),
+    // The first payment is due a month after the money is borrowed.
+    recurring: byMonth(
+      (since) => running - (summary && since >= 1 && since <= loan.months ? summary.payment : 0),
+    ),
+    equity: byMonth((since) => {
+      const value =
+        yearlyValueChange === undefined ? 0 : price * (1 + yearlyValueChange / 100) ** (since / 12);
+      return value - (balances?.[since] ?? 0);
+    }),
+  };
+}
+
+export interface SimulationInput {
+  scenarios: Scenario[];
+  start: number;
+  /** What the current plan adds each month. */
+  monthly: number;
+  annualReturn: number;
+  months: number;
+  thisMonth: string;
+}
+
+export interface Simulation {
+  /** Net worth at the end of each month if nothing changes. */
+  baseline: number[];
+  /** The same with every scenario that is switched on. */
+  values: number[];
+  /** What a normal month gains or loses: the tightest one, if any get tighter. */
+  monthlyChange: number;
+  /** One-off payments, added up. */
+  upfront: number;
+  loanPayments: number;
+  interest: number;
+  /** Growth missed by spending the money instead of investing it. */
+  opportunityCost: number;
+  /** The first month that spends money you wouldn't have. */
+  shortfall: { month: number; amount: number } | null;
+}
+
+export function simulate(input: SimulationInput): Simulation {
+  const { start, monthly, annualReturn, months, thisMonth } = input;
+  const scenarios = input.scenarios.filter((scenario) => !scenario.isOff);
+  const timelines = scenarios.map((scenario) => getTimeline(scenario, thisMonth, months));
+
+  const recurringAt = (month: number) =>
+    timelines.reduce((sum, timeline) => sum + timeline.recurring[month], 0);
+  const cashAt = (month: number) =>
+    timelines.reduce(
+      (sum, timeline) => sum + (timeline.start === month ? timeline.once : 0),
+      recurringAt(month),
+    );
+  const owedAt = (month: number) =>
+    -timelines.reduce((sum, timeline) => sum + timeline.equity[month], 0);
+
+  const plan = { start, monthly, annualReturn, months };
+  const baseline = projectNetWorth(plan);
+  const values = projectNetWorth({ ...plan, extraIn: cashAt, owedAt });
+  // Without resale value or debts: what could actually be spent.
+  const cash = projectNetWorth({ ...plan, extraIn: cashAt });
+
+  const projected = Array.from({ length: months }, (_, index) => index + 1);
+  const spent = -projected.reduce((sum, month) => sum + cashAt(month), 0);
+  const couldBeWorth = -projectNetWorth({
+    start: 0,
+    monthly: 0,
+    annualReturn,
+    months,
+    extraIn: cashAt,
+  })[months];
+  const shortMonth = projected.find((month) => cash[month] < -0.005 && baseline[month] >= 0);
+  const lastStart = Math.min(months, Math.max(1, ...timelines.map((timeline) => timeline.start + 1)));
+
+  const tightest = Math.min(...projected.map(recurringAt));
+
+  const loans = scenarios.flatMap((scenario) =>
+    scenario.kind !== "cash" && scenario.loan ? [summarizeLoan(scenario, scenario.loan)] : [],
+  );
+  const sum = (amounts: number[]) => amounts.reduce((total, amount) => total + amount, 0);
+
+  return {
+    baseline,
+    values,
+    monthlyChange: tightest < 0 ? tightest : recurringAt(lastStart),
+    upfront: -sum(timelines.map((timeline) => Math.min(0, timeline.once))),
+    loanPayments: sum(loans.map((loan) => loan.payment)),
+    interest: sum(loans.map((loan) => loan.interest)),
+    opportunityCost: couldBeWorth - spent,
+    shortfall: shortMonth ? { month: shortMonth, amount: -cash[shortMonth] } : null,
+  };
+}
+
+/**
+ * How much further ahead (or behind, if negative) financing leaves you than
+ * paying in full. Borrowing wins when investments return more than it costs.
+ */
+export function compareWithPayingUpfront(
+  scenario: PurchaseScenario,
+  input: Omit<SimulationInput, "scenarios">,
+): number {
+  const finalWorth = (option: Scenario) =>
+    simulate({ ...input, scenarios: [option] }).values[input.months];
+  return finalWorth(scenario) - finalWorth({ ...scenario, loan: undefined });
+}
+
+// ---------------------------------------------------------------------------
+// Starting points
+// ---------------------------------------------------------------------------
+
+export type ScenarioTemplate = "purchase" | "car" | "home" | "pay" | "monthly";
+
+/** Typical Canadian rates, December 2026. Only a starting point: all editable. */
+const CAR_LOAN_RATE = 6.5;
+const MORTGAGE_RATE = 5;
+
+export const DEFAULT_LOAN: Omit<ScenarioLoan, "downPayment"> = { annualRate: 10, months: 12 };
+
+/** Ready to edit. The ones with a price of 0 wait for theirs before they count. */
+export function createScenario(
+  template: ScenarioTemplate,
+  { id, startMonth, income, rent }: { id: string; startMonth: string; income: number; rent: number },
+): Scenario {
+  const base = { id, startMonth };
+  switch (template) {
+    case "purchase":
+      return { ...base, kind: "purchase", label: "", price: 0 };
+    case "car":
+      return {
+        ...base,
+        kind: "purchase",
+        label: "New car",
+        price: 35_000,
+        loan: { downPayment: 5_000, annualRate: CAR_LOAN_RATE, months: 60 },
+        yearlyValueChange: -15,
+      };
+    case "home":
+      return {
+        ...base,
+        kind: "home",
+        label: "New home",
+        price: 700_000,
+        loan: { downPayment: 140_000, annualRate: MORTGAGE_RATE, months: 300 },
+        yearlyValueChange: 2,
+        monthlyCosts: 900,
+        ...(rent > 0 ? { monthlySavings: rent } : {}),
+      };
+    case "pay":
+      return {
+        ...base,
+        kind: "cash",
+        label: "Pay cut",
+        amount: -Math.round(income / 10 / 10) * 10,
+        repeats: "monthly",
+      };
+    case "monthly":
+      return { ...base, kind: "cash", label: "", amount: -0, repeats: "monthly" };
+  }
+}
+
+export function hasAmount(scenario: Scenario): boolean {
+  return scenario.kind === "cash" ? scenario.amount !== 0 : scenario.price > 0;
+}
