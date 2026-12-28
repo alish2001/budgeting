@@ -106,6 +106,7 @@ budgeting/
 │   │   │   ├── toaster.tsx        # Notices with Undo, storage-failure warning
 │   │   │   └── money.tsx, segmented.tsx
 │   │   ├── command-palette/       # Cmd/Ctrl+K (dashboard only)
+│   │   ├── boot-shell.tsx         # Outline sent with the page, shown until the app loads
 │   │   ├── telemetry.tsx          # Analytics with shared plans stripped from URLs
 │   │   └── theme-provider.tsx
 │   ├── lib/
@@ -117,6 +118,7 @@ budgeting/
 │   │   ├── projection.ts          # Net worth maths
 │   │   ├── plan-summary.ts        # Headline figures and the shareable text
 │   │   ├── flow-layout.ts         # Geometry for the flow diagram
+│   │   ├── boot-script.ts         # Pre-paint guess at which screen is opening
 │   │   ├── url-state.ts           # ?view=, ?per=, #budget=
 │   │   ├── use-tweened.ts, use-visible-area.ts # The latter: what an on-screen keyboard leaves visible
 │   │   ├── design-language*.ts(x), tour-storage.ts, sample-plan.ts, budget-storage.ts, utils.ts
@@ -404,9 +406,9 @@ The sharing system uses compression and URL-safe encoding:
 
 **Hydration Strategy**:
 
-1. Server renders with empty initial state
-2. Client hydrates and loads v3 keys (or migrates v2) from localStorage
-3. Parsed values are normalized/validated before dispatching hydrate action
+1. The page is prerendered with `BootShell`, an outline of the first screen. An inline script (`boot-script.ts`) reads the URL and localStorage before paint and sets `data-boot`, `data-view`, `data-period`, `data-sample` and `data-returning` on `<html>`; CSS in `globals.css` picks the parts to show
+2. Once hydrated, `BudgetProvider` mounts and reads v3 keys (or migrates v2) while creating its first state, so an empty plan never flashes up. Don't move that read into an effect
+3. Parsed values are normalized/validated on the way in
 4. Subsequent in-memory changes persist via debounced writes
 5. Pending writes flush on `visibilitychange`/`beforeunload` and when the provider unmounts
 6. Cross-tab `storage` events reconcile by revision (last write wins)
@@ -427,6 +429,8 @@ The sharing system uses compression and URL-safe encoding:
 **URL Sharing**:
 - `/#budget=<code>` opens `SharedPlanView`; nothing is stored until "Make a copy", which saves the current plan first
 - Links made before the fragment change (`?budget=`) still work
+
+**When the hero, top bar or shared view changes size, change `boot-shell.tsx` to match.** `tests/e2e/boot-shell.spec.ts` compares the two. The shell is only an outline: never put amounts or controls in it.
 
 **Important**: Always check `isHydrated` before rendering components that depend on localStorage.
 
@@ -495,7 +499,7 @@ Look for `transition={{ duration: X }}` in components:
 ### Hydration Mismatches
 
 - **Solution**: Always use `isHydrated` check before rendering localStorage-dependent UI
-- **Pattern**: `if (!isHydrated) return null;` or render placeholder
+- **Pattern**: render a placeholder the size of the real thing (`BootShell` does this for the whole page)
 
 ### Performance
 
