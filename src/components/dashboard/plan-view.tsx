@@ -7,7 +7,7 @@ import { PlanGrid } from "@/components/dashboard/plan-grid";
 import { PlanHero } from "@/components/dashboard/plan-hero";
 import { Button } from "@/components/ui/button";
 import { useBudget } from "@/lib/budget-context";
-import { hasPlanData } from "@/lib/budget-plan";
+import { areTargetsShown, hasPlanData } from "@/lib/budget-plan";
 
 interface PlanViewProps {
   heroRef: React.Ref<HTMLDivElement>;
@@ -39,11 +39,13 @@ export function PlanView({ heroRef, onEditTargets, onStartTour }: PlanViewProps)
               onHover={setHoveredId}
               onSelect={goToCategory}
             />
-            <div className="mt-2 flex justify-end">
-              <Button variant="ghost" size="sm" className="-mr-2 text-muted-foreground" onClick={onEditTargets}>
-                <SlidersHorizontal /> Targets
-              </Button>
-            </div>
+            {areTargetsShown(state) && (
+              <div className="mt-2 flex justify-end">
+                <Button variant="ghost" size="sm" className="-mr-2 text-muted-foreground" onClick={onEditTargets}>
+                  <SlidersHorizontal /> Targets
+                </Button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-4 rounded-xl border border-dashed border-border p-4 sm:p-5">

@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { isCalculation, parseAmount, parseQuickEntry } from "@/lib/money-input";
 import { formatDuration, getMonthlyContribution, monthsToReach, projectNetWorth } from "@/lib/projection";
-import { createDefaultPlan, getSavingsTotal, getTotalBudgeted, getTotalIncome, isSavingsCategory, planFromSerialized, serializePlan } from "@/lib/budget-plan";
+import { areTargetsShown, createDefaultPlan, getSavingsTotal, getTotalBudgeted, getTotalIncome, isSavingsCategory, planFromSerialized, serializePlan } from "@/lib/budget-plan";
 import { decodeBudget, encodeBudget, extractBudgetCode, redactBudgetFromUrl } from "@/lib/budget-serialization";
 import { createHistory, historyReducer } from "@/lib/budget-context";
 import { isSamplePlan, isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
+import { getCategoryColorByIndex, resolveCategoryColor } from "@/lib/design-language";
 import { layoutFlow } from "@/lib/flow-layout";
 import type { SerializedBudgetV4 } from "@/types/budget";
 
@@ -198,4 +199,30 @@ describe("sample plan", () => {
       .map((category) => category.colorToken);
     expect(colors).toEqual(createDefaultPlan().categories.map((category) => category.colorToken));
   });
+});
+
+describe("optional targets", () => {
+  const plan = createDefaultPlan();
+  const withNeedsAt = (targetPercentage: number) => ({
+    ...plan,
+    categories: plan.categories.map((category, index) =>
+      index === 0 ? { ...category, targetPercentage } : category,
+    ),
+  });
+
+  test("stay out of the way until chosen", () => {
+    expect(areTargetsShown(plan)).toBe(false);
+    expect(areTargetsShown(planFromSerialized(SAMPLE_PLAN))).toBe(false);
+    expect(areTargetsShown(withNeedsAt(60))).toBe(true);
+  });
+
+  test("an explicit choice wins", () => {
+    const hidden = { ...withNeedsAt(60), settings: { ...plan.settings, showTargets: false } };
+    expect(areTargetsShown(hidden)).toBe(false);
+  });
+});
+
+test("plans saved with the old colours get the new ones, by position", () => {
+  expect(resolveCategoryColor("#4f7fdc", 0, "delight")).toBe(getCategoryColorByIndex(1, "delight"));
+  expect(resolveCategoryColor("#9b5fc9", 0, "delight")).toBe(getCategoryColorByIndex(11, "delight"));
 });

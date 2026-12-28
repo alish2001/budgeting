@@ -93,6 +93,8 @@ export interface BudgetPlanSettings {
   annualReturn?: number;
   /** Assume income without a job gets kept. Defaults to true. */
   keepUnplanned?: boolean;
+  /** Unset means only when the plan has targets someone chose. */
+  showTargets?: boolean;
 }
 
 export interface BudgetPlan {

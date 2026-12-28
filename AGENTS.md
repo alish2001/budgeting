@@ -17,7 +17,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Undo/redo** for every change to the current plan, plus downloadable backups
 - **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server
 - **Keyboard first**: `Cmd/Ctrl+K` palette (also a calculator and quick add), arrow keys between rows, single-key shortcuts (`?` lists them)
-- **Custom categories** with nested subcategories, targets, drag and drop, and an Unassigned lane
+- **Custom categories** with nested subcategories, optional targets, drag and drop, and an Unassigned lane
 - **Saved plans** and a **sample plan** to explore, two design languages (Delight / Cyberpunk) in light and dark
 - **First-visit tour**: tips that point at the real controls, never block the page, and move on as you do each step; Esc skips it, the ⋯ menu brings it back
 - **Local only**: everything lives in localStorage; Vercel Analytics receives URLs with shared plans removed
@@ -313,6 +313,7 @@ The application uses a dedicated context for UI design language selection:
 
 #### Conventions
 
+- **Targets are optional.** Check `areTargetsShown(plan)` before showing anything about them; setting one turns them on.
 - **Undo instead of confirm.** Plan edits go through the reducer and are undoable, so they need no confirmation. Pass a `coalesceKey` when one gesture makes many edits (dragging a slider, typing an amount) so it undoes as one step.
 - **Dialogs stay above the keyboard.** `DialogContent` sizes itself to the visible area and sets `data-keyboard="open"`, so a dialog can drop what it doesn’t need. Test with about 265px of height (a folding phone).
 - **Adding a tour step**: put `data-tour="name"` on the element and add an entry to `STEPS` in `tour.tsx`.
@@ -320,7 +321,7 @@ The application uses a dedicated context for UI design language selection:
 - **Amounts are always stored monthly.** Year view multiplies for display only.
 - **Rows ease their height** (`Reveal`). This is the one deliberate exception to transform/opacity-only animation: neighbours have to move with the panel.
 - **Savings** are categories with `kind: "save"`, or named like savings when unset; use `isSavingsCategory()`.
-- Private settings (`currentNetWorth`, `annualReturn`, `keepUnplanned`) are never serialized into links.
+- Private settings (`currentNetWorth`, `annualReturn`, `keepUnplanned`, `showTargets`) are never serialized into links.
 
 ### Serialization System
 
@@ -368,12 +369,13 @@ The sharing system uses compression and URL-safe encoding:
   - Wants: `#3b82f6`
   - Savings: `#22c55e`
   - Income: `#8b5cf6`
-- **Delight** (pastel accents):
-  - Needs: `#c8887f`
-  - Wants: `#7f9fc8`
-  - Savings: `#79ae90`
-  - Income: `#a893c9`
-- **Unbudgeted** segment uses neutral gray/slate and differs per design language
+- **Delight** (order checked for contrast and colour blindness; re-check when changing one):
+  - Needs: `#6e5ff0`
+  - Wants: `#f0607a`
+  - Savings: `#0ea5a0`
+  - Income: `#2b9fc9`
+- Charts pair each colour with `getGradientEnd(color)`. Colours from earlier palettes stay in `RETIRED_PALETTE` so saved plans pick up the new ones
+- Money without a job uses the neutral `--track` token
 
 ### Animation System
 

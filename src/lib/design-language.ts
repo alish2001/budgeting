@@ -8,7 +8,7 @@ const VALID_DESIGN_LANGUAGES: DesignLanguage[] = ["cyberpunk", "delight"];
 // Income keeps a dedicated accent (it is not one of the spending categories).
 const INCOME_COLOR_BY_LANGUAGE: Record<DesignLanguage, string> = {
   cyberpunk: "#8b5cf6",
-  delight: "#8a63d2",
+  delight: "#2b9fc9",
 };
 
 const UNASSIGNED_COLOR_BY_LANGUAGE: Record<DesignLanguage, string> = {
@@ -34,21 +34,51 @@ const CATEGORY_PALETTE_BY_LANGUAGE: Record<DesignLanguage, string[]> = {
     "#14b8a6", // Teal
     "#eab308", // Yellow
   ],
+  // Checked for contrast and colour blindness in this order; neighbours touch
+  // in the breakdown bar, so keep the order when changing a colour.
   delight: [
-    "#e06c5f", // Needs (coral)
-    "#4f7fdc", // Wants (azure)
-    "#2f9f76", // Savings (emerald)
-    "#d49a41", // Amber
-    "#8a63d2", // Violet
-    "#cc5f9a", // Magenta
-    "#2d9bb2", // Teal
-    "#7ea13a", // Olive
-    "#d47052", // Terracotta
-    "#5c76c6", // Indigo
-    "#2f998f", // Sea green
-    "#9b5fc9", // Purple
+    "#6e5ff0", // Needs (iris)
+    "#f0607a", // Wants (rose)
+    "#0ea5a0", // Savings (teal)
+    "#c98516", // Amber
+    "#4a86e8", // Azure
+    "#6f9e2e", // Leaf
+    "#c158c9", // Orchid
+    "#e8653a", // Ember
+    "#5a72cc", // Indigo
+    "#2a9a94", // Sea green
+    "#9a5ccf", // Purple
+    "#cf6d50", // Terracotta
   ],
 };
+
+// Colours an earlier palette saved into plans, by position.
+const RETIRED_PALETTE = [
+  "#e06c5f", "#4f7fdc", "#2f9f76", "#d49a41", "#8a63d2", "#cc5f9a",
+  "#2d9bb2", "#7ea13a", "#d47052", "#5c76c6", "#2f998f", "#9b5fc9",
+];
+
+// Where each colour's gradient ends: a lighter neighbour on the colour wheel.
+const GRADIENT_ENDS: Record<string, string> = {
+  "#6e5ff0": "#a48bff",
+  "#f0607a": "#ff9d7e",
+  "#0ea5a0": "#4fd6a8",
+  "#c98516": "#f2bf4a",
+  "#4a86e8": "#5cc0f2",
+  "#6f9e2e": "#b3cf52",
+  "#c158c9": "#f08ac4",
+  "#e8653a": "#f9a653",
+  "#ef4444": "#ff8a4c",
+  "#3b82f6": "#38c8f8",
+  "#22c55e": "#a3e635",
+  "#f59e0b": "#fde047",
+  "#8b5cf6": "#d58bff",
+  "#ec4899": "#ff8fa3",
+};
+
+export function getGradientEnd(color: string): string {
+  return GRADIENT_ENDS[color] ?? `color-mix(in oklab, ${color} 65%, white)`;
+}
 
 export const CATEGORY_PALETTE_LENGTH =
   CATEGORY_PALETTE_BY_LANGUAGE.cyberpunk.length;
@@ -101,7 +131,7 @@ export function resolveCategoryColor(
   designLanguage: DesignLanguage,
 ): string {
   const palette = CATEGORY_PALETTE_BY_LANGUAGE[designLanguage];
-  for (const colors of Object.values(CATEGORY_PALETTE_BY_LANGUAGE)) {
+  for (const colors of [...Object.values(CATEGORY_PALETTE_BY_LANGUAGE), RETIRED_PALETTE]) {
     const tokenIndex = colors.indexOf(colorToken);
     if (tokenIndex !== -1) {
       return palette[tokenIndex % palette.length];

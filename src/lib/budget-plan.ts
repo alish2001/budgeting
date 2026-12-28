@@ -183,6 +183,20 @@ export function hasPlanData(plan: BudgetPlan): boolean {
   return plan.incomeItems.length > 0 || plan.budgetItems.length > 0;
 }
 
+/**
+ * Targets are optional. Until someone turns them on or off, they show only when
+ * they differ from the starter template's, since that means they were chosen.
+ */
+export function areTargetsShown(plan: BudgetPlan): boolean {
+  return (
+    plan.settings.showTargets ??
+    plan.categories.some(({ name, targetPercentage }) => {
+      const starter = Object.values(CATEGORY_CONFIG).find((config) => config.label === name);
+      return targetPercentage > 0 && targetPercentage !== starter?.targetPercentage;
+    })
+  );
+}
+
 /** sortOrder is scoped per sibling group (categories sharing a parent). */
 export function nextCategorySortOrder(
   plan: BudgetPlan,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
@@ -36,11 +36,12 @@ import {
   getDescendantCategoryIds,
   getItemsForCategory,
   getTotalForCategory,
+  areTargetsShown,
   hasChildTargetOverflow,
   isSavingsCategory,
 } from "@/lib/budget-plan";
 import { useDesignLanguage } from "@/lib/design-language-context";
-import { resolveCategoryColor } from "@/lib/design-language";
+import { getGradientEnd, resolveCategoryColor } from "@/lib/design-language";
 import { usePeriod } from "@/lib/url-state";
 import { cn, formatMoney, formatPercent } from "@/lib/utils";
 
@@ -129,6 +130,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
   const { designLanguage } = useDesignLanguage();
   const period = usePeriod();
   const [mode, setMode] = useState<"idle" | "rename" | "target" | "subcategory">("idle");
+  const openedFieldRef = useRef(false);
   const [isExpanded, setIsExpanded] = useState(true);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
 
@@ -143,7 +145,8 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
   const largest = Math.max(...items.map((item) => item.amount), 1);
   const income = getTotalIncome();
   const share = income > 0 ? (total / income) * 100 : 0;
-  const target = getEffectiveTargetForCategory(category.id);
+  const showsTargets = areTargetsShown(state);
+  const target = showsTargets ? getEffectiveTargetForCategory(category.id) : 0;
   const isSavings = isSavingsCategory(state, category.id);
   const gap = (target / 100) * income - total;
   const isOnTarget = Math.abs(gap) < income * 0.01;
@@ -225,6 +228,11 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
       />
     </div>
   );
+
+  const openField = (field: typeof mode) => {
+    openedFieldRef.current = true;
+    setMode(field);
+  };
 
   return (
     <section
@@ -314,19 +322,23 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
-              // Let the field that a menu item opened keep the focus.
-              onCloseAutoFocus={(event) => mode !== "idle" && event.preventDefault()}
+              // Let the field that a menu item opened keep the focus, even when
+              // it was filled in before the menu finished closing.
+              onCloseAutoFocus={(event) => {
+                if (openedFieldRef.current) event.preventDefault();
+                openedFieldRef.current = false;
+              }}
             >
-              <DropdownMenuItem onSelect={() => setMode("rename")}>
+              <DropdownMenuItem onSelect={() => openField("rename")}>
                 <Pencil className="size-4" /> Rename
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setMode("target")}>
+              <DropdownMenuItem onSelect={() => openField("target")}>
                 <Target className="size-4" /> Set target…
               </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={() => {
                   setIsExpanded(true);
-                  setMode("subcategory");
+                  openField("subcategory");
                 }}
               >
                 <CornerDownRight className="size-4" /> Add subcategory…
@@ -358,7 +370,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
           </DropdownMenu>
         </div>
 
-        {(!isNested || target > 0 || mode === "target") && (
+        {((isNested ? target > 0 : showsTargets || income > 0) || mode === "target") && (
           <div
             className={cn(
               "flex min-h-6 items-center justify-between gap-3 text-xs text-muted-foreground",
@@ -366,8 +378,13 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
             )}
           >
             <span className="flex items-center gap-1.5 whitespace-nowrap">
-              {income > 0 && <span className="tabular-nums">{formatPercent(share)}</span>}
-              {income > 0 && <span aria-hidden="true">/</span>}
+              {income > 0 && (
+                <span className="tabular-nums">
+                  {formatPercent(share)}
+                  {!showsTargets && mode !== "target" && " of income"}
+                </span>
+              )}
+              {income > 0 && (showsTargets || mode === "target") && <span aria-hidden="true">/</span>}
               {mode === "target" ? (
                 <>
                   <InlineField
@@ -385,7 +402,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
                   />
                   % of income
                 </>
-              ) : (
+              ) : showsTargets ? (
                 <button
                   type="button"
                   onClick={() => setMode("target")}
@@ -394,7 +411,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
                 >
                   {target > 0 ? `Target ${target}%` : "Set a target"}
                 </button>
-              )}
+              ) : null}
             </span>
             {statusText && (
               <span className={cn("truncate tabular-nums", isOverspent && "font-medium text-negative")}>
@@ -404,7 +421,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
           </div>
         )}
 
-        {hasChildTargetOverflow(state, category.id) && (
+        {showsTargets && hasChildTargetOverflow(state, category.id) && (
           <p className={cn("text-xs text-negative", isNested ? "pl-7" : "pl-[1.125rem]")}>
             Subcategory targets add up to more than {category.targetPercentage}%.
           </p>
@@ -420,7 +437,10 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
             <div className="absolute inset-0 overflow-hidden rounded-full">
               <motion.div
                 className="h-full w-full rounded-full"
-                style={{ backgroundColor: color, originX: 0 }}
+                style={{
+                  background: `linear-gradient(90deg, ${color}, ${getGradientEnd(color)})`,
+                  originX: 0,
+                }}
                 initial={{ scaleX: 0 }}
                 animate={{ scaleX: Math.min(share, 100) / 100 }}
                 transition={{ type: "spring", stiffness: 260, damping: 32 }}

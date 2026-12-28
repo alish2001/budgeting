@@ -188,11 +188,14 @@ html.dark[data-design-language="delight"] {
 :root {
   --positive: oklch(0.52 0.14 155);
   --negative: oklch(0.55 0.2 26);
+  /* Money without a job, in the breakdown and flow */
+  --track: oklch(0.89 0.006 260);
 }
 
 .dark {
   --positive: oklch(0.82 0.19 152);
   --negative: oklch(0.73 0.17 24);
+  --track: oklch(0.34 0.008 260);
 }
 
 @layer base {

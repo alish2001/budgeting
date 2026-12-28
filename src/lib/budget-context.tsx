@@ -515,6 +515,7 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
     case "UPDATE_CATEGORY_TARGET":
       return withPlan(state, (plan) => ({
         ...plan,
+        settings: { ...plan.settings, showTargets: true },
         categories: plan.categories.map((category) =>
           category.id === action.categoryId
             ? { ...category, targetPercentage: action.targetPercentage }
@@ -525,6 +526,7 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
     case "SET_CATEGORY_TARGETS":
       return withPlan(state, (plan) => ({
         ...plan,
+        settings: { ...plan.settings, showTargets: true },
         categories: plan.categories.map((category) =>
           action.targets[category.id] !== undefined
             ? { ...category, targetPercentage: action.targets[category.id] }

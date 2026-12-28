@@ -37,6 +37,24 @@ test.describe("calculator", () => {
     await expect(headline(page)).toHaveText("$2,000");
   });
 
+  test("a row reopened while it is still closing starts fresh and stays open", async ({ page }) => {
+    const row = page.getByRole("button", { name: /edit rent/i });
+    const amount = page.getByLabel("Per month");
+    await row.click();
+    await amount.fill("9000");
+    // Both in the same frame, well inside the closing animation
+    await page.evaluate(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+      await new Promise(requestAnimationFrame);
+      document.querySelector<HTMLElement>('[data-row-id][aria-label^="Edit Rent"]')?.click();
+    });
+    await page.waitForTimeout(500);
+    await expect(amount).toBeFocused();
+    await expect(amount).toHaveValue("2000");
+  });
+
   test("asks for an amount instead of dropping the entry", async ({ page }) => {
     const field = page.getByLabel("Add to Wants");
     await field.fill("Gym");
