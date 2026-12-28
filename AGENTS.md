@@ -10,38 +10,16 @@ The application provides real-time visualization, income tracking, and detailed 
 
 ### Key Features
 
-- **Income Tracking**: Multiple income sources with real-time totals
-- **Category Management**: Add, edit, and remove items across Needs, Wants, and Savings
-- **Customizable Targets**: Adjust budget percentages from default 50/30/20 rule
-- **Guided Onboarding**: Step-by-step setup flow at `/onboarding` with review/confirm dialogs
-- **Command Palette (`Cmd/Ctrl+K`)**:
-  - Quick actions for add/edit/remove/import/share/save/switch budget
-  - Saved budget management inside palette: rename and delete flows with confirmation
-  - Built-in **theme picker** action (light/dark toggle)
-  - Built-in **design language picker** (Cyberpunk / Delight)
-  - Mounted on dashboard route (`/`) only
-- **Design Language System**:
-  - **Delight** (default): onboarding-inspired monochrome grid aesthetic with pastel accents
-  - **Cyberpunk**: original vivid gradient style
-  - Works across dashboard and onboarding routes
-- **Interactive Visualizations**:
-  - Main pie chart showing budget distribution (Needs/Wants/Savings/Unbudgeted)
-  - Drill-down category breakdowns
-  - Custom target vs actual comparison with progress bars
-  - Future projection chart with itemized/category modes
-- **Budget Sharing**: Share budgets via URL or code
-  - Compressed, URL-safe encoding using pako (gzip)
-  - Shareable links that auto-import when opened
-  - Copyable codes for manual import
-- **Multi-Budget Storage**: Save and manage multiple budgets locally
-  - Save current budget with custom or auto-generated names
-  - Load, rename, and delete saved budgets
-  - Quick preview of saved budget contents
-- **Data Persistence**: Automatic localStorage sync (budget data, saved budgets, design language)
-- **Theme + Design Controls**: System-aware dark mode, theme dropdown, and command-palette theme/design switching
-- **Responsive Design**: Optimized for desktop, tablet, and mobile
-- **Performance Optimized**: Fast animations, memoized calculations, efficient re-renders
-- **Analytics & Monitoring**: Vercel Analytics and Speed Insights integration
+- **The answer first**: the dashboard opens on what you spend a month (or a year), with income, saving and what's left over beside it
+- **Quick entry**: type `Groceries 550`, press Enter, repeat. Amounts accept sums and periods (`45+10`, `1200/yr`, `biweekly`)
+- **Live editing**: open a row to edit it inline with a field or slider; every figure follows as you go
+- **Three views** (`?view=`): **Plan** (editable sheet), **Flow** (income → categories → items), **Future** (net worth projection, what-if slider, milestones)
+- **Undo/redo** for every change to the current plan, plus downloadable backups
+- **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server
+- **Keyboard first**: `Cmd/Ctrl+K` palette (also a calculator and quick add), arrow keys between rows, single-key shortcuts (`?` lists them)
+- **Custom categories** with nested subcategories, targets, drag and drop, and an Unassigned lane
+- **Saved plans**, guided onboarding at `/onboarding`, two design languages (Delight / Cyberpunk) in light and dark
+- **Local only**: everything lives in localStorage; Vercel Analytics receives URLs with shared plans removed
 
 ## 🛠 Tech Stack
 
@@ -68,7 +46,8 @@ The application provides real-time visualization, income tracking, and detailed 
 
 ### Data Visualization
 
-- **Recharts 3.6.0** - Charting library
+- Hand-built SVG (`flow-diagram.tsx`, `value-chart.tsx`) and transform-only bars; no charting library
+- **@number-flow/react** - Rolling digits for amounts
 
 ### State Management
 
@@ -111,43 +90,39 @@ budgeting/
 │   │   │   └── page.tsx        # Onboarding route entrypoint
 │   │   └── globals.css         # Global styles, token system, design-language overrides
 │   ├── components/
-│   │   ├── ui/                # ShadCN UI components
-│   │   │   ├── button.tsx
-│   │   │   ├── card.tsx
-│   │   │   ├── dialog.tsx
-│   │   │   ├── dropdown-menu.tsx
-│   │   │   ├── input.tsx
-│   │   │   ├── label.tsx
-│   │   │   ├── slider.tsx
-│   │   │   └── textarea.tsx
-│   │   ├── budget-column.tsx      # Individual category column
-│   │   ├── budget-columns.tsx     # Grid of all columns
-│   │   ├── budget-input.tsx       # Add/edit form
-│   │   ├── budget-manager.tsx     # Multi-budget save/load UI
-│   │   ├── budget-pie-chart.tsx   # Main pie chart
-│   │   ├── budget-projection-card.tsx # Future projection visualization
-│   │   ├── category-breakdown.tsx # Drill-down view
-│   │   ├── command-palette/
-│   │   │   ├── index.tsx          # Cmd/Ctrl+K command palette (dashboard-only mount)
-│   │   │   ├── components/        # Palette subviews/forms (including saved budget rename/delete flows)
-│   │   │   ├── constants.ts       # Palette icon/category constants
-│   │   │   └── types.ts           # Palette mode/view types
-│   │   ├── import-budget-dialog.tsx  # Import shared budget dialog
+│   │   ├── ui/                    # ShadCN UI primitives
+│   │   ├── dashboard/             # Everything on `/`
+│   │   │   ├── dashboard.tsx      # Shell: views, dialogs, global shortcuts
+│   │   │   ├── top-bar.tsx, mobile-nav.tsx
+│   │   │   ├── plan-view.tsx      # Hero + allocation bar + grid
+│   │   │   ├── plan-hero.tsx, allocation-bar.tsx
+│   │   │   ├── plan-grid.tsx      # Income, categories, drag and drop
+│   │   │   ├── category-section.tsx, ledger-row.tsx, quick-entry.tsx
+│   │   │   ├── flow-view.tsx, flow-diagram.tsx
+│   │   │   ├── future-view.tsx, value-chart.tsx
+│   │   │   ├── shared-plan-view.tsx  # What a share link opens
+│   │   │   ├── *-dialog.tsx       # add, share, import, plans, targets, shortcuts, delete-category
+│   │   │   ├── toaster.tsx        # Notices with Undo, storage-failure warning
+│   │   │   └── money.tsx, segmented.tsx
+│   │   ├── command-palette/       # Cmd/Ctrl+K (dashboard only)
 │   │   ├── onboarding/
-│   │   │   └── onboarding-flow.tsx # Guided onboarding flow UI
-│   │   ├── share-budget-dialog.tsx   # Share budget dialog
-│   │   ├── target-settings.tsx     # Customize budget targets
-│   │   ├── theme-provider.tsx     # Theme context wrapper
-│   │   └── theme-toggle.tsx       # Theme switcher component
+│   │   ├── telemetry.tsx          # Analytics with shared plans stripped from URLs
+│   │   └── theme-provider.tsx
 │   ├── lib/
-│   │   ├── budget-context.tsx     # Global state management
+│   │   ├── budget-context.tsx     # Global state, undo history, persistence
+│   │   ├── budget-plan.ts         # Pure plan helpers and selectors
+│   │   ├── budget-normalize.ts    # Validates anything read from storage, links or backups
 │   │   ├── budget-serialization.ts # Encode/decode for sharing
-│   │   ├── budget-storage.ts      # Saved budget helper utilities (date/name formatting)
-│   │   ├── design-language-context.tsx # Design language state + persistence
-│   │   ├── design-language.ts     # Design language types + color mappings
-│   │   └── utils.ts               # Utility functions (cn, formatCurrency)
-│   └── types/
-│       └── budget.ts              # TypeScript type definitions
+│   │   ├── money-input.ts         # parseAmount, parseQuickEntry
+│   │   ├── projection.ts          # Net worth maths
+│   │   ├── plan-summary.ts        # Headline figures and the shareable text
+│   │   ├── flow-layout.ts         # Geometry for the flow diagram
+│   │   ├── url-state.ts           # ?view=, ?per=, #budget=
+│   │   ├── use-tweened.ts, use-keyboard-inset.ts
+│   │   ├── design-language*.ts(x), onboarding-gate.ts, budget-storage.ts, utils.ts
+│   │   └── __tests__/             # `bun test src`
+│   └── types/budget.ts
+├── tests/e2e/                     # Playwright
 ├── public/                        # Static assets
 ├── .nvmrc                         # Node version (24.12.0)
 ├── components.json                 # ShadCN configuration
@@ -237,7 +212,7 @@ The application will be available at `http://localhost:3000`
 2. **Hot reload** is automatic (Turbopack)
 3. **Check for errors** in terminal and browser console
 4. **Test** in both light and dark modes and both design languages (Delight/Cyberpunk)
-5. **Verify** localStorage persistence (`oversight-current-budget-v2`, `oversight-saved-budgets-v2`, `oversight-app-meta-v2`, `budget-planner-design-language`)
+5. **Verify** localStorage persistence (`oversight-current-plan-v3`, `oversight-saved-plans-v3`, `oversight-app-meta-v3`, `budget-planner-design-language`)
 6. run `bun lint` to check for errors and fix them
 7. run `bun build` to build the application for production and see if there are any erros
 
@@ -325,97 +300,25 @@ The application uses a dedicated context for UI design language selection:
 #### Layout Structure
 
 ```
-RootLayout (layout.tsx)
-  └── ThemeProvider
-      └── DesignLanguageProvider
-          ├── / (Dashboard route)
-          │   └── BudgetProvider (budget-context.tsx)
-          │       └── BudgetDashboard (page.tsx)
-          │           ├── Header (ThemeToggle, CommandPaletteButton, Share/Import/Clear actions)
-          │           ├── Row 1: ChartSection | BudgetComparison
-          │           ├── Row 2: BudgetColumns (Income | Needs | Wants | Savings)
-          │           ├── BudgetProjectionCard
-          │           ├── TargetSettings
-          │           ├── BudgetManager
-          │           └── CommandPalette (mounted on dashboard only)
-          └── /onboarding route
-              └── BudgetProvider
-                  └── OnboardingFlow
+/ (page.tsx)
+  └── MotionConfig (honours reduced motion)
+      └── BudgetProvider
+          ├── SharedPlanView          when the URL carries a plan
+          └── Dashboard               (or a redirect to /onboarding for new visitors)
+              ├── TopBar              figures slide in once the hero scrolls away
+              ├── PlanView | FlowView | FutureView
+              ├── MobileNav, dialogs, Toaster
+              └── CommandPalette
 ```
 
-#### Key Components
+#### Conventions
 
-1. **BudgetColumn** (`budget-column.tsx`)
-
-   - Displays items for a single category
-   - Handles add/edit/remove operations
-   - Shows total and percentage
-   - Inline editing on click
-
-2. **BudgetInput** (`budget-input.tsx`)
-
-   - Reusable form for adding/editing items
-   - Validates input (label + positive amount)
-   - Auto-focuses on mount
-
-3. **BudgetPieChart** (`budget-pie-chart.tsx`)
-
-   - Main visualization showing 4 segments
-   - Handles click-to-drill-down
-   - Custom tooltips with income-based percentages
-
-4. **CategoryBreakdown** (`category-breakdown.tsx`)
-
-   - Detailed view of selected category
-   - Shows individual items as pie chart
-   - Back button to return to main view
-
-5. **BudgetComparison** (`page.tsx`)
-   - Custom target vs actual comparison (uses current target percentages)
-   - Progress bars with target indicators
-   - Unbudgeted income display
-   - Shows difference from target with color-coded badges
-
-6. **TargetSettings** (`target-settings.tsx`)
-   - Collapsible panel for customizing budget targets
-   - Slider and input controls for each category
-   - Validation ensures percentages total 100%
-   - Reset to default 50/30/20
-   - Evenly distribute remaining percentage feature
-   - Visual feedback with success messages
-
-7. **ShareBudgetDialog** (`share-budget-dialog.tsx`)
-   - Modal dialog for sharing current budget
-   - Generates shareable URL with encoded budget data
-   - Generates copyable code string
-   - Copy buttons with visual feedback
-
-8. **ImportBudgetDialog** (`import-budget-dialog.tsx`)
-   - Modal dialog for importing shared budgets
-   - Accepts pasted codes or auto-detects URL parameter
-   - Shows preview of budget before importing
-   - Validates codes and shows error messages
-
-9. **BudgetManager** (`budget-manager.tsx`)
-   - Collapsible panel for managing saved budgets
-   - Save current budget with custom or auto-generated name
-   - List saved budgets with load/rename/delete actions
-   - Shows budget summary (income, item counts)
-
-10. **BudgetProjectionCard** (`budget-projection-card.tsx`)
-   - Forecast view for cumulative spending, savings, and projected net worth
-   - Supports itemized/category breakdown and advanced assumptions
-
-11. **CommandPalette** (`command-palette/index.tsx`)
-   - Keyboard-first command center (`Cmd/Ctrl+K`) for budget actions
-   - Includes **theme picker action** and **design language picker action**
-   - Contains nested subviews for add/edit/import/share/rename/switch
-   - Mounted on dashboard route only
-
-12. **OnboardingFlow** (`onboarding/onboarding-flow.tsx`)
-   - Multi-step guided setup with save/replace guards
-   - Shares the same design language system as dashboard
-   - Supports both Delight and Cyberpunk in light/dark modes
+- **Undo instead of confirm.** Plan edits go through the reducer and are undoable, so they need no confirmation. Pass a `coalesceKey` when one gesture makes many edits (dragging a slider, typing an amount) so it undoes as one step.
+- **Only one row is open at a time**, tracked by `EditingProvider` in `ledger-row.tsx`.
+- **Amounts are always stored monthly.** Year view multiplies for display only.
+- **Rows ease their height** (`Reveal`). This is the one deliberate exception to transform/opacity-only animation: neighbours have to move with the panel.
+- **Savings** are categories with `kind: "save"`, or named like savings when unset; use `isSavingsCategory()`.
+- Private settings (`currentNetWorth`, `annualReturn`, `keepUnplanned`) are never serialized into links.
 
 ### Serialization System
 
@@ -426,8 +329,10 @@ The sharing system uses compression and URL-safe encoding:
 - `serializeBudget(state)` - Convert state to compact v4 JSON (strips IDs; subcategories nest via `children`)
 - `encodeBudget(state)` - Compress with pako + base64url encode
 - `decodeBudget(code)` - Decode and decompress shared code (accepts v2/v3/v4, returns v4)
-- `generateShareUrl(state)` - Create full URL with `?budget=` param
-- `getBudgetCodeFromUrl()` - Extract code from URL parameter
+- `generateShareUrl(state)` - Create full URL with a `#budget=` fragment (kept off the server)
+- `extractBudgetCode(text)` - Accept a bare code, or an old (`?budget=`) or new link
+- `getBudgetCodeFromUrl()` - Extract code from the current URL
+- `redactBudgetFromUrl(url)` - Strip a plan before reporting a URL
 - `clearBudgetFromUrl()` - Remove param without page reload
 - `getBudgetPreview(data)` - Get summary of serialized budget
 
@@ -436,7 +341,7 @@ The sharing system uses compression and URL-safe encoding:
 **Locations**: `src/lib/budget-context.tsx`, `src/lib/budget-storage.ts`
 
 - Saved budgets are managed in-memory in `BudgetContext` (single source of truth)
-- Persistence is handled by context to split v2 keys (current budget, saved budgets, and revision meta)
+- Persistence is handled by context to split v3 keys (current budget, saved budgets, and revision meta)
 - `budget-storage.ts` now provides helper utilities only:
   - `generateBudgetName()` - Auto-generate name with timestamp
   - `formatBudgetDate(dateString)` - Render timestamps for UI
@@ -489,24 +394,15 @@ The sharing system uses compression and URL-safe encoding:
 
 ### Data Persistence
 
-**Current Budget Storage Key**: `"oversight-current-budget-v2"`
-
-**Saved Budgets Storage Key**: `"oversight-saved-budgets-v2"`
-
-**Shared Revision Meta Key**: `"oversight-app-meta-v2"`
-
-**Format**:
-- Current budget key stores `version` + current budget payload (categories, targets, name)
-- Saved budgets key stores `version` + saved budgets array
-- Meta key stores `version`, monotonic `revision`, and `updatedAt` for cross-tab sync ordering
+**Keys**: `oversight-current-plan-v3`, `oversight-saved-plans-v3`, `oversight-app-meta-v3` (monotonic `revision` for cross-tab ordering). v2 keys are read once and migrated.
 
 **Hydration Strategy**:
 
 1. Server renders with empty initial state
-2. Client hydrates and loads v2 keys from localStorage
+2. Client hydrates and loads v3 keys (or migrates v2) from localStorage
 3. Parsed values are normalized/validated before dispatching hydrate action
 4. Subsequent in-memory changes persist via debounced writes
-5. Pending writes flush on `visibilitychange`/`beforeunload`
+5. Pending writes flush on `visibilitychange`/`beforeunload` and when the provider unmounts
 6. Cross-tab `storage` events reconcile by revision (last write wins)
 
 **Design Language Storage Key**: `"budget-planner-design-language"`
@@ -523,9 +419,8 @@ The sharing system uses compression and URL-safe encoding:
 - `data`: SerializedBudget (compact format without IDs)
 
 **URL Sharing**:
-- Budgets can be shared via URL with `?budget=<encoded_data>` parameter
-- On page load, if URL contains budget param, ImportBudgetDialog opens automatically
-- After import or cancel, the URL parameter is cleared without page reload
+- `/#budget=<code>` opens `SharedPlanView`; nothing is stored until "Make a copy", which saves the current plan first
+- Links made before the fragment change (`?budget=`) still work
 
 **Important**: Always check `isHydrated` before rendering components that depend on localStorage.
 
@@ -567,16 +462,6 @@ The sharing system uses compression and URL-safe encoding:
 
 ## 🔧 Common Tasks & Patterns
 
-### Adding a New Category
-
-1. Update `CategoryName` type in `src/types/budget.ts`
-2. Add config to `CATEGORY_CONFIG`
-3. Update `initialState` in `budget-context.tsx`
-4. Add to `CATEGORIES` array in `budget-columns.tsx`
-5. Update `TargetPercentages` type if it's a spending category
-6. Update `TargetSettings` component if it should be customizable
-7. Update grid layout if needed
-
 ### Modifying Animation Speeds
 
 Look for `transition={{ duration: X }}` in components:
@@ -587,25 +472,10 @@ Look for `transition={{ duration: X }}` in components:
 
 ### Changing Colors
 
-1. For semantic category accents, update mappings in `src/lib/design-language.ts` (`getCategoryColor`, `getItemizedCategoryPalette`)
+1. For semantic category accents, update mappings in `src/lib/design-language.ts` (`getCategoryColorByIndex`, `getIncomeColor`)
 2. Keep `CATEGORY_CONFIG` colors for backward compatibility; avoid using them directly for themed UI accents
 3. Update design-language token overrides in `src/app/globals.css` (`html[data-design-language="delight"]`, `html.dark[data-design-language="delight"]`)
 4. Ensure contrast ratios meet accessibility standards in both design languages and light/dark modes
-
-### Modifying Target Percentages
-
-1. Default targets are in `CATEGORY_CONFIG` in `src/types/budget.ts`
-2. Users can customize via `TargetSettings` component
-3. Custom targets are stored in `state.targetPercentages` and persisted to localStorage
-4. Always use `getTargetPercentage()` from context, not `CATEGORY_CONFIG` directly
-5. The `BudgetComparison` component automatically uses current targets
-
-### Adding New Chart Types
-
-1. Import from `recharts`
-2. Follow pattern in `budget-pie-chart.tsx`
-3. Use `ResponsiveContainer` for responsiveness
-4. Add custom tooltips if needed
 
 ### Debugging State Issues
 
@@ -687,7 +557,7 @@ Currently none required. If adding:
 **Correct**:
 ```typescript
 import { useBudget } from "@/lib/budget-context";
-import { BudgetColumn } from "@/components/budget-column";
+import { Money } from "@/components/dashboard/money";
 import { formatCurrency } from "@/lib/utils";
 import { BudgetItem } from "@/types/budget";
 ```
@@ -695,7 +565,7 @@ import { BudgetItem } from "@/types/budget";
 **Incorrect** (relative imports):
 ```typescript
 import { useBudget } from "./budget-context";  // ❌ Don't use relative imports
-import { BudgetColumn } from "./budget-column";  // ❌ Don't use relative imports
+import { Money } from "./money";  // ❌ Don't use relative imports
 ```
 
 **Why**: 
@@ -717,12 +587,8 @@ import { BudgetColumn } from "./budget-column";  // ❌ Don't use relative impor
 
 ## 🔍 Testing Strategy
 
-Currently no automated tests. For adding tests:
-
-1. **Unit Tests**: Jest or Vitest for utilities
-2. **Component Tests**: React Testing Library
-3. **E2E Tests**: Playwright or Cypress
-4. **Visual Regression**: Chromatic or Percy
+- **Unit**: `bun test src`
+- **E2E**: `bun run build && bun run test:e2e` (Playwright, `tests/e2e/`). Screenshot specs rewrite `tests/e2e/__screenshots__`.
 
 ## 📚 Additional Resources
 
@@ -730,7 +596,6 @@ Currently no automated tests. For adding tests:
 - [Bun Documentation](https://bun.sh/docs)
 - [ShadCN/UI Components](https://ui.shadcn.com)
 - [Framer Motion Docs](https://www.framer.com/motion/)
-- [Recharts Documentation](https://recharts.org)
 - [Tailwind CSS v4 Docs](https://tailwindcss.com/docs)
 
 ## 👤 Author & Maintenance
@@ -739,7 +604,7 @@ Currently no automated tests. For adding tests:
 
 **Project Status**: Active Development
 
-**Last Updated**: February 2026
+**Last Updated**: December 2026
 
 ---
 
@@ -752,14 +617,14 @@ When working on this codebase:
 3. **Follow** existing animation patterns (fast for interactive, slower for initial load)
 4. **Memoize** expensive calculations and callbacks
 5. **Test** in both light and dark modes **and** both design languages (Delight/Cyberpunk)
-6. **Verify** localStorage persistence after changes (including `oversight-current-budget-v2`, `oversight-saved-budgets-v2`, `oversight-app-meta-v2`, and `budget-planner-design-language`)
+6. **Verify** localStorage persistence after changes (including `oversight-current-plan-v3`, `oversight-saved-plans-v3`, `oversight-app-meta-v3`, and `budget-planner-design-language`)
 7. **Maintain** TypeScript strict mode compliance
 8. **Use** existing UI components from `src/components/ui/` when possible
 9. **Follow** the established file structure
 10. **Update** this document if adding significant features or changing architecture
 11. **Remember** that target percentages are customizable - don't hardcode 50/30/20
-12. **Use** `getTargetPercentage()` to get current targets, not `CATEGORY_CONFIG`
-13. **For category colors**, use `getCategoryColor(...)` / `getItemizedCategoryPalette(...)` with current design language
+12. **Use** `getEffectiveTargetForCategory()` to get current targets, not `CATEGORY_CONFIG`
+13. **For category colors**, use `resolveCategoryColor(...)` with the current design language
 14. **Command palette scope**: keep `Cmd/Ctrl+K` mounted on dashboard route unless intentionally expanded
 
 When making changes:

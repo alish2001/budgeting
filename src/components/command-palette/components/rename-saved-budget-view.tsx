@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { Command } from "cmdk";
 import { motion } from "framer-motion";
-import { ArrowLeft, Edit2, FolderOpen, Loader2, Search } from "lucide-react";
+import { ArrowLeft, Edit2, FolderOpen, Search } from "lucide-react";
 import { useBudget } from "@/lib/budget-context";
 import { formatBudgetDate } from "@/lib/budget-storage";
 import { KeyboardShortcut } from "./keyboard-shortcut";
@@ -24,7 +24,6 @@ export function RenameSavedBudgetView({
   const [search, setSearch] = useState("");
   const [selectedBudgetId, setSelectedBudgetId] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [isSaving, setIsSaving] = useState(false);
 
   const selectedBudget = useMemo(
     () => savedBudgets.find((budget) => budget.id === selectedBudgetId) || null,
@@ -45,19 +44,15 @@ export function RenameSavedBudgetView({
 
   const handleRename = (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!selectedBudget || !name.trim() || isSaving) return;
+    if (!selectedBudget || !name.trim()) return;
 
-    setIsSaving(true);
-    setTimeout(() => {
-      const renamed = renameSavedBudget(selectedBudget.id, name.trim());
-      setIsSaving(false);
+    const renamed = renameSavedBudget(selectedBudget.id, name.trim());
 
-      if (renamed) {
-        onSuccess();
-      } else {
-        setSelectedBudgetId(null);
-      }
-    }, 300);
+    if (renamed) {
+      onSuccess();
+    } else {
+      setSelectedBudgetId(null);
+    }
   };
 
   if (!isHydrated) return null;
@@ -179,23 +174,13 @@ export function RenameSavedBudgetView({
                 handleRename();
               }
             }}
-            disabled={isSaving}
           />
         </div>
 
         <div className="flex items-center justify-between pt-2">
-          <Button type="submit" disabled={!name.trim() || isSaving} className="h-9 px-4 gap-2">
-            {isSaving ? (
-              <>
-                <Loader2 className="size-4 animate-spin" />
-                Renaming…
-              </>
-            ) : (
-              <>
-                <Edit2 className="size-4" />
+          <Button type="submit" disabled={!name.trim()} className="h-9 px-4 gap-2">
+            <Edit2 className="size-4" />
                 Rename
-              </>
-            )}
           </Button>
           <span className="text-xs text-muted-foreground hidden sm:block">
             Press <kbd className="px-1.5 py-0.5 bg-muted rounded text-[10px] font-mono">⌘↵</kbd> to rename

@@ -1,0 +1,218 @@
+import type {
+  BudgetCategory,
+  BudgetLineItem,
+  BudgetPlan,
+  BudgetPlanSettings,
+  IncomeItem,
+  SerializedBudgetV4,
+  SerializedCategoryV4,
+} from "@/types/budget";
+import { createId, repairCategoryTree } from "@/lib/budget-plan";
+
+// ---------------------------------------------------------------------------
+// Normalization of untrusted data: storage, share codes, backup files
+// ---------------------------------------------------------------------------
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+export function normalizeIsoDate(dateString: unknown, fallbackIso: string): string {
+  if (typeof dateString === "string" && !Number.isNaN(Date.parse(dateString))) {
+    return dateString;
+  }
+  return fallbackIso;
+}
+
+export function normalizeAmount(amount: unknown): number | null {
+  if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) {
+    return null;
+  }
+  return amount;
+}
+
+export function normalizeLabel(label: unknown): string {
+  return typeof label === "string" ? label.trim() : "";
+}
+
+export function normalizePlan(value: unknown): BudgetPlan | null {
+  if (!isRecord(value)) return null;
+  if (!Array.isArray(value.categories) || !Array.isArray(value.budgetItems)) {
+    return null;
+  }
+
+  const now = new Date().toISOString();
+  const knownCategoryIds = new Set<string>();
+
+  const categories: BudgetCategory[] = value.categories
+    .map((raw, index): BudgetCategory | null => {
+      if (!isRecord(raw)) return null;
+      const id =
+        typeof raw.id === "string" && raw.id.trim() ? raw.id : createId();
+      const name = normalizeLabel(raw.name) || "Category";
+      const targetPercentage =
+        typeof raw.targetPercentage === "number" &&
+        Number.isFinite(raw.targetPercentage)
+          ? raw.targetPercentage
+          : 0;
+      const colorToken =
+        typeof raw.colorToken === "string" && raw.colorToken.trim()
+          ? raw.colorToken
+          : "#64748b";
+      const sortOrder =
+        typeof raw.sortOrder === "number" && Number.isFinite(raw.sortOrder)
+          ? raw.sortOrder
+          : index;
+      knownCategoryIds.add(id);
+      return {
+        id,
+        name,
+        targetPercentage,
+        colorToken,
+        sortOrder,
+        parentCategoryId:
+          typeof raw.parentCategoryId === "string" ? raw.parentCategoryId : null,
+        ...(raw.kind === "save" || raw.kind === "spend" ? { kind: raw.kind } : {}),
+        isDefault: raw.isDefault === true,
+        createdAt: normalizeIsoDate(raw.createdAt, now),
+        updatedAt: normalizeIsoDate(raw.updatedAt, now),
+      };
+    })
+    .filter((category): category is BudgetCategory => category !== null);
+
+  const budgetItems: BudgetLineItem[] = value.budgetItems
+    .map((raw, index): BudgetLineItem | null => {
+      if (!isRecord(raw)) return null;
+      const label = normalizeLabel(raw.label);
+      const amount = normalizeAmount(raw.amount);
+      if (!label || amount === null) return null;
+      const categoryId =
+        typeof raw.categoryId === "string" && knownCategoryIds.has(raw.categoryId)
+          ? raw.categoryId
+          : null;
+      return {
+        id: typeof raw.id === "string" && raw.id.trim() ? raw.id : createId(),
+        label,
+        amount,
+        categoryId,
+        sortOrder:
+          typeof raw.sortOrder === "number" && Number.isFinite(raw.sortOrder)
+            ? raw.sortOrder
+            : index,
+      };
+    })
+    .filter((item): item is BudgetLineItem => item !== null);
+
+  const incomeItems: IncomeItem[] = Array.isArray(value.incomeItems)
+    ? value.incomeItems
+        .map((raw, index): IncomeItem | null => {
+          if (!isRecord(raw)) return null;
+          const label = normalizeLabel(raw.label);
+          const amount = normalizeAmount(raw.amount);
+          if (!label || amount === null) return null;
+          return {
+            id: typeof raw.id === "string" && raw.id.trim() ? raw.id : createId(),
+            label,
+            amount,
+            sortOrder:
+              typeof raw.sortOrder === "number" && Number.isFinite(raw.sortOrder)
+                ? raw.sortOrder
+                : index,
+          };
+        })
+        .filter((item): item is IncomeItem => item !== null)
+    : [];
+
+  const rawSettings = isRecord(value.settings) ? value.settings : {};
+  const settings: BudgetPlanSettings = {
+    unassignedBehavior:
+      rawSettings.unassignedBehavior === "delete" ? "delete" : "keep",
+  };
+  if (Number.isFinite(rawSettings.currentNetWorth)) {
+    settings.currentNetWorth = rawSettings.currentNetWorth as number;
+  }
+  if (Number.isFinite(rawSettings.annualReturn)) {
+    settings.annualReturn = rawSettings.annualReturn as number;
+  }
+  if (typeof rawSettings.keepUnplanned === "boolean") {
+    settings.keepUnplanned = rawSettings.keepUnplanned;
+  }
+
+  const name =
+    typeof value.name === "string" && value.name.trim()
+      ? value.name.trim()
+      : undefined;
+
+  return {
+    id: typeof value.id === "string" && value.id.trim() ? value.id : createId(),
+    name,
+    schemaVersion: 3,
+    incomeItems,
+    categories: repairCategoryTree(categories),
+    budgetItems,
+    settings,
+    selectedCategoryId: null,
+    createdAt: normalizeIsoDate(value.createdAt, now),
+    updatedAt: normalizeIsoDate(value.updatedAt, now),
+  };
+}
+
+// Defensive bound on `children` recursion when reading untrusted payloads.
+const MAX_SERIALIZED_CATEGORY_DEPTH = 32;
+
+/** Accepts v3 or v4 saved-budget payloads, always returning v4. */
+export function normalizeSerializedBudget(value: unknown): SerializedBudgetV4 | null {
+  if (!isRecord(value) || (value.version !== 3 && value.version !== 4)) {
+    return null;
+  }
+  if (!Array.isArray(value.income) || !Array.isArray(value.categories)) {
+    return null;
+  }
+
+  const cleanItems = (raw: unknown) =>
+    Array.isArray(raw)
+      ? raw
+          .map((item) => {
+            if (!isRecord(item)) return null;
+            const label = normalizeLabel(item.label);
+            const amount = normalizeAmount(item.amount);
+            if (!label || amount === null) return null;
+            return { label, amount };
+          })
+          .filter((item): item is { label: string; amount: number } => item !== null)
+      : [];
+
+  const cleanCategories = (raw: unknown, depth: number): SerializedCategoryV4[] =>
+    Array.isArray(raw) && depth < MAX_SERIALIZED_CATEGORY_DEPTH
+      ? raw
+          .map((entry): SerializedCategoryV4 | null => {
+            if (!isRecord(entry)) return null;
+            const category: SerializedCategoryV4 = {
+              name: normalizeLabel(entry.name) || "Category",
+              targetPercentage:
+                typeof entry.targetPercentage === "number" &&
+                Number.isFinite(entry.targetPercentage)
+                  ? entry.targetPercentage
+                  : 0,
+              items: cleanItems(entry.items),
+            };
+            if (entry.kind === "save" || entry.kind === "spend") category.kind = entry.kind;
+            const children = cleanCategories(entry.children, depth + 1);
+            if (children.length > 0) category.children = children;
+            return category;
+          })
+          .filter((category): category is SerializedCategoryV4 => category !== null)
+      : [];
+
+  return {
+    version: 4,
+    name:
+      typeof value.name === "string" && value.name.trim()
+        ? value.name.trim()
+        : undefined,
+    income: cleanItems(value.income),
+    categories: cleanCategories(value.categories, 0),
+    unassigned: value.unassigned ? cleanItems(value.unassigned) : undefined,
+  };
+}
+

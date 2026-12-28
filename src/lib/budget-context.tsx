@@ -8,6 +8,7 @@ import {
   useMemo,
   useReducer,
   useRef,
+  useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -16,10 +17,11 @@ import {
   BudgetCategory,
   BudgetLineItem,
   BudgetPlan,
+  BudgetPlanSettings,
+  CategoryKind,
   IncomeItem,
   SavedBudget,
   SerializedBudgetV4,
-  SerializedCategoryV4,
   SpecialSelectionId,
 } from "@/types/budget";
 import {
@@ -40,12 +42,20 @@ import {
   serializedV3ToV4,
   promoteChildrenOf,
   reindexSiblingGroups,
-  repairCategoryTree,
   serializePlan,
   serializedV2ToV3,
   wouldCreateCycle,
 } from "@/lib/budget-plan";
 import { generateBudgetName } from "@/lib/budget-storage";
+import {
+  isRecord,
+  normalizeAmount,
+  normalizeIsoDate,
+  normalizeLabel,
+  normalizePlan,
+  normalizeSerializedBudget,
+} from "@/lib/budget-normalize";
+import { formatMoney } from "@/lib/utils";
 
 // v3 storage keys
 export const CURRENT_PLAN_STORAGE_KEY = "oversight-current-plan-v3";
@@ -89,7 +99,7 @@ interface PersistedMetaV3 {
   updatedAt: string;
 }
 
-interface BudgetStoreState {
+export interface BudgetStoreState {
   currentPlan: BudgetPlan;
   savedBudgets: SavedBudget[];
   revision: number;
@@ -102,12 +112,14 @@ interface BudgetStoreState {
 type BudgetAction =
   | { type: "HYDRATE"; storeState: BudgetStoreState }
   | { type: "ADD_INCOME_ITEM"; item: IncomeItem }
-  | { type: "UPDATE_INCOME_ITEM"; id: string; label: string; amount: number }
+  | { type: "UPDATE_INCOME_ITEM"; id: string; label: string; amount: number; coalesceKey?: string }
   | { type: "REMOVE_INCOME_ITEM"; id: string }
   | { type: "ADD_CATEGORY"; category: BudgetCategory }
   | { type: "RENAME_CATEGORY"; categoryId: string; name: string }
   | { type: "UPDATE_CATEGORY_TARGET"; categoryId: string; targetPercentage: number }
-  | { type: "SET_CATEGORY_TARGETS"; targets: Record<string, number> }
+  | { type: "SET_CATEGORY_TARGETS"; targets: Record<string, number>; coalesceKey?: string }
+  | { type: "SET_CATEGORY_KIND"; categoryId: string; kind: CategoryKind }
+  | { type: "UPDATE_SETTINGS"; settings: Partial<BudgetPlanSettings>; coalesceKey?: string }
   | {
       type: "DELETE_CATEGORY";
       categoryId: string;
@@ -126,13 +138,14 @@ type BudgetAction =
       orderedCategoryIds: string[];
     }
   | { type: "ADD_BUDGET_ITEM"; item: BudgetLineItem }
-  | { type: "UPDATE_BUDGET_ITEM"; id: string; label: string; amount: number }
+  | { type: "UPDATE_BUDGET_ITEM"; id: string; label: string; amount: number; coalesceKey?: string }
   | { type: "REMOVE_BUDGET_ITEM"; id: string }
   | { type: "MOVE_BUDGET_ITEM"; id: string; categoryId: string | null; index?: number }
   | { type: "SET_SELECTED_CATEGORY"; categoryId: string | SpecialSelectionId | null }
   | { type: "CLEAR_ALL" }
   | { type: "IMPORT_PLAN"; plan: BudgetPlan }
-  | { type: "SET_CURRENT_BUDGET_NAME"; name: string | undefined }
+  | { type: "RESTORE_BACKUP"; plan: BudgetPlan; savedBudgets: SavedBudget[] }
+  | { type: "SET_CURRENT_BUDGET_NAME"; name: string | undefined; automatic?: boolean }
   | { type: "SAVE_CURRENT_BUDGET"; budget: SavedBudget; budgetName: string }
   | { type: "LOAD_SAVED_BUDGET"; budgetId: string }
   | { type: "RENAME_SAVED_BUDGET"; budget: SavedBudget }
@@ -161,199 +174,8 @@ function getBudgetNameOrDefault(name: string | undefined, fallback?: string): st
 }
 
 // ---------------------------------------------------------------------------
-// Normalization / parsing
+// Parsing
 // ---------------------------------------------------------------------------
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function normalizeIsoDate(dateString: unknown, fallbackIso: string): string {
-  if (typeof dateString === "string" && !Number.isNaN(Date.parse(dateString))) {
-    return dateString;
-  }
-  return fallbackIso;
-}
-
-function normalizeAmount(amount: unknown): number | null {
-  if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) {
-    return null;
-  }
-  return amount;
-}
-
-function normalizeLabel(label: unknown): string {
-  return typeof label === "string" ? label.trim() : "";
-}
-
-function normalizePlan(value: unknown): BudgetPlan | null {
-  if (!isRecord(value)) return null;
-  if (!Array.isArray(value.categories) || !Array.isArray(value.budgetItems)) {
-    return null;
-  }
-
-  const now = new Date().toISOString();
-  const knownCategoryIds = new Set<string>();
-
-  const categories: BudgetCategory[] = value.categories
-    .map((raw, index): BudgetCategory | null => {
-      if (!isRecord(raw)) return null;
-      const id =
-        typeof raw.id === "string" && raw.id.trim() ? raw.id : createId();
-      const name = normalizeLabel(raw.name) || "Category";
-      const targetPercentage =
-        typeof raw.targetPercentage === "number" &&
-        Number.isFinite(raw.targetPercentage)
-          ? raw.targetPercentage
-          : 0;
-      const colorToken =
-        typeof raw.colorToken === "string" && raw.colorToken.trim()
-          ? raw.colorToken
-          : "#64748b";
-      const sortOrder =
-        typeof raw.sortOrder === "number" && Number.isFinite(raw.sortOrder)
-          ? raw.sortOrder
-          : index;
-      knownCategoryIds.add(id);
-      return {
-        id,
-        name,
-        targetPercentage,
-        colorToken,
-        sortOrder,
-        parentCategoryId:
-          typeof raw.parentCategoryId === "string" ? raw.parentCategoryId : null,
-        isDefault: raw.isDefault === true,
-        createdAt: normalizeIsoDate(raw.createdAt, now),
-        updatedAt: normalizeIsoDate(raw.updatedAt, now),
-      };
-    })
-    .filter((category): category is BudgetCategory => category !== null);
-
-  const budgetItems: BudgetLineItem[] = value.budgetItems
-    .map((raw, index): BudgetLineItem | null => {
-      if (!isRecord(raw)) return null;
-      const label = normalizeLabel(raw.label);
-      const amount = normalizeAmount(raw.amount);
-      if (!label || amount === null) return null;
-      const categoryId =
-        typeof raw.categoryId === "string" && knownCategoryIds.has(raw.categoryId)
-          ? raw.categoryId
-          : null;
-      return {
-        id: typeof raw.id === "string" && raw.id.trim() ? raw.id : createId(),
-        label,
-        amount,
-        categoryId,
-        sortOrder:
-          typeof raw.sortOrder === "number" && Number.isFinite(raw.sortOrder)
-            ? raw.sortOrder
-            : index,
-      };
-    })
-    .filter((item): item is BudgetLineItem => item !== null);
-
-  const incomeItems: IncomeItem[] = Array.isArray(value.incomeItems)
-    ? value.incomeItems
-        .map((raw, index): IncomeItem | null => {
-          if (!isRecord(raw)) return null;
-          const label = normalizeLabel(raw.label);
-          const amount = normalizeAmount(raw.amount);
-          if (!label || amount === null) return null;
-          return {
-            id: typeof raw.id === "string" && raw.id.trim() ? raw.id : createId(),
-            label,
-            amount,
-            sortOrder:
-              typeof raw.sortOrder === "number" && Number.isFinite(raw.sortOrder)
-                ? raw.sortOrder
-                : index,
-          };
-        })
-        .filter((item): item is IncomeItem => item !== null)
-    : [];
-
-  const settingsBehavior =
-    isRecord(value.settings) && value.settings.unassignedBehavior === "delete"
-      ? "delete"
-      : "keep";
-
-  const name =
-    typeof value.name === "string" && value.name.trim()
-      ? value.name.trim()
-      : undefined;
-
-  return {
-    id: typeof value.id === "string" && value.id.trim() ? value.id : createId(),
-    name,
-    schemaVersion: 3,
-    incomeItems,
-    categories: repairCategoryTree(categories),
-    budgetItems,
-    settings: { unassignedBehavior: settingsBehavior },
-    selectedCategoryId: null,
-    createdAt: normalizeIsoDate(value.createdAt, now),
-    updatedAt: normalizeIsoDate(value.updatedAt, now),
-  };
-}
-
-// Defensive bound on `children` recursion when reading untrusted payloads.
-const MAX_SERIALIZED_CATEGORY_DEPTH = 32;
-
-/** Accepts v3 or v4 saved-budget payloads, always returning v4. */
-function normalizeSerializedBudget(value: unknown): SerializedBudgetV4 | null {
-  if (!isRecord(value) || (value.version !== 3 && value.version !== 4)) {
-    return null;
-  }
-  if (!Array.isArray(value.income) || !Array.isArray(value.categories)) {
-    return null;
-  }
-
-  const cleanItems = (raw: unknown) =>
-    Array.isArray(raw)
-      ? raw
-          .map((item) => {
-            if (!isRecord(item)) return null;
-            const label = normalizeLabel(item.label);
-            const amount = normalizeAmount(item.amount);
-            if (!label || amount === null) return null;
-            return { label, amount };
-          })
-          .filter((item): item is { label: string; amount: number } => item !== null)
-      : [];
-
-  const cleanCategories = (raw: unknown, depth: number): SerializedCategoryV4[] =>
-    Array.isArray(raw) && depth < MAX_SERIALIZED_CATEGORY_DEPTH
-      ? raw
-          .map((entry): SerializedCategoryV4 | null => {
-            if (!isRecord(entry)) return null;
-            const category: SerializedCategoryV4 = {
-              name: normalizeLabel(entry.name) || "Category",
-              targetPercentage:
-                typeof entry.targetPercentage === "number" &&
-                Number.isFinite(entry.targetPercentage)
-                  ? entry.targetPercentage
-                  : 0,
-              items: cleanItems(entry.items),
-            };
-            const children = cleanCategories(entry.children, depth + 1);
-            if (children.length > 0) category.children = children;
-            return category;
-          })
-          .filter((category): category is SerializedCategoryV4 => category !== null)
-      : [];
-
-  return {
-    version: 4,
-    name:
-      typeof value.name === "string" && value.name.trim()
-        ? value.name.trim()
-        : undefined,
-    income: cleanItems(value.income),
-    categories: cleanCategories(value.categories, 0),
-    unassigned: value.unassigned ? cleanItems(value.unassigned) : undefined,
-  };
-}
 
 function normalizeSavedBudget(value: unknown): SavedBudget | null {
   if (!isRecord(value)) return null;
@@ -633,9 +455,11 @@ function withPlan(
   state: BudgetStoreState,
   updater: (plan: BudgetPlan) => BudgetPlan,
 ): BudgetStoreState {
+  const updated = updater(state.currentPlan);
+  if (updated === state.currentPlan) return state;
   return {
     ...state,
-    currentPlan: { ...updater(state.currentPlan), updatedAt: new Date().toISOString() },
+    currentPlan: { ...updated, updatedAt: new Date().toISOString() },
     revision: state.revision + 1,
   };
 }
@@ -705,6 +529,22 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
             ? { ...category, targetPercentage: action.targets[category.id] }
             : category,
         ),
+      }));
+
+    case "SET_CATEGORY_KIND":
+      return withPlan(state, (plan) => ({
+        ...plan,
+        categories: plan.categories.map((category) =>
+          category.id === action.categoryId
+            ? { ...category, kind: action.kind }
+            : category,
+        ),
+      }));
+
+    case "UPDATE_SETTINGS":
+      return withPlan(state, (plan) => ({
+        ...plan,
+        settings: { ...plan.settings, ...action.settings },
       }));
 
     case "DELETE_CATEGORY":
@@ -836,6 +676,13 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
             ? targetItems.length
             : Math.max(0, Math.min(action.index, targetItems.length));
 
+        const currentIndex = targetItems.filter(
+          (item) => item.sortOrder < moving.sortOrder,
+        ).length;
+        if (moving.categoryId === action.categoryId && currentIndex === insertIndex) {
+          return plan;
+        }
+
         const updatedMoving: BudgetLineItem = {
           ...moving,
           categoryId: action.categoryId,
@@ -879,9 +726,24 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
         currentPlan: {
           ...action.plan,
           name: action.plan.name ?? state.currentPlan.name,
+          // Net worth assumptions are yours, not the shared plan's.
+          settings: state.currentPlan.settings,
         },
         revision: state.revision + 1,
       };
+
+    case "RESTORE_BACKUP": {
+      const existing = new Set(state.savedBudgets.map((budget) => budget.id));
+      return {
+        ...state,
+        currentPlan: action.plan,
+        savedBudgets: [
+          ...state.savedBudgets,
+          ...action.savedBudgets.filter((budget) => !existing.has(budget.id)),
+        ],
+        revision: state.revision + 1,
+      };
+    }
 
     case "SET_CURRENT_BUDGET_NAME":
       return withPlan(state, (plan) => ({ ...plan, name: action.name }));
@@ -899,6 +761,7 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
       if (!budget) return state;
       const plan = planFromSerialized(budget.data);
       plan.name = budget.name;
+      plan.settings = state.currentPlan.settings;
       return {
         ...state,
         currentPlan: plan,
@@ -930,6 +793,185 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
 }
 
 // ---------------------------------------------------------------------------
+// Undo history
+//
+// Every edit to the current plan can be undone. Saved budgets are separate
+// documents, so the only change to them in history is a deletion.
+// ---------------------------------------------------------------------------
+
+const HISTORY_LIMIT = 100;
+
+interface HistoryEntry {
+  plan: BudgetPlan;
+  label: string;
+  deletedBudget?: SavedBudget;
+}
+
+export interface BudgetNotice {
+  id: number;
+  message: string;
+  canUndo: boolean;
+}
+
+export interface HistoryState {
+  store: BudgetStoreState;
+  past: HistoryEntry[];
+  future: HistoryEntry[];
+  /** Edits sharing a key (one slider drag, one field) undo as one step. */
+  coalesceKey: string | null;
+  notice: BudgetNotice | null;
+  noticeCount: number;
+}
+
+type HistoryAction = BudgetAction | { type: "UNDO" } | { type: "REDO" };
+
+/** Past-tense description, plus whether it deserves a toast of its own. */
+function describeAction(
+  store: BudgetStoreState,
+  action: BudgetAction,
+): { label: string; announce: boolean } {
+  const plan = store.currentPlan;
+  const itemLabel = (id: string) =>
+    [...plan.budgetItems, ...plan.incomeItems].find((item) => item.id === id)?.label ??
+    "item";
+  const categoryName = (id: string) =>
+    plan.categories.find((category) => category.id === id)?.name ?? "category";
+  const quiet = (label: string) => ({ label, announce: false });
+  const loud = (label: string) => ({ label, announce: true });
+
+  switch (action.type) {
+    case "ADD_INCOME_ITEM":
+    case "ADD_BUDGET_ITEM":
+      return quiet(`Added ${action.item.label} ${formatMoney(action.item.amount)}`);
+    case "UPDATE_INCOME_ITEM":
+    case "UPDATE_BUDGET_ITEM":
+      return quiet(`Changed ${itemLabel(action.id)}`);
+    case "REMOVE_INCOME_ITEM":
+    case "REMOVE_BUDGET_ITEM":
+      return loud(`Removed ${itemLabel(action.id)}`);
+    case "MOVE_BUDGET_ITEM":
+      return quiet(`Moved ${itemLabel(action.id)}`);
+    case "ADD_CATEGORY":
+      return quiet(`Added ${action.category.name}`);
+    case "RENAME_CATEGORY":
+      return quiet(`Renamed ${categoryName(action.categoryId)}`);
+    case "DELETE_CATEGORY":
+      return loud(`Deleted ${categoryName(action.categoryId)}`);
+    case "MOVE_CATEGORY":
+    case "REORDER_CATEGORIES":
+      return quiet("Moved category");
+    case "CLEAR_ALL":
+      return loud("Cleared the plan");
+    case "IMPORT_PLAN":
+      return loud("Opened a shared plan");
+    case "RESTORE_BACKUP":
+      return loud("Restored your backup");
+    case "LOAD_SAVED_BUDGET":
+      return loud(
+        `Opened ${store.savedBudgets.find((budget) => budget.id === action.budgetId)?.name ?? "saved plan"}`,
+      );
+    case "DELETE_SAVED_BUDGET":
+      return loud(
+        `Deleted ${store.savedBudgets.find((budget) => budget.id === action.budgetId)?.name ?? "saved plan"}`,
+      );
+    case "UPDATE_CATEGORY_TARGET":
+    case "SET_CATEGORY_TARGETS":
+      return quiet("Changed targets");
+    default:
+      return quiet("Changed the plan");
+  }
+}
+
+function isUndoable(action: BudgetAction): boolean {
+  switch (action.type) {
+    case "HYDRATE":
+    case "SET_SELECTED_CATEGORY":
+    case "SAVE_CURRENT_BUDGET":
+    case "RENAME_SAVED_BUDGET":
+      return false;
+    case "SET_CURRENT_BUDGET_NAME":
+      return !action.automatic;
+    default:
+      return true;
+  }
+}
+
+export function createHistory(store: BudgetStoreState): HistoryState {
+  return {
+    store,
+    past: [],
+    future: [],
+    coalesceKey: null,
+    notice: null,
+    noticeCount: 0,
+  };
+}
+
+export function historyReducer(state: HistoryState, action: HistoryAction): HistoryState {
+  if (action.type === "UNDO" || action.type === "REDO") {
+    const isUndo = action.type === "UNDO";
+    const source = isUndo ? state.past : state.future;
+    const entry = source[source.length - 1];
+    if (!entry) return state;
+
+    const { store } = state;
+    const { deletedBudget } = entry;
+    let savedBudgets = store.savedBudgets;
+    if (deletedBudget) {
+      savedBudgets = savedBudgets.filter((budget) => budget.id !== deletedBudget.id);
+      if (isUndo) savedBudgets = [deletedBudget, ...savedBudgets];
+    }
+
+    const mirrored: HistoryEntry = { ...entry, plan: store.currentPlan };
+    const noticeCount = state.noticeCount + 1;
+    return {
+      store: { currentPlan: entry.plan, savedBudgets, revision: store.revision + 1 },
+      past: isUndo ? state.past.slice(0, -1) : [...state.past, mirrored],
+      future: isUndo ? [...state.future, mirrored] : state.future.slice(0, -1),
+      coalesceKey: null,
+      notice: {
+        id: noticeCount,
+        message: `${isUndo ? "Undid" : "Redid"}: ${entry.label}`,
+        canUndo: false,
+      },
+      noticeCount,
+    };
+  }
+
+  if (action.type === "HYDRATE") {
+    return { ...createHistory(action.storeState), noticeCount: state.noticeCount };
+  }
+
+  const store = budgetReducer(state.store, action);
+  if (store === state.store) return state;
+  if (!isUndoable(action)) return { ...state, store };
+
+  const coalesceKey = "coalesceKey" in action ? action.coalesceKey ?? null : null;
+  if (coalesceKey !== null && coalesceKey === state.coalesceKey) {
+    return { ...state, store };
+  }
+
+  const { label, announce } = describeAction(state.store, action);
+  const entry: HistoryEntry = { plan: state.store.currentPlan, label };
+  if (action.type === "DELETE_SAVED_BUDGET") {
+    entry.deletedBudget = state.store.savedBudgets.find(
+      (budget) => budget.id === action.budgetId,
+    );
+  }
+
+  const noticeCount = announce ? state.noticeCount + 1 : state.noticeCount;
+  return {
+    store,
+    past: [...state.past, entry].slice(-HISTORY_LIMIT),
+    future: [],
+    coalesceKey,
+    // A new edit makes an older "Undo" offer point at the wrong step.
+    notice: announce ? { id: noticeCount, message: label, canUndo: true } : null,
+    noticeCount,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Context
 // ---------------------------------------------------------------------------
 
@@ -940,7 +982,12 @@ interface BudgetContextType {
 
   // income
   addIncomeItem: (label: string, amount: number) => void;
-  updateIncomeItem: (id: string, label: string, amount: number) => void;
+  updateIncomeItem: (
+    id: string,
+    label: string,
+    amount: number,
+    coalesceKey?: string,
+  ) => void;
   removeIncomeItem: (id: string) => void;
 
   // categories
@@ -964,11 +1011,18 @@ interface BudgetContextType {
     orderedCategoryIds: string[],
   ) => void;
   updateCategoryTarget: (categoryId: string, targetPercentage: number) => void;
-  setCategoryTargets: (targets: Record<string, number>) => void;
+  setCategoryTargets: (targets: Record<string, number>, coalesceKey?: string) => void;
+  setCategoryKind: (categoryId: string, kind: CategoryKind) => void;
+  updateSettings: (settings: Partial<BudgetPlanSettings>, coalesceKey?: string) => void;
 
   // budget items
   addBudgetItem: (categoryId: string | null, label: string, amount: number) => void;
-  updateBudgetItem: (id: string, label: string, amount: number) => void;
+  updateBudgetItem: (
+    id: string,
+    label: string,
+    amount: number,
+    coalesceKey?: string,
+  ) => void;
   removeBudgetItem: (id: string) => void;
   moveBudgetItem: (id: string, categoryId: string | null, index?: number) => void;
 
@@ -983,7 +1037,18 @@ interface BudgetContextType {
   getSubtreeTotalForCategory: (categoryId: string) => number;
   getEffectiveTargetForCategory: (categoryId: string) => number;
 
+  // history
+  undo: () => void;
+  redo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  notice: BudgetNotice | null;
+  /** The browser refused to store the latest changes. */
+  persistFailed: boolean;
+
   // data ops
+  createBackup: () => string;
+  restoreBackup: (text: string) => boolean;
   clearAllData: () => void;
   importBudget: (data: AnySerializedBudget) => void;
   exportBudget: () => SerializedBudgetV4;
@@ -998,7 +1063,11 @@ interface BudgetContextType {
 const BudgetContext = createContext<BudgetContextType | undefined>(undefined);
 
 export function BudgetProvider({ children }: { children: ReactNode }) {
-  const [storeState, dispatch] = useReducer(budgetReducer, undefined, createInitialStoreState);
+  const [history, dispatch] = useReducer(historyReducer, undefined, () =>
+    createHistory(createInitialStoreState()),
+  );
+  const storeState = history.store;
+  const [persistFailed, setPersistFailed] = useState(false);
   const isHydrated = useIsHydrated();
   const hasLoadedFromStorage = useRef(false);
   const latestStoreStateRef = useRef(storeState);
@@ -1054,7 +1123,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
 
       pendingSlicesRef.current = { currentPlan: false, savedBudgets: false };
       lastPersistedRevisionRef.current = nextState.revision;
+      setPersistFailed(false);
     } catch (error) {
+      setPersistFailed(true);
       console.error("Failed to persist budget data:", error);
     }
   }, []);
@@ -1116,7 +1187,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     };
   }, [flushPersistedState, isHydrated, storeState]);
 
-  // Flush pending writes when tab is hidden or closed
+  // Flush pending writes when the tab is hidden or closed, or on unmount
   useEffect(() => {
     if (!isHydrated) {
       return;
@@ -1147,6 +1218,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     return () => {
       window.removeEventListener("beforeunload", handleBeforeUnload);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      // Leaving the page inside the app, e.g. finishing onboarding, is no
+      // reason to lose the last edit either.
+      flushPersistedState();
     };
   }, [flushPersistedState, isHydrated]);
 
@@ -1210,7 +1284,11 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    dispatch({ type: "SET_CURRENT_BUDGET_NAME", name: generateBudgetName() });
+    dispatch({
+      type: "SET_CURRENT_BUDGET_NAME",
+      name: generateBudgetName(),
+      automatic: true,
+    });
   }, [storeState.currentPlan]);
 
   const plan = storeState.currentPlan;
@@ -1228,9 +1306,12 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const updateIncomeItem = useCallback((id: string, label: string, amount: number) => {
-    dispatch({ type: "UPDATE_INCOME_ITEM", id, label, amount });
-  }, []);
+  const updateIncomeItem = useCallback(
+    (id: string, label: string, amount: number, coalesceKey?: string) => {
+      dispatch({ type: "UPDATE_INCOME_ITEM", id, label, amount, coalesceKey });
+    },
+    [],
+  );
 
   const removeIncomeItem = useCallback((id: string) => {
     dispatch({ type: "REMOVE_INCOME_ITEM", id });
@@ -1293,9 +1374,23 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const setCategoryTargets = useCallback((targets: Record<string, number>) => {
-    dispatch({ type: "SET_CATEGORY_TARGETS", targets });
+  const setCategoryTargets = useCallback(
+    (targets: Record<string, number>, coalesceKey?: string) => {
+      dispatch({ type: "SET_CATEGORY_TARGETS", targets, coalesceKey });
+    },
+    [],
+  );
+
+  const setCategoryKind = useCallback((categoryId: string, kind: CategoryKind) => {
+    dispatch({ type: "SET_CATEGORY_KIND", categoryId, kind });
   }, []);
+
+  const updateSettings = useCallback(
+    (settings: Partial<BudgetPlanSettings>, coalesceKey?: string) => {
+      dispatch({ type: "UPDATE_SETTINGS", settings, coalesceKey });
+    },
+    [],
+  );
 
   // --- budget items ---
   const addBudgetItem = useCallback(
@@ -1314,9 +1409,12 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const updateBudgetItem = useCallback((id: string, label: string, amount: number) => {
-    dispatch({ type: "UPDATE_BUDGET_ITEM", id, label, amount });
-  }, []);
+  const updateBudgetItem = useCallback(
+    (id: string, label: string, amount: number, coalesceKey?: string) => {
+      dispatch({ type: "UPDATE_BUDGET_ITEM", id, label, amount, coalesceKey });
+    },
+    [],
+  );
 
   const removeBudgetItem = useCallback((id: string) => {
     dispatch({ type: "REMOVE_BUDGET_ITEM", id });
@@ -1359,6 +1457,46 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   );
 
   // --- data ops ---
+  const undo = useCallback(() => dispatch({ type: "UNDO" }), []);
+  const redo = useCallback(() => dispatch({ type: "REDO" }), []);
+
+  const createBackup = useCallback((): string => {
+    const { currentPlan, savedBudgets } = latestStoreStateRef.current;
+    return JSON.stringify(
+      {
+        app: "oversight",
+        version: APP_STATE_VERSION,
+        exportedAt: new Date().toISOString(),
+        currentPlan,
+        savedBudgets,
+      },
+      null,
+      2,
+    );
+  }, []);
+
+  const restoreBackup = useCallback((text: string): boolean => {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (!isRecord(parsed) || parsed.app !== "oversight") return false;
+      const restoredPlan = normalizePlan(parsed.currentPlan);
+      if (!restoredPlan) return false;
+      const restoredBudgets = Array.isArray(parsed.savedBudgets)
+        ? parsed.savedBudgets
+            .map(normalizeSavedBudget)
+            .filter((budget): budget is SavedBudget => budget !== null)
+        : [];
+      dispatch({
+        type: "RESTORE_BACKUP",
+        plan: restoredPlan,
+        savedBudgets: restoredBudgets,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
   const clearAllData = useCallback(() => dispatch({ type: "CLEAR_ALL" }), []);
 
   const importBudget = useCallback((data: AnySerializedBudget) => {
@@ -1442,6 +1580,16 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         reorderCategories,
         updateCategoryTarget,
         setCategoryTargets,
+        setCategoryKind,
+        updateSettings,
+        undo,
+        redo,
+        canUndo: history.past.length > 0,
+        canRedo: history.future.length > 0,
+        notice: history.notice,
+        persistFailed,
+        createBackup,
+        restoreBackup,
         addBudgetItem,
         updateBudgetItem,
         removeBudgetItem,

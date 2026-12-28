@@ -26,6 +26,7 @@ import {
   CornerDownRight,
   Tag,
   ArrowLeft,
+  ArrowRight,
   ArrowRightLeft,
   Target,
   Inbox,
@@ -41,10 +42,12 @@ import {
   getEffectiveTarget,
   wouldCreateCycle,
 } from "@/lib/budget-plan";
-import { formatCurrency } from "@/lib/utils";
-import { cn } from "@/lib/utils";
+import { isCalculation, parseAmount, parseQuickEntry } from "@/lib/money-input";
+import { cn, formatCurrency, formatMoney } from "@/lib/utils";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { getIncomeColor, resolveCategoryColor } from "@/lib/design-language";
+
+import { DASHBOARD_VIEWS, setDashboardView } from "@/lib/url-state";
 
 import type { PaletteMode } from "./types";
 
@@ -54,8 +57,6 @@ import { EditItemForm } from "./components/edit-item-form";
 import { CategoryNameForm } from "./components/category-name-form";
 import { SetTargetForm } from "./components/set-target-form";
 import { ClearConfirmation } from "./components/clear-confirmation";
-import { ShareBudgetView } from "./components/share-budget-view";
-import { ImportBudgetView } from "./components/import-budget-view";
 import { SwitchBudgetView } from "./components/switch-budget-view";
 import { RenameBudgetView } from "./components/rename-budget-view";
 import { SaveBudgetView } from "./components/save-budget-view";
@@ -66,7 +67,12 @@ const itemClass =
   "flex items-center gap-3 px-2 py-2.5 rounded-lg cursor-pointer aria-selected:bg-accent aria-selected:text-accent-foreground";
 const groupClass = "px-2 py-1.5 text-xs font-medium text-muted-foreground";
 
-export function CommandPalette() {
+interface CommandPaletteProps {
+  /** Open one of the dashboard's own dialogs once the palette is out of the way. */
+  onOpen: (dialog: "share" | "import") => void;
+}
+
+export function CommandPalette({ onOpen }: CommandPaletteProps) {
   const [open, setOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [mode, setMode] = useState<PaletteMode>({ type: "default" });
@@ -86,6 +92,8 @@ export function CommandPalette() {
     deleteCategory,
     moveCategory,
     updateCategoryTarget,
+    addIncomeItem,
+    addBudgetItem,
     clearAllData,
     isHydrated,
   } = useBudget();
@@ -206,12 +214,9 @@ export function CommandPalette() {
           setMode({ type: "confirm-clear" });
           break;
         case "share":
-          setMode({ type: "share" });
-          setSearch("");
-          break;
         case "import":
-          setMode({ type: "import" });
-          setSearch("");
+          closePalette();
+          setTimeout(() => onOpen(action), 170);
           break;
         case "switch-budget":
           setMode({ type: "switch-budget" });
@@ -253,13 +258,19 @@ export function CommandPalette() {
           break;
       }
     },
-    [theme, setTheme, closePalette, router, setDesignLanguage],
+    [theme, setTheme, closePalette, router, setDesignLanguage, onOpen],
   );
 
   const handleClearConfirm = useCallback(() => {
     clearAllData();
     closePalette();
   }, [clearAllData, closePalette]);
+
+  // Typing "groceries 550" offers to add it; typing "6200*0.3" just answers.
+  const quickEntry = parseQuickEntry(search);
+  const calculation = isCalculation(search) ? parseAmount(search) : null;
+  const canQuickAdd =
+    calculation === null && quickEntry.amount !== null && quickEntry.amount > 0;
 
   if (!isHydrated) return null;
 
@@ -397,7 +408,7 @@ export function CommandPalette() {
             initial={{ opacity: 0 }}
             animate={isClosing ? { opacity: 0 } : { opacity: 1 }}
             transition={{ duration: 0.15 }}
-            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm"
+            className="fixed inset-0 z-50 bg-black/30 dark:bg-black/60"
             onClick={closePalette}
           />
         </DialogPrimitive.Overlay>
@@ -438,16 +449,68 @@ export function CommandPalette() {
                         ref={inputRef}
                         value={search}
                         onValueChange={setSearch}
-                        placeholder="Type a command or search…"
+                        placeholder="Type a command, “gym 45”, or 1200/12…"
                         className="flex-1 h-12 px-3 bg-transparent text-base outline-none placeholder:text-muted-foreground"
                       />
                       <KeyboardShortcut shortcut="⌘K" />
                     </div>
 
                     <Command.List className="max-h-[calc(min(500px,80vh)-3rem)] overflow-y-auto p-2">
-                      <Command.Empty className="py-6 text-center text-sm text-muted-foreground">
-                        No commands found.
-                      </Command.Empty>
+                      {calculation === null && !canQuickAdd && (
+                        <Command.Empty className="py-6 text-center text-sm text-muted-foreground">
+                          No commands found.
+                        </Command.Empty>
+                      )}
+
+                      {calculation !== null && (
+                        <div className="flex items-baseline justify-between gap-4 px-2 py-3" role="status">
+                          <span className="truncate text-sm text-muted-foreground">{search} =</span>
+                          <span className="text-2xl font-semibold tabular-nums tracking-tight">
+                            {formatMoney(calculation)}
+                          </span>
+                        </div>
+                      )}
+
+                      {canQuickAdd && (
+                        <Command.Group
+                          forceMount
+                          heading={`Add ${quickEntry.label} ${formatMoney(quickEntry.amount ?? 0)} a month to`}
+                          className={groupClass}
+                        >
+                          {categoryRows.map(({ category, pathLabel }) => (
+                            <Command.Item
+                              key={category.id}
+                              forceMount
+                              value={`quick-add ${pathLabel} ${category.id}`}
+                              onSelect={() => {
+                                addBudgetItem(category.id, quickEntry.label, quickEntry.amount ?? 0);
+                                closePalette();
+                              }}
+                              className={itemClass}
+                            >
+                              <Plus
+                                className="size-4"
+                                style={{
+                                  color: resolveCategoryColor(category.colorToken, category.sortOrder, designLanguage),
+                                }}
+                              />
+                              <span className="flex-1 truncate">{pathLabel}</span>
+                            </Command.Item>
+                          ))}
+                          <Command.Item
+                            forceMount
+                            value="quick-add income"
+                            onSelect={() => {
+                              addIncomeItem(quickEntry.label, quickEntry.amount ?? 0);
+                              closePalette();
+                            }}
+                            className={itemClass}
+                          >
+                            <Wallet className="size-4" style={{ color: incomeColor }} />
+                            <span className="flex-1">Income</span>
+                          </Command.Item>
+                        </Command.Group>
+                      )}
 
                       <Command.Group heading="Add" className={groupClass}>
                         <Command.Item value="Add Income" onSelect={() => handleSelect("add-income")} className={itemClass}>
@@ -552,6 +615,21 @@ export function CommandPalette() {
                       </Command.Group>
 
                       <Command.Group heading="Navigate" className={groupClass}>
+                        {DASHBOARD_VIEWS.map((view, index) => (
+                          <Command.Item
+                            key={view}
+                            value={`Go to ${view}`}
+                            onSelect={() => {
+                              setDashboardView(view);
+                              closePalette();
+                            }}
+                            className={itemClass}
+                          >
+                            <ArrowRight className="size-4" />
+                            <span className="flex-1">Go to {view[0].toUpperCase() + view.slice(1)}</span>
+                            <KeyboardShortcut shortcut={String(index + 1)} />
+                          </Command.Item>
+                        ))}
                         <Command.Item value="Start Onboarding" onSelect={() => handleSelect("onboarding")} className={itemClass}>
                           <Sparkles className="size-4" />
                           <span className="flex-1">Start Onboarding…</span>
@@ -999,10 +1077,6 @@ export function CommandPalette() {
 
                 {mode.type === "confirm-clear" && (
                   <ClearConfirmation key="confirm-clear" onConfirm={handleClearConfirm} onCancel={() => setMode({ type: "default" })} />
-                )}
-                {mode.type === "share" && <ShareBudgetView key="share" onCancel={() => setMode({ type: "default" })} />}
-                {mode.type === "import" && (
-                  <ImportBudgetView key="import" onCancel={() => setMode({ type: "default" })} onSuccess={() => { setMode({ type: "default" }); closePalette(); }} />
                 )}
                 {mode.type === "switch-budget" && (
                   <SwitchBudgetView key="switch-budget" onCancel={() => setMode({ type: "default" })} onSuccess={() => { setMode({ type: "default" }); closePalette(); }} />

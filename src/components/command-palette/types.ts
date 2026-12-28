@@ -34,8 +34,6 @@ export type PaletteMode =
   | { type: "set-target-pick" }
   | { type: "set-target"; categoryId: string }
   | { type: "confirm-clear" }
-  | { type: "share" }
-  | { type: "import" }
   | { type: "switch-budget" }
   | { type: "save-budget" }
   | { type: "rename-budget" }

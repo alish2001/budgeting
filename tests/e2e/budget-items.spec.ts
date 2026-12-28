@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { clearAppStorage, goToDashboardWithData } from "./helpers";
+import { clearAppStorage, goToDashboardWithData, scrollGridIntoView } from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
@@ -9,11 +9,9 @@ test.beforeEach(async ({ page }) => {
   await page.addStyleTag({ content: "*, *::before, *::after { transition: none !important; animation: none !important; }" });
 });
 
-/** Locates a category card by its title (data-slot="card-title"). */
+/** Locates a category section by its name. */
 function getCategoryCardByName(page: import("@playwright/test").Page, name: string) {
-  return page
-    .locator('[data-slot="card"]')
-    .filter({ has: page.locator('[data-slot="card-title"]').filter({ hasText: name }) });
+  return page.getByRole("region", { name, exact: true });
 }
 
 test.describe("budget items", () => {
@@ -21,17 +19,15 @@ test.describe("budget items", () => {
     const needsCard = getCategoryCardByName(page, "Needs");
     await expect(needsCard).toBeVisible({ timeout: 5000 });
 
-    await needsCard.getByRole("button", { name: /\+ add item/i }).click();
+    const field = needsCard.getByLabel("Add to Needs");
+    await field.fill("Groceries 250+50");
+    await field.press("Enter");
 
-    // BudgetInput form has Label and Amount ($) labels
-    const labelInput = page.getByLabel("Label").first();
-    await expect(labelInput).toBeVisible({ timeout: 3000 });
-    await labelInput.fill("Groceries");
-    await page.getByLabel("Amount ($)").first().fill("300");
-    await page.keyboard.press("Enter");
-    await page.waitForTimeout(200);
-
-    await expect(needsCard.getByText("Groceries")).toBeVisible({ timeout: 3000 });
+    // The field clears and keeps focus, ready for the next one
+    await expect(field).toHaveValue("");
+    await expect(field).toBeFocused();
+    await expect(needsCard.getByRole("button", { name: "Edit Groceries: $300 a month" })).toBeVisible();
+    await expect(needsCard.getByText("Groceries").first()).toBeVisible({ timeout: 3000 });
   });
 
   test("edit a budget item", async ({ page }) => {
@@ -39,39 +35,29 @@ test.describe("budget items", () => {
     await expect(editBtn).toBeVisible({ timeout: 5000 });
     await editBtn.click();
 
-    const labelInput = page.getByLabel("Label").first();
+    const labelInput = page.getByLabel("Name", { exact: true });
     await expect(labelInput).toBeVisible({ timeout: 3000 });
     await labelInput.clear();
     await labelInput.fill("Rent Updated");
-    await page.getByRole("button", { name: /save/i }).first().click();
+    await page.getByRole("button", { name: "Done" }).click();
     await page.waitForTimeout(200);
 
-    await expect(page.getByText("Rent Updated").first()).toBeVisible({ timeout: 3000 });
+    await expect(page.getByRole("button", { name: /edit rent updated/i })).toBeVisible({ timeout: 3000 });
   });
 
   test("remove a budget item", async ({ page }) => {
+    await page.getByRole("button", { name: /edit rent/i }).click();
     const removeBtn = page.getByRole("button", { name: /remove rent/i });
     await expect(removeBtn).toBeVisible({ timeout: 5000 });
     await removeBtn.click();
     await page.waitForTimeout(200);
 
-    await expect(page.getByText("Rent")).toHaveCount(0, { timeout: 3000 });
+    await expect(page.getByRole("button", { name: /edit rent/i })).toHaveCount(0, { timeout: 3000 });
   });
 
-  test("move budget item via ⋯ menu to another category", async ({ page }) => {
-    // The move button aria-label is "Move Rent" — use exact match to avoid
-    // partial match with "Remove Rent"
-    const moveBtn = page.getByRole("button", { name: "Move Rent", exact: true });
-    await expect(moveBtn).toBeVisible({ timeout: 5000 });
-    await moveBtn.click();
-
-    const moveToTrigger = page.getByRole("menuitem", { name: /move to/i });
-    await expect(moveToTrigger).toBeVisible({ timeout: 3000 });
-    await moveToTrigger.click();
-
-    const wantsOption = page.getByRole("menuitem", { name: "Wants" });
-    await expect(wantsOption).toBeVisible({ timeout: 3000 });
-    await wantsOption.click();
+  test("move budget item to another category from the editor", async ({ page }) => {
+    await page.getByRole("button", { name: /edit rent/i }).click();
+    await page.getByLabel("Move Rent", { exact: true }).selectOption({ label: "Wants" });
     await page.waitForTimeout(300);
 
     const wantsCard = getCategoryCardByName(page, "Wants");
@@ -82,12 +68,11 @@ test.describe("budget items", () => {
   });
 
   test("drag a budget item to another category using mouse", async ({ page }) => {
+    await scrollGridIntoView(page);
+    // The handle appears while the row is hovered
+    await page.getByRole("button", { name: /edit rent/i }).hover();
     const gripHandle = page.getByRole("button", { name: /drag rent/i });
     await expect(gripHandle).toBeVisible({ timeout: 5000 });
-
-    // Scroll the handle into view and get its bounds
-    await gripHandle.scrollIntoViewIfNeeded();
-    await page.waitForTimeout(100);
 
     const wantsCard = getCategoryCardByName(page, "Wants");
     await expect(wantsCard).toBeVisible({ timeout: 5000 });
@@ -118,10 +103,11 @@ test.describe("budget items", () => {
   });
 
   test("drag an item to the Unassigned lane via mouse", async ({ page }) => {
+    await scrollGridIntoView(page);
+    // The handle appears while the row is hovered
+    await page.getByRole("button", { name: /edit rent/i }).hover();
     const gripHandle = page.getByRole("button", { name: /drag rent/i });
     await expect(gripHandle).toBeVisible({ timeout: 5000 });
-    await gripHandle.scrollIntoViewIfNeeded();
-    await page.waitForTimeout(100);
 
     const handleBox = await gripHandle.boundingBox();
     if (!handleBox) { test.skip(); return; }
@@ -136,10 +122,8 @@ test.describe("budget items", () => {
     await page.mouse.move(startX + 10, startY, { steps: 5 });
     await page.waitForTimeout(300);
 
-    // Unassigned card should now be visible (appears when activeItem !== null)
-    const unassignedCard = page
-      .locator('[data-slot="card"]')
-      .filter({ has: page.locator('[data-slot="card-title"]').filter({ hasText: "Unassigned" }) });
+    // Unassigned section should now be visible (appears when activeItem !== null)
+    const unassignedCard = getCategoryCardByName(page, "Unassigned");
     await expect(unassignedCard).toBeVisible({ timeout: 4000 });
 
     const unassignedBox = await unassignedCard.boundingBox();

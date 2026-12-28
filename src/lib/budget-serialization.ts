@@ -2,7 +2,6 @@ import pako from "pako";
 import {
   BudgetPlan,
   SerializedBudget,
-  SerializedBudgetV3,
   SerializedBudgetV4,
 } from "@/types/budget";
 import {
@@ -12,6 +11,7 @@ import {
   getSerializedPreview,
   type BudgetPreview,
 } from "@/lib/budget-plan";
+import { normalizeSerializedBudget } from "@/lib/budget-normalize";
 
 /**
  * Serialize a plan to the compact v4 share format.
@@ -53,7 +53,7 @@ function looksLikeV2(value: unknown): value is SerializedBudget {
  */
 export function decodeBudget(code: string): SerializedBudgetV4 | null {
   try {
-    let base64 = code.replace(/-/g, "+").replace(/_/g, "/");
+    let base64 = extractBudgetCode(code).replace(/-/g, "+").replace(/_/g, "/");
     while (base64.length % 4 !== 0) {
       base64 += "=";
     }
@@ -68,48 +68,66 @@ export function decodeBudget(code: string): SerializedBudgetV4 | null {
     const parsed = JSON.parse(decompressed);
 
     if (parsed && parsed.version === 4 && Array.isArray(parsed.categories)) {
-      return parsed as SerializedBudgetV4;
+      return normalizeSerializedBudget(parsed);
     }
 
     if (parsed && parsed.version === 3 && Array.isArray(parsed.categories)) {
-      return serializedV3ToV4(parsed as SerializedBudgetV3);
+      return normalizeSerializedBudget(parsed);
     }
 
     if (looksLikeV2(parsed)) {
-      return serializedV3ToV4(serializedV2ToV3(parsed as SerializedBudget));
+      return normalizeSerializedBudget(
+        serializedV3ToV4(serializedV2ToV3(parsed as SerializedBudget)),
+      );
     }
 
     return null;
-  } catch (error) {
-    console.error("Failed to decode budget:", error);
+  } catch {
+    // Expected while someone is still typing or pasting a code.
     return null;
   }
 }
 
 /**
- * Generate a shareable URL with the budget encoded in a query parameter.
+ * Generate a shareable URL. The plan lives in the #fragment, which browsers
+ * never send to a server, so sharing a budget doesn't put it in any log.
  */
 export function generateShareUrl(plan: BudgetPlan): string {
   const code = encodeBudget(plan);
   const baseUrl =
     typeof window !== "undefined"
-      ? `${window.location.origin}${window.location.pathname}`
-      : "https://oversight.finance";
+      ? `${window.location.origin}/`
+      : "https://oversight.finance/";
 
-  return `${baseUrl}?budget=${code}`;
+  return `${baseUrl}#budget=${code}`;
+}
+
+/** Accept a bare code or any share link, old (?budget=) or new (#budget=). */
+export function extractBudgetCode(text: string): string {
+  const match = text.match(/[?#&]budget=([\w-]+)/);
+  return match ? match[1] : text.trim();
 }
 
 export function getBudgetCodeFromUrl(): string | null {
   if (typeof window === "undefined") return null;
-  const params = new URLSearchParams(window.location.search);
-  return params.get("budget");
+  const { hash, search } = window.location;
+  return (
+    new URLSearchParams(hash.replace(/^#/, "")).get("budget") ??
+    new URLSearchParams(search).get("budget")
+  );
 }
 
 export function clearBudgetFromUrl(): void {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined" || getBudgetCodeFromUrl() === null) return;
   const url = new URL(window.location.href);
   url.searchParams.delete("budget");
-  window.history.replaceState({}, "", url.toString());
+  url.hash = "";
+  window.history.replaceState(null, "", url.pathname + url.search);
+}
+
+/** Remove a shared plan from a URL before it is reported to analytics. */
+export function redactBudgetFromUrl(rawUrl: string): string {
+  return rawUrl.replace(/([?&])budget=[^&#]*&?/, "$1").replace(/#.*$/, "").replace(/[?&]$/, "");
 }
 
 export function getBudgetPreview(data: SerializedBudgetV4): BudgetPreview {

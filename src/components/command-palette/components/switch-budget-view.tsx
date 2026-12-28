@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Command } from "cmdk";
 import { motion } from "framer-motion";
-import { Search, ArrowLeft, FolderOpen, Loader2 } from "lucide-react";
+import { Search, ArrowLeft, FolderOpen } from "lucide-react";
 import { useBudget } from "@/lib/budget-context";
 import { SavedBudget } from "@/types/budget";
 import { formatCurrency } from "@/lib/utils";
@@ -17,7 +17,6 @@ interface SwitchBudgetViewProps {
 
 export function SwitchBudgetView({ onCancel, onSuccess }: SwitchBudgetViewProps) {
   const { savedBudgets, loadSavedBudget, isHydrated } = useBudget();
-  const [loadingId, setLoadingId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
 
   const getBudgetSummary = (budget: SavedBudget) => {
@@ -33,15 +32,7 @@ export function SwitchBudgetView({ onCancel, onSuccess }: SwitchBudgetViewProps)
   };
 
   const handleLoadBudget = (budget: SavedBudget) => {
-    setLoadingId(budget.id);
-
-    setTimeout(() => {
-      const loaded = loadSavedBudget(budget.id);
-      setLoadingId(null);
-      if (loaded) {
-        onSuccess();
-      }
-    }, 300);
+    if (loadSavedBudget(budget.id)) onSuccess();
   };
 
   const filteredBudgets = savedBudgets.filter((budget) =>
@@ -83,14 +74,12 @@ export function SwitchBudgetView({ onCancel, onSuccess }: SwitchBudgetViewProps)
 
         {filteredBudgets.map((budget) => {
           const { totalIncome, totalItems } = getBudgetSummary(budget);
-          const isLoading = loadingId === budget.id;
 
           return (
             <Command.Item
               key={budget.id}
               value={`${budget.name} ${formatBudgetDate(budget.lastModifiedAt)}`}
               onSelect={() => handleLoadBudget(budget)}
-              disabled={isLoading}
               className="flex items-center gap-3 px-2 py-2.5 rounded-lg cursor-pointer aria-selected:bg-accent aria-selected:text-accent-foreground"
             >
               <FolderOpen className="size-4" />
@@ -101,9 +90,6 @@ export function SwitchBudgetView({ onCancel, onSuccess }: SwitchBudgetViewProps)
                   {formatCurrency(totalIncome)} income
                 </p>
               </div>
-              {isLoading && (
-                <Loader2 className="size-4 animate-spin text-muted-foreground" />
-              )}
             </Command.Item>
           );
         })}
