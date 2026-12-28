@@ -148,7 +148,8 @@ test.describe("phone", () => {
       await expect(headline(page)).toBeVisible();
       const overflow = await page.evaluate(
         // Not innerWidth: phones zoom out to fit content that overflows
-        () => document.documentElement.scrollWidth - screen.width,
+        (width) => document.documentElement.scrollWidth - width,
+        page.viewportSize()!.width,
       );
       expect(overflow).toBe(0);
     }

@@ -1,4 +1,4 @@
-import pako from "pako";
+import { deflate, inflate } from "pako";
 import {
   BudgetPlan,
   SerializedBudget,
@@ -28,7 +28,7 @@ export function encodeBudget(plan: BudgetPlan): string {
   const serialized = serializeBudget(plan);
   const json = JSON.stringify(serialized);
 
-  const compressed = pako.deflate(json);
+  const compressed = deflate(json);
 
   const base64 = btoa(String.fromCharCode(...compressed))
     .replace(/\+/g, "-")
@@ -64,7 +64,7 @@ export function decodeBudget(code: string): SerializedBudgetV4 | null {
       bytes[i] = binary.charCodeAt(i);
     }
 
-    const decompressed = pako.inflate(bytes, { to: "string" });
+    const decompressed = inflate(bytes, { toText: true });
     const parsed = JSON.parse(decompressed);
 
     if (parsed && parsed.version === 4 && Array.isArray(parsed.categories)) {

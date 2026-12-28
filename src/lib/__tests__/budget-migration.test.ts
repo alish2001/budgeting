@@ -1,5 +1,5 @@
 import { expect, test, describe } from "bun:test";
-import pako from "pako";
+import { deflate } from "pako";
 import {
   createDefaultPlan,
   serializePlan,
@@ -112,7 +112,7 @@ describe("decodeBudget accepts legacy v2 share codes", () => {
     };
     const json = JSON.stringify(v2);
     // The encode path is v3-only; emulate a legacy v2 code by deflating directly.
-    const compressed = pako.deflate(json);
+    const compressed = deflate(json);
     const base64 = btoa(String.fromCharCode(...compressed))
       .replace(/\+/g, "-")
       .replace(/\//g, "_")
@@ -123,6 +123,17 @@ describe("decodeBudget accepts legacy v2 share codes", () => {
     expect(decoded.categories.map((c) => c.name)).toEqual(["Needs", "Wants", "Savings"]);
     expect(decoded.income).toEqual([{ label: "Salary", amount: 3000 }]);
   });
+});
+
+test("links made with pako 2 still open, accents and emoji included", () => {
+  // Generated with pako 2.1.0; people have links like this saved.
+  const code =
+    "eJyrVipLLSrOzM9TsjLRUcpLzE1VslJyTkw7vFLh2fSlz-asUfgwv7dRSUcpMy85HyQZXa2Uk5iUmgNUFpyYk1hUCZRLzM0vzStRsjI1MDCojdVRSk4sSU3PL8pMLQarh5rql5qaUgxUXZJYlJ5aEpBalJyaV5KYngrSBzS_JDW3GMX4IKC0wqOGyQqHV5YcXolkjaGFgYGeKdiijMyclKLUPGRrfPLTU3NBWj_M71-A1TqstnlUphTlI1liCfQJGAIA9sVmeg";
+  const decoded = decodeBudget(code);
+  expect(decoded?.name).toBe("Café 日本 🍁");
+  const needs = decoded?.categories[0];
+  expect(needs?.items).toEqual([{ label: "Rent – été", amount: 1800.5 }]);
+  expect(needs?.children?.[0].name).toBe("Logement 🏠");
 });
 
 describe("preview", () => {

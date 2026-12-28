@@ -26,14 +26,14 @@ The application provides real-time visualization, income tracking, and detailed 
 
 ### Core Framework & Runtime
 
-- **Next.js 16.1.0** (App Router, Turbopack)
-- **React 19.2.3** with React DOM 19.2.3
-- **Bun 1.3.5** (Runtime & Package Manager)
-- **TypeScript 5.9.3**
+- **Next.js 16.5.3** (App Router, Turbopack)
+- **React 19.3.1** with React DOM 19.3.1
+- **Bun 1.5.0** (Runtime & Package Manager)
+- **TypeScript 6.0.3**
 
 ### Styling & UI
 
-- **Tailwind CSS v4.1.18** (with PostCSS)
+- **Tailwind CSS v4.3.5** (with PostCSS)
 - **ShadCN/UI** (New York style) - Component library
 - **Radix UI** - Accessible primitives:
   - `@radix-ui/react-dialog`
@@ -42,8 +42,8 @@ The application provides real-time visualization, income tracking, and detailed 
   - `@radix-ui/react-slider`
   - `@radix-ui/react-slot`
   - `@radix-ui/react-visually-hidden`
-- **Framer Motion 12.23.26** - Animations
-- **Lucide React 0.562.0** - Icons
+- **Framer Motion 15.0.3** - Animations
+- **Lucide React 1.96.0** - Icons
 
 ### Data Visualization
 
@@ -65,20 +65,20 @@ The application provides real-time visualization, income tracking, and detailed 
 ### Utilities
 
 - **clsx 2.1.1** - Conditional classnames
-- **tailwind-merge 3.4.0** - Tailwind class merging
+- **tailwind-merge 3.7.3** - Tailwind class merging
 - **class-variance-authority 0.7.1** - Component variants
-- **pako 2.1.0** - Gzip compression for budget sharing
+- **pako 3.0.3** - Gzip compression for budget sharing
 
 ### Development Tools
 
-- **ESLint 9.39.2** with `eslint-config-next`
-- **tw-animate-css 1.4.0** - Tailwind animations
+- **ESLint 9.39.5** with `eslint-config-next`
+- **tw-animate-css 1.5.0** - Tailwind animations
 
 ### Deployment & Monitoring
 
 - **Vercel** (configured in `vercel.json`)
-- **Vercel Analytics 1.6.1** - Web analytics tracking
-- **Vercel Speed Insights 1.3.1** - Performance monitoring
+- **Vercel Analytics 2.0.1** - Web analytics tracking
+- **Vercel Speed Insights 2.1.1** - Performance monitoring
 
 ## 📁 Project Structure
 
@@ -124,7 +124,7 @@ budgeting/
 │   └── types/budget.ts
 ├── tests/e2e/                     # Playwright
 ├── public/                        # Static assets
-├── .nvmrc                         # Node version (24.12.0)
+├── .nvmrc                         # Node version (24.24.0)
 ├── components.json                 # ShadCN configuration
 ├── next.config.ts                  # Next.js configuration
 ├── package.json                    # Dependencies & scripts
@@ -138,7 +138,8 @@ budgeting/
 
 ### `package.json`
 
-- **Package Manager**: Bun 1.3.5 (enforced)
+- **Package Manager**: Bun 1.5.0 (enforced), text lockfile (`bun.lock`)
+- **Updating**: `bun outdated`, `bun audit`. TypeScript stays on 6.0 and ESLint on 9 until `eslint-config-next` and its plugins support newer ones. ShadCN’s CLI isn’t installed; run it with `bunx shadcn`
 - **Scripts**:
   - `bun dev` - Development server (Turbopack)
   - `bun run build` - Production build
@@ -179,15 +180,15 @@ budgeting/
 
 ### `.nvmrc`
 
-- **Node Version**: 24.12.0
+- **Node Version**: 24.24.0
 - **Note**: Use `nvm use` before running commands if using nvm
 
 ## 🚀 Development Environment Setup
 
 ### Prerequisites
 
-1. **Bun** v1.3.5+ ([Installation Guide](https://bun.sh))
-2. **Node.js** v24.12.0+ (or use nvm: `nvm use`)
+1. **Bun** v1.5.0+ ([Installation Guide](https://bun.sh))
+2. **Node.js** v24.24.0+ (or use nvm: `nvm use`)
 3. **Git** (for version control)
 
 ### Initial Setup
@@ -379,7 +380,7 @@ The sharing system uses compression and URL-safe encoding:
 
 ### Animation System
 
-**Library**: Framer Motion 12.23.26
+**Library**: Framer Motion 15.0.3
 
 **Performance Optimizations**:
 
