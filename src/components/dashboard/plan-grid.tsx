@@ -22,7 +22,7 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import { Plus } from "lucide-react";
+import { Plus, Receipt } from "lucide-react";
 import { CategorySection, InlineField } from "@/components/dashboard/category-section";
 import { DebtSection } from "@/components/dashboard/debt-section";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
@@ -292,19 +292,20 @@ function IncomeSection() {
         isRow
         label="Add to Income"
         data-tour="income"
-        placeholder={items.length === 0 ? "Try “Salary 5200” or “Salary 85000/yr”" : "Add…"}
+        placeholder={items.length === 0 ? "Try “Salary 5200” or “2400 biweekly”" : "Add…"}
         onAdd={addIncomeItem}
       />
+      <button
+        type="button"
+        onClick={() => openPay()}
+        className="flex h-10 items-center gap-2.5 rounded-lg px-2.5 text-left text-sm text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-12"
+      >
+        <Receipt className="size-4 shrink-0" aria-hidden="true" />
+        Add a salary before tax
+      </button>
       <p className="px-2.5 pt-2 text-xs text-muted-foreground">
-        Use take-home pay, or{" "}
-        <button
-          type="button"
-          onClick={() => openPay()}
-          className="rounded-sm font-medium text-foreground underline decoration-border underline-offset-4 outline-none transition-colors hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2"
-        >
-          work it out from a salary before tax
-        </button>
-        . Amounts are monthly; add /yr, /wk or biweekly to convert.
+        Anything you type here should be take-home pay, after tax. Amounts are monthly; add /yr, /wk
+        or biweekly to convert.
       </p>
     </section>
   );

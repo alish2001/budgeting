@@ -14,6 +14,7 @@ import type {
 import { createId, repairCategoryTree } from "@/lib/budget-plan";
 import { isRegionCode } from "@/lib/canada-tax";
 import { syncPay } from "@/lib/pay";
+import { MAX_ANNUAL_RATE } from "@/lib/projection";
 
 // ---------------------------------------------------------------------------
 // Normalization of untrusted data: storage, share codes, backup files
@@ -175,6 +176,12 @@ export function normalizePlan(value: unknown): BudgetPlan | null {
   }
   if (Number.isFinite(rawSettings.annualReturn)) {
     settings.annualReturn = rawSettings.annualReturn as number;
+  }
+  if (Number.isFinite(rawSettings.annualInflation)) {
+    settings.annualInflation = Math.min(
+      Math.max(rawSettings.annualInflation as number, 0),
+      MAX_ANNUAL_RATE,
+    );
   }
   if (typeof rawSettings.keepUnplanned === "boolean") {
     settings.keepUnplanned = rawSettings.keepUnplanned;

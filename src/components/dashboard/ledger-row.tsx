@@ -182,10 +182,10 @@ function RowSummary({
           animate={{ scaleX: weight }}
           transition={{ type: "spring", stiffness: 300, damping: 34 }}
         />
-        <span className="relative min-w-0">
+        <span className={cn("relative min-w-0", payDetail && "py-2")}>
           <span className="block truncate">{item.label}</span>
           {payDetail && (
-            <span className="block truncate pb-1.5 text-xs text-muted-foreground">{payDetail}</span>
+            <span className="block truncate text-xs text-muted-foreground">{payDetail}</span>
           )}
         </span>
         <span className="relative shrink-0 font-medium tabular-nums">{formatMoney(shown)}</span>

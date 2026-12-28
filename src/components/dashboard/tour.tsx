@@ -44,7 +44,7 @@ const STEPS: TourStep[] = [
     id: "income",
     target: "income",
     title: "Start with what comes in",
-    body: "Type “Salary 5200” and press Enter. “85000/yr” and “biweekly” work too.",
+    body: "Type “Salary 5200” and press Enter. “2400 biweekly” works too, or add a salary before tax.",
     progress: ({ plan }) => plan.incomeItems.length,
   },
   {

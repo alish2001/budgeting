@@ -31,12 +31,19 @@ export function monthsToDebtFree(plan: BudgetPlan): number | null {
 export interface DebtOutlook {
   /** Total still owed at the end of a month; 0 is today. */
   owedAt: (month: number) => number;
-  /** Payments no longer needed in a month because the debt is gone. */
+  /**
+   * What a month's payments cost less than they do today: all of it once a debt
+   * is gone, and a little before then, because prices rise and payments don't.
+   */
   freedAt: (month: number) => number;
 }
 
-/** How the plan's debts shrink, in ordinary dollars. */
-export function getDebtOutlook(plan: BudgetPlan, months: number): DebtOutlook {
+/** How the plan's debts shrink, in today's dollars. */
+export function getDebtOutlook(
+  plan: BudgetPlan,
+  months: number,
+  annualInflation = 0,
+): DebtOutlook {
   const owed = new Array<number>(months + 1).fill(0);
   const freed = new Array<number>(months + 1).fill(0);
   for (const item of getDebts(plan)) {
@@ -44,10 +51,11 @@ export function getDebtOutlook(plan: BudgetPlan, months: number): DebtOutlook {
     const balances = loanBalances(loan, months);
     const rate = loan.annualRate / 100 / 12;
     balances.forEach((balance, month) => {
-      owed[month] += balance;
+      const prices = (1 + annualInflation / 100) ** (month / 12);
+      owed[month] += balance / prices;
       if (month === 0) return;
-      const due = balances[month - 1] * (1 + rate);
-      freed[month] += Math.max(0, loan.payment - due);
+      const paid = Math.min(loan.payment, balances[month - 1] * (1 + rate));
+      freed[month] += loan.payment - paid / prices;
     });
   }
   return { owedAt: (month) => owed[month] ?? 0, freedAt: (month) => freed[month] ?? 0 };
