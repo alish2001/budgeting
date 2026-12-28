@@ -48,7 +48,18 @@ test("a debt uses a payment already in the plan and shows up in the future", asy
   await expect(debts).toContainText("$24,000");
   await expect(page.getByRole("button", { name: /^Edit Rent/ })).toHaveCount(1);
 
+  await expect(dialog).toHaveCount(0);
   await page.keyboard.press("3");
   await expect(page.getByText("Debt-free")).toBeVisible();
   await expect(page.getByText("What you own today")).toBeVisible();
+});
+
+test("take-home typed in earlier can be switched to before tax from its row", async ({ page }) => {
+  await page.getByRole("button", { name: /^Edit Salary/ }).click();
+  await page.getByRole("button", { name: "Enter before tax instead" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Salary before tax").fill("85000");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: /^Edit Salary/ })).toHaveCount(1);
+  await expect(page.getByLabel("Income", { exact: true })).toContainText("Take-home from $85,000 a year");
 });
