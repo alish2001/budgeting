@@ -6,6 +6,10 @@ import {
 } from "@/lib/budget-plan";
 
 export const DEFAULT_ANNUAL_RETURN = 5;
+/** Long-term rate in FP Canada's 2026 Projection Assumption Guidelines. */
+export const DEFAULT_ANNUAL_INFLATION = 2.1;
+/** Highest rate the assumptions accept, for returns and inflation alike. */
+export const MAX_ANNUAL_RATE = 30;
 
 export interface MonthlyContribution {
   /** Money in categories that count as savings. */
@@ -35,21 +39,30 @@ export function getMonthlyContribution(plan: BudgetPlan): MonthlyContribution {
 export interface ProjectionInput {
   start: number;
   monthly: number;
+  /** Before inflation. */
   annualReturn: number;
+  /** How fast prices rise each year. Leave out to ignore inflation. */
+  annualInflation?: number;
   months: number;
 }
 
-/** Net worth at the end of each month; index 0 is today. */
+/**
+ * Net worth at the end of each month, in today's dollars; index 0 is today.
+ * `monthly` is in today's dollars too, so the amount put in is assumed to rise
+ * with inflation. Targets in today's dollars compare directly.
+ */
 export function projectNetWorth({
   start,
   monthly,
   annualReturn,
+  annualInflation = 0,
   months,
 }: ProjectionInput): number[] {
-  const rate = annualReturn / 100 / 12;
+  const monthlyInflation = (1 + annualInflation / 100) ** (1 / 12);
+  const growth = (1 + annualReturn / 100 / 12) / monthlyInflation;
   const values = [start];
   for (let month = 1; month <= months; month += 1) {
-    values.push(values[month - 1] * (1 + rate) + monthly);
+    values.push(values[month - 1] * growth + monthly);
   }
   return values;
 }

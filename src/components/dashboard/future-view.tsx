@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { EmptyView } from "@/components/dashboard/flow-view";
 import { Money } from "@/components/dashboard/money";
 import { Segmented } from "@/components/dashboard/segmented";
@@ -10,7 +10,9 @@ import { useBudget } from "@/lib/budget-context";
 import { getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
 import { parseAmount } from "@/lib/money-input";
 import {
+  DEFAULT_ANNUAL_INFLATION,
   DEFAULT_ANNUAL_RETURN,
+  MAX_ANNUAL_RATE,
   formatDuration,
   getMonthlyContribution,
   getMonthlySpending,
@@ -38,6 +40,7 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
 
   const start = state.settings.currentNetWorth ?? 0;
   const annualReturn = state.settings.annualReturn ?? DEFAULT_ANNUAL_RETURN;
+  const annualInflation = state.settings.annualInflation ?? DEFAULT_ANNUAL_INFLATION;
   const keepsUnplanned = state.settings.keepUnplanned !== false;
   const contribution = getMonthlyContribution(state);
   const spending = getMonthlySpending(state);
@@ -45,12 +48,12 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
   const monthly = contribution.total + extra;
 
   const values = useMemo(
-    () => projectNetWorth({ start, monthly, annualReturn, months }),
-    [start, monthly, annualReturn, months],
+    () => projectNetWorth({ start, monthly, annualReturn, annualInflation, months }),
+    [start, monthly, annualReturn, annualInflation, months],
   );
   const baseline = useMemo(
-    () => projectNetWorth({ start, monthly: contribution.total, annualReturn, months }),
-    [start, contribution.total, annualReturn, months],
+    () => projectNetWorth({ start, monthly: contribution.total, annualReturn, annualInflation, months }),
+    [start, contribution.total, annualReturn, annualInflation, months],
   );
 
   const index = Math.min(scrubbed ?? months, months);
@@ -64,7 +67,7 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
     { label: "3 months of expenses", detail: "A basic emergency fund", amount: spending * 3 },
     { label: "$100,000", detail: "Returns start to pull their weight", amount: 100_000 },
     { label: "A year off", detail: "12 months of expenses", amount: spending * 12 },
-    { label: "$1 million", detail: "In that year’s dollars", amount: 1_000_000 },
+    { label: "$1 million", detail: "In today’s dollars", amount: 1_000_000 },
     {
       label: "Work is optional",
       detail: "25× yearly spending, a common rule of thumb",
@@ -75,7 +78,7 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
     .sort((a, b) => a.amount - b.amount)
     .map((milestone) => ({
       ...milestone,
-      months: monthsToReach(milestone.amount, { start, monthly, annualReturn }),
+      months: monthsToReach(milestone.amount, { start, monthly, annualReturn, annualInflation }),
     }));
 
   const habits = state.budgetItems
@@ -84,7 +87,7 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
     .slice(0, 8)
     .map((item) => ({
       ...item,
-      total: projectNetWorth({ start: 0, monthly: item.amount, annualReturn, months })[months],
+      total: projectNetWorth({ start: 0, monthly: item.amount, annualReturn, annualInflation, months })[months],
     }));
 
   if (!hasPlanData(state)) {
@@ -95,7 +98,7 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
     <>
       <div ref={heroRef}>
         <p className="text-sm text-muted-foreground">
-          {index === 0 ? "Today you have" : `In ${monthName(index)} you’d have`}
+          {index === 0 ? "Today you have" : `${monthName(index)}, in today’s dollars`}
         </p>
         <Money
           whole
@@ -112,7 +115,7 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
             </span>
           ) : growth > 0 ? (
             <span className="font-medium text-positive">
-              {formatWholeMoney(growth)} of that is investment growth
+              {formatWholeMoney(growth)} of that is growth after inflation
             </span>
           ) : null}
         </p>
@@ -186,7 +189,16 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
               label="Yearly return"
               value={annualReturn}
               format={(amount) => `${amount}%`}
-              onChange={(next, key) => updateSettings({ annualReturn: Math.min(next, 30) }, key)}
+              onChange={(next, key) => updateSettings({ annualReturn: Math.min(next, MAX_ANNUAL_RATE) }, key)}
+            />
+            <Assumption
+              label="Yearly inflation"
+              hint="Savings rise with it"
+              value={annualInflation}
+              format={(amount) => `${amount}%`}
+              onChange={(next, key) =>
+                updateSettings({ annualInflation: Math.min(next, MAX_ANNUAL_RATE) }, key)
+              }
             />
             <div className="flex min-h-12 items-center justify-between gap-4">
               <div className="text-muted-foreground">Planned savings</div>
@@ -272,7 +284,9 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
         </section>
       </div>
       <p className="mt-4 text-xs text-muted-foreground">
-        A projection, not a promise. Assumes steady returns and no inflation or tax.
+        A projection, not a promise. Amounts are in today’s dollars. Assumes steady
+        returns, no tax, and that what you save each month rises with inflation
+        ({annualInflation}% a year).
       </p>
     </>
   );
@@ -280,17 +294,20 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
 
 function Assumption({
   label,
+  hint,
   value,
   format,
   allowNegative,
   onChange,
 }: {
   label: string;
+  hint?: string;
   value: number;
   format: (value: number) => string;
   allowNegative?: boolean;
   onChange: (value: number, coalesceKey: string) => void;
 }) {
+  const hintId = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const [focusCount, setFocusCount] = useState(0);
 
@@ -304,11 +321,13 @@ function Assumption({
     <div className="flex min-h-12 items-center justify-between gap-4">
       <div className="text-muted-foreground">
         <label htmlFor={`assumption-${label}`}>{label}</label>
+        {hint && <p id={hintId} className="text-xs">{hint}</p>}
       </div>
       <div>
         <input
           id={`assumption-${label}`}
           name={label}
+          aria-describedby={hint ? hintId : undefined}
           autoComplete="off"
           value={draft ?? format(value)}
           onFocus={(event) => {

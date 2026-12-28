@@ -125,8 +125,28 @@ test.describe("trust", () => {
     await expect(page.getByText("$500/mo")).toBeVisible();
     await page.getByRole("checkbox", { name: /keep what’s left over/i }).uncheck();
     await page.getByLabel("Yearly return").fill("0");
+    await page.getByLabel("Yearly inflation").fill("0");
     await page.getByRole("radio", { name: "1Y" }).click();
     await expect(headline(page)).toHaveText("$6,000");
+  });
+
+  test("milestones follow the inflation assumption, and it is remembered", async ({ page }) => {
+    const savings = page.getByLabel("Add to Savings");
+    await savings.fill("Fund 1500");
+    await savings.press("Enter");
+    await page.getByRole("radio", { name: "Future", exact: true }).first().click();
+    const milestone = page.getByRole("listitem").filter({ hasText: "Work is optional" });
+    const inflation = page.getByLabel("Yearly inflation");
+    await expect(inflation).toHaveValue("2.1%");
+    const before = await milestone.innerText();
+    await inflation.fill("4");
+    await inflation.press("Enter");
+    await expect(milestone).not.toHaveText(before, { useInnerText: true });
+    const after = await milestone.innerText();
+    await page.waitForTimeout(600);
+    await page.reload();
+    await expect(inflation).toHaveValue("4%");
+    await expect(milestone).toHaveText(after, { useInnerText: true });
   });
 });
 
