@@ -30,7 +30,8 @@ describe("Canadian salaries, 2027", () => {
   // The CRA publishes, per bracket, how much less it costs than its rate implies.
   // Matching the top one checks every threshold and rate below it.
   test.each([
-    ["AB", 12_577], ["BC", 23_156], ["MB", 5_567], ["NL", 23_576], ["PE", 8_464], ["SK", 4_316],
+    ["AB", 12_577], ["BC", 23_156], ["MB", 5_567], ["NB", 11_579], ["NL", 23_576], ["NS", 9_608],
+    ["NT", 8_655], ["NU", 8_662], ["ON", 8_168], ["PE", 8_464], ["SK", 4_316], ["YT", 18_380],
   ] as [RegionCode, number][])("%s brackets add up to the CRA constant", (region, constant) => {
     const { brackets } = REGIONS[region];
     const total = brackets.reduce(
