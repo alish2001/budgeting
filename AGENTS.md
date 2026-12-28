@@ -316,6 +316,7 @@ The application uses a dedicated context for UI design language selection:
 
 - **Targets are optional.** Check `areTargetsShown(plan)` before showing anything about them; setting one turns them on.
 - **Undo instead of confirm.** Plan edits go through the reducer and are undoable, so they need no confirmation. Pass a `coalesceKey` when one gesture makes many edits (dragging a slider, typing an amount) so it undoes as one step.
+- **Dialogs, the palette and the tour load after the first paint**, through `dashboard-overlays.tsx` and `loadLater`. Add new ones there, not to `dashboard.tsx`.
 - **Dialogs stay above the keyboard.** `DialogContent` sizes itself to the visible area and sets `data-keyboard="open"`, so a dialog can drop what it doesn’t need. Test with about 265px of height (a folding phone).
 - **Adding a tour step**: put `data-tour="name"` on the element and add an entry to `STEPS` in `tour.tsx`.
 - **Only one row is open at a time**, tracked by `EditingProvider` in `ledger-row.tsx`.

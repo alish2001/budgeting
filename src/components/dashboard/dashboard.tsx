@@ -3,26 +3,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTheme } from "next-themes";
 import { AnimatePresence, motion } from "framer-motion";
-import { AddDialog } from "@/components/dashboard/add-dialog";
 import { FlowView } from "@/components/dashboard/flow-view";
 import { FutureView } from "@/components/dashboard/future-view";
-import { ImportDialog } from "@/components/dashboard/import-dialog";
 import { MobileNav } from "@/components/dashboard/mobile-nav";
-import { PlansDialog } from "@/components/dashboard/plans-dialog";
 import { PlanView } from "@/components/dashboard/plan-view";
-import { ShareDialog } from "@/components/dashboard/share-dialog";
-import { ShortcutsDialog } from "@/components/dashboard/shortcuts-dialog";
-import { TargetsDialog } from "@/components/dashboard/targets-dialog";
 import { Toaster } from "@/components/dashboard/toaster";
-import { Tour } from "@/components/dashboard/tour";
 import { TopBar, type DashboardDialog } from "@/components/dashboard/top-bar";
 import { Reveal } from "@/components/dashboard/ledger-row";
-import { CommandPalette } from "@/components/command-palette";
 import { Button } from "@/components/ui/button";
 import { readStoredPlanHasData, useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
 import { isSamplePlan } from "@/lib/sample-plan";
 import { hasSeenTour, markTourSeen } from "@/lib/tour-storage";
+import { loadLater } from "@/lib/load-later";
 import {
   DASHBOARD_VIEWS,
   setDashboardView,
@@ -30,6 +23,10 @@ import {
   useDashboardView,
   usePeriod,
 } from "@/lib/url-state";
+
+const DashboardOverlays = loadLater(() =>
+  import("@/components/dashboard/dashboard-overlays").then((module) => module.DashboardOverlays),
+);
 
 function isTyping(target: EventTarget | null): boolean {
   return (
@@ -124,11 +121,6 @@ export function Dashboard() {
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [undo, redo, hasData, period, resolvedTheme, setTheme]);
 
-  const dialogProps = (name: DashboardDialog) => ({
-    open: dialog === name,
-    onOpenChange: (open: boolean) => setDialog(open ? name : null),
-  });
-
   return (
     <div className="min-h-dvh bg-background">
       <a
@@ -137,7 +129,6 @@ export function Dashboard() {
       >
         Skip to content
       </a>
-      <CommandPalette onOpen={setDialog} onStartTour={startTour} />
       <TopBar
         showSummary={!isHeroVisible}
         isRenaming={isRenaming}
@@ -189,13 +180,13 @@ export function Dashboard() {
         </footer>
       </main>
       <MobileNav onAdd={() => setDialog("add")} />
-      <AddDialog {...dialogProps("add")} />
-      <ShareDialog {...dialogProps("share")} />
-      <ImportDialog {...dialogProps("import")} />
-      <PlansDialog {...dialogProps("plans")} />
-      <TargetsDialog {...dialogProps("targets")} />
-      <ShortcutsDialog {...dialogProps("shortcuts")} />
-      {isTouring && <Tour onClose={endTour} />}
+      <DashboardOverlays
+        dialog={dialog}
+        onDialogChange={setDialog}
+        isTouring={isTouring}
+        onStartTour={startTour}
+        onEndTour={endTour}
+      />
       <Toaster onDownloadBackup={downloadBackup} />
     </div>
   );
