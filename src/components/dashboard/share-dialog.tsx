@@ -56,7 +56,7 @@ export function ShareDialog({ open, onOpenChange }: ShareDialogProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88dvh] min-w-0 grid-cols-[minmax(0,1fr)] overflow-y-auto">
+      <DialogContent className="min-w-0 grid-cols-[minmax(0,1fr)]">
         <DialogHeader>
           <DialogTitle>Share your plan</DialogTitle>
           <DialogDescription>

@@ -137,6 +137,9 @@ export function normalizePlan(value: unknown): BudgetPlan | null {
   if (typeof rawSettings.keepUnplanned === "boolean") {
     settings.keepUnplanned = rawSettings.keepUnplanned;
   }
+  if (typeof rawSettings.showTargets === "boolean") {
+    settings.showTargets = rawSettings.showTargets;
+  }
 
   const name =
     typeof value.name === "string" && value.name.trim()

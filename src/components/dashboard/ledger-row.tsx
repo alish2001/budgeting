@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { GripVertical, Trash2 } from "lucide-react";
@@ -151,6 +151,7 @@ function RowSummary({
         type="button"
         data-row=""
         data-row-id={item.id}
+        data-tour={item.categoryId ? "row" : undefined}
         onClick={() => setEditingId(item.id)}
         onKeyDown={(event) => {
           if (event.key === "Backspace" || event.key === "Delete") {
@@ -208,12 +209,27 @@ function RowEditor({ item, color }: { item: LedgerItem; color: string }) {
   } = useBudget();
   const containerRef = useRef<HTMLDivElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
-  const [original] = useState(item);
+  const returnFocusRef = useRef<number | undefined>(undefined);
+  const isPresent = useIsPresent();
+  const [wasPresent, setWasPresent] = useState(true);
+  const [original, setOriginal] = useState(item);
   const [label, setLabel] = useState(item.label);
   const [amountText, setAmountText] = useState(String(item.amount));
   const [max, setMax] = useState(() => sliderMax(item.amount));
   // Everything changed while this editor is open undoes as one step.
-  const [coalesceKey] = useState(() => `edit:${item.id}:${Date.now()}`);
+  const [coalesceKey, setCoalesceKey] = useState(() => `edit:${item.id}:${Date.now()}`);
+
+  // Reopened before it finished closing: start over from the saved values.
+  if (isPresent !== wasPresent) {
+    setWasPresent(isPresent);
+    if (isPresent) {
+      setOriginal(item);
+      setLabel(item.label);
+      setAmountText(String(item.amount));
+      setMax(sliderMax(item.amount));
+      setCoalesceKey((key) => `${key}+`);
+    }
+  }
 
   const isIncome = item.categoryId === undefined;
   const amount = parseAmount(amountText);
@@ -224,13 +240,17 @@ function RowEditor({ item, color }: { item: LedgerItem; color: string }) {
   };
 
   useEffect(() => {
+    if (!isPresent) return;
+    window.clearTimeout(returnFocusRef.current);
     amountRef.current?.focus({ preventScroll: true });
     amountRef.current?.select();
-  }, []);
+  }, [isPresent]);
 
   // Close on an outside click rather than on blur: blur fires on pointer-down,
   // which would move the click's target out from under the pointer.
+  // Not while closing, or the click that reopens the row would shut it again.
   useEffect(() => {
+    if (!isPresent) return;
     const handleClick = (event: MouseEvent) => {
       if (event.target instanceof Node && !containerRef.current?.contains(event.target)) {
         setEditingId((current) => (current === item.id ? null : current));
@@ -238,11 +258,11 @@ function RowEditor({ item, color }: { item: LedgerItem; color: string }) {
     };
     document.addEventListener("click", handleClick);
     return () => document.removeEventListener("click", handleClick);
-  }, [item.id, setEditingId]);
+  }, [isPresent, item.id, setEditingId]);
 
   const close = () => {
     setEditingId(null);
-    window.setTimeout(() => {
+    returnFocusRef.current = window.setTimeout(() => {
       document.querySelector<HTMLElement>(`[data-row-id="${item.id}"]`)?.focus();
     }, 0);
   };

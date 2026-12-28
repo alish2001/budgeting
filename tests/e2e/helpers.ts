@@ -54,7 +54,7 @@ export async function clearAppStorage(page: Page) {
       "oversight-app-meta-v3",
       "oversight-current-budget-v2",
       "oversight-saved-budgets-v2",
-      "skipped-onboarding",
+      "oversight-tour-seen",
     ];
     keys.forEach((k) => localStorage.removeItem(k));
   });
@@ -83,9 +83,9 @@ export async function readStorage(page: Page) {
   });
 }
 
-/** Go to dashboard with existing data (bypasses onboarding redirect). */
+/** Go to dashboard with existing data. */
 export async function goToDashboardWithData(page: Page) {
-  // Seed minimal v3 data so the app doesn't redirect to onboarding
+  // Seed minimal v3 data
   const v3Plan = {
     version: 3,
     currentPlan: {

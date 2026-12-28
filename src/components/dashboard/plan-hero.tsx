@@ -31,7 +31,7 @@ export function PlanHero({ plan, headline = "You spend" }: PlanHeroProps) {
 
   return (
     <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
-      <div>
+      <div data-tour="spending" className="w-fit">
         <div className="flex items-center gap-3">
           <p className="text-sm text-muted-foreground">{headline}</p>
           <Segmented

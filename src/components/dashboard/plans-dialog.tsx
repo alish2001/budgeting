@@ -36,7 +36,7 @@ export function PlansDialog({ open, onOpenChange }: PlansDialogProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88dvh] overflow-y-auto overscroll-contain">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>Saved plans</DialogTitle>
           <DialogDescription>

@@ -11,6 +11,7 @@ interface SegmentedProps<T extends string> {
   onChange: (value: T) => void;
   className?: string;
   size?: "sm" | "md";
+  "data-tour"?: string;
 }
 
 /** Pill switch with a thumb that glides between options. */
@@ -21,6 +22,7 @@ export function Segmented<T extends string>({
   onChange,
   className,
   size = "md",
+  "data-tour": tourId,
 }: SegmentedProps<T>) {
   const id = useId();
 
@@ -38,6 +40,7 @@ export function Segmented<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
+      data-tour={tourId}
       onKeyDown={handleKeyDown}
       className={cn("inline-flex rounded-full bg-muted p-1", className)}
     >

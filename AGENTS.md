@@ -17,8 +17,9 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Undo/redo** for every change to the current plan, plus downloadable backups
 - **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server
 - **Keyboard first**: `Cmd/Ctrl+K` palette (also a calculator and quick add), arrow keys between rows, single-key shortcuts (`?` lists them)
-- **Custom categories** with nested subcategories, targets, drag and drop, and an Unassigned lane
-- **Saved plans**, guided onboarding at `/onboarding`, two design languages (Delight / Cyberpunk) in light and dark
+- **Custom categories** with nested subcategories, optional targets, drag and drop, and an Unassigned lane
+- **Saved plans** and a **sample plan** to explore, two design languages (Delight / Cyberpunk) in light and dark
+- **First-visit tour**: tips that point at the real controls, never block the page, and move on as you do each step; Esc skips it, the ⋯ menu brings it back
 - **Local only**: everything lives in localStorage; Vercel Analytics receives URLs with shared plans removed
 
 ## 🛠 Tech Stack
@@ -48,6 +49,7 @@ The application provides real-time visualization, income tracking, and detailed 
 
 - Hand-built SVG (`flow-diagram.tsx`, `value-chart.tsx`) and transform-only bars; no charting library
 - **@number-flow/react** - Rolling digits for amounts
+- **@floating-ui/react-dom** - Places the tour's tips
 
 ### State Management
 
@@ -86,8 +88,6 @@ budgeting/
 │   ├── app/                    # Next.js App Router
 │   │   ├── layout.tsx          # Root layout with ThemeProvider + DesignLanguageProvider
 │   │   ├── page.tsx            # Main dashboard page
-│   │   ├── onboarding/
-│   │   │   └── page.tsx        # Onboarding route entrypoint
 │   │   └── globals.css         # Global styles, token system, design-language overrides
 │   ├── components/
 │   │   ├── ui/                    # ShadCN UI primitives
@@ -102,10 +102,10 @@ budgeting/
 │   │   │   ├── future-view.tsx, value-chart.tsx
 │   │   │   ├── shared-plan-view.tsx  # What a share link opens
 │   │   │   ├── *-dialog.tsx       # add, share, import, plans, targets, shortcuts, delete-category
+│   │   │   ├── tour.tsx           # First-visit tips, anchored by `data-tour` attributes
 │   │   │   ├── toaster.tsx        # Notices with Undo, storage-failure warning
 │   │   │   └── money.tsx, segmented.tsx
 │   │   ├── command-palette/       # Cmd/Ctrl+K (dashboard only)
-│   │   ├── onboarding/
 │   │   ├── telemetry.tsx          # Analytics with shared plans stripped from URLs
 │   │   └── theme-provider.tsx
 │   ├── lib/
@@ -118,8 +118,8 @@ budgeting/
 │   │   ├── plan-summary.ts        # Headline figures and the shareable text
 │   │   ├── flow-layout.ts         # Geometry for the flow diagram
 │   │   ├── url-state.ts           # ?view=, ?per=, #budget=
-│   │   ├── use-tweened.ts, use-keyboard-inset.ts
-│   │   ├── design-language*.ts(x), onboarding-gate.ts, budget-storage.ts, utils.ts
+│   │   ├── use-tweened.ts, use-visible-area.ts # The latter: what an on-screen keyboard leaves visible
+│   │   ├── design-language*.ts(x), tour-storage.ts, sample-plan.ts, budget-storage.ts, utils.ts
 │   │   └── __tests__/             # `bun test src`
 │   └── types/budget.ts
 ├── tests/e2e/                     # Playwright
@@ -293,7 +293,7 @@ The application uses a dedicated context for UI design language selection:
 - `SerializedBudgetV4`: `{ version: 4, name?, income, categories[], unassigned? }` — like v3 but categories nest via `children` (compact share format, no IDs)
 - `SerializedBudgetV3`: `{ version: 3, … }` flat predecessor; still accepted on import
 - `SavedBudget`: Stored budget with id, name, timestamps, and v4 serialized data (stored v3 payloads upgrade on read)
-- **Legacy (retained for migration/onboarding defaults)**: `CategoryName`, `SpendingCategoryName`, `CATEGORY_CONFIG`, `SerializedBudget` (v2)
+- **Legacy (retained for migration)**: `CategoryName`, `SpendingCategoryName`, `CATEGORY_CONFIG`, `SerializedBudget` (v2)
 
 ### Component Architecture
 
@@ -304,7 +304,7 @@ The application uses a dedicated context for UI design language selection:
   └── MotionConfig (honours reduced motion)
       └── BudgetProvider
           ├── SharedPlanView          when the URL carries a plan
-          └── Dashboard               (or a redirect to /onboarding for new visitors)
+          └── Dashboard               (with Tour on a first visit; /onboarding redirects here)
               ├── TopBar              figures slide in once the hero scrolls away
               ├── PlanView | FlowView | FutureView
               ├── MobileNav, dialogs, Toaster
@@ -313,12 +313,15 @@ The application uses a dedicated context for UI design language selection:
 
 #### Conventions
 
+- **Targets are optional.** Check `areTargetsShown(plan)` before showing anything about them; setting one turns them on.
 - **Undo instead of confirm.** Plan edits go through the reducer and are undoable, so they need no confirmation. Pass a `coalesceKey` when one gesture makes many edits (dragging a slider, typing an amount) so it undoes as one step.
+- **Dialogs stay above the keyboard.** `DialogContent` sizes itself to the visible area and sets `data-keyboard="open"`, so a dialog can drop what it doesn’t need. Test with about 265px of height (a folding phone).
+- **Adding a tour step**: put `data-tour="name"` on the element and add an entry to `STEPS` in `tour.tsx`.
 - **Only one row is open at a time**, tracked by `EditingProvider` in `ledger-row.tsx`.
 - **Amounts are always stored monthly.** Year view multiplies for display only.
 - **Rows ease their height** (`Reveal`). This is the one deliberate exception to transform/opacity-only animation: neighbours have to move with the panel.
 - **Savings** are categories with `kind: "save"`, or named like savings when unset; use `isSavingsCategory()`.
-- Private settings (`currentNetWorth`, `annualReturn`, `keepUnplanned`) are never serialized into links.
+- Private settings (`currentNetWorth`, `annualReturn`, `keepUnplanned`, `showTargets`) are never serialized into links.
 
 ### Serialization System
 
@@ -366,12 +369,13 @@ The sharing system uses compression and URL-safe encoding:
   - Wants: `#3b82f6`
   - Savings: `#22c55e`
   - Income: `#8b5cf6`
-- **Delight** (pastel accents):
-  - Needs: `#c8887f`
-  - Wants: `#7f9fc8`
-  - Savings: `#79ae90`
-  - Income: `#a893c9`
-- **Unbudgeted** segment uses neutral gray/slate and differs per design language
+- **Delight** (order checked for contrast and colour blindness; re-check when changing one):
+  - Needs: `#6e5ff0`
+  - Wants: `#f0607a`
+  - Savings: `#0ea5a0`
+  - Income: `#2b9fc9`
+- Charts pair each colour with `getGradientEnd(color)`. Colours from earlier palettes stay in `RETIRED_PALETTE` so saved plans pick up the new ones
+- Money without a job uses the neutral `--track` token
 
 ### Animation System
 

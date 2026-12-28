@@ -9,6 +9,7 @@ A modern budgeting web application that helps you track expenses using the **50/
 - **Plan**, **Flow** and **Future** views of the same numbers
 - Undo anything, download backups
 - Share a link that never sends your numbers to the server
+- Try it with a sample plan; a short tour points out the rest
 - `⌘K` for everything, `?` for the shortcuts
 - Light and dark, phone and desktop
 

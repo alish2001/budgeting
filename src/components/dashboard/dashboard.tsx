@@ -14,10 +14,15 @@ import { ShareDialog } from "@/components/dashboard/share-dialog";
 import { ShortcutsDialog } from "@/components/dashboard/shortcuts-dialog";
 import { TargetsDialog } from "@/components/dashboard/targets-dialog";
 import { Toaster } from "@/components/dashboard/toaster";
+import { Tour } from "@/components/dashboard/tour";
 import { TopBar, type DashboardDialog } from "@/components/dashboard/top-bar";
+import { Reveal } from "@/components/dashboard/ledger-row";
 import { CommandPalette } from "@/components/command-palette";
-import { useBudget } from "@/lib/budget-context";
+import { Button } from "@/components/ui/button";
+import { readStoredPlanHasData, useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
+import { isSamplePlan } from "@/lib/sample-plan";
+import { hasSeenTour, markTourSeen } from "@/lib/tour-storage";
 import {
   DASHBOARD_VIEWS,
   setDashboardView,
@@ -34,7 +39,7 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 export function Dashboard() {
-  const { state, undo, redo, createBackup } = useBudget();
+  const { state, undo, redo, createBackup, clearAllData } = useBudget();
   const { resolvedTheme, setTheme } = useTheme();
   const view = useDashboardView();
   const period = usePeriod();
@@ -43,6 +48,18 @@ export function Dashboard() {
   const [isHeroVisible, setIsHeroVisible] = useState(true);
   const observerRef = useRef<IntersectionObserver | null>(null);
   const hasData = hasPlanData(state);
+  // Shows by itself once, and only to someone who has nothing stored here yet.
+  const [isTouring, setIsTouring] = useState(() => !hasSeenTour() && !readStoredPlanHasData());
+
+  const startTour = useCallback(() => {
+    setDashboardView("plan");
+    setIsTouring(true);
+  }, []);
+
+  const endTour = useCallback(() => {
+    markTourSeen();
+    setIsTouring(false);
+  }, []);
 
   // Each view mounts its own hero, so observe through a callback ref.
   const heroRef = useCallback((node: HTMLDivElement | null) => {
@@ -120,7 +137,7 @@ export function Dashboard() {
       >
         Skip to content
       </a>
-      <CommandPalette onOpen={setDialog} />
+      <CommandPalette onOpen={setDialog} onStartTour={startTour} />
       <TopBar
         showSummary={!isHeroVisible}
         isRenaming={isRenaming}
@@ -128,9 +145,25 @@ export function Dashboard() {
         onOpen={setDialog}
         onOpenPalette={openPalette}
         onDownloadBackup={downloadBackup}
+        onStartTour={startTour}
       />
       <main id="main" className="mx-auto max-w-6xl px-4 pb-32 pt-6 sm:px-6 sm:pt-12 md:pb-16">
         <h1 className="sr-only">{state.name ?? "Your plan"}</h1>
+        <AnimatePresence initial={false}>
+          {isSamplePlan(state) && hasData && (
+            <Reveal key="sample">
+              <div className="mb-8 flex items-center gap-4 rounded-xl bg-muted py-2 pl-4 pr-2 text-sm">
+                <p className="min-w-0 flex-1 text-muted-foreground">
+                  <span className="font-medium text-foreground">Made-up numbers.</span> Change
+                  anything you like.
+                </p>
+                <Button size="sm" className="shrink-0 pointer-coarse:h-11" onClick={clearAllData}>
+                  Start my own
+                </Button>
+              </div>
+            </Reveal>
+          )}
+        </AnimatePresence>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={view}
@@ -139,7 +172,13 @@ export function Dashboard() {
             exit={{ opacity: 0, transition: { duration: 0.08 } }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           >
-            {view === "plan" && <PlanView heroRef={heroRef} onEditTargets={() => setDialog("targets")} />}
+            {view === "plan" && (
+              <PlanView
+                heroRef={heroRef}
+                onEditTargets={() => setDialog("targets")}
+                onStartTour={isTouring ? undefined : startTour}
+              />
+            )}
             {view === "flow" && <FlowView heroRef={heroRef} />}
             {view === "future" && <FutureView heroRef={heroRef} />}
           </motion.div>
@@ -156,6 +195,7 @@ export function Dashboard() {
       <PlansDialog {...dialogProps("plans")} />
       <TargetsDialog {...dialogProps("targets")} />
       <ShortcutsDialog {...dialogProps("shortcuts")} />
+      {isTouring && <Tour onClose={endTour} />}
       <Toaster onDownloadBackup={downloadBackup} />
     </div>
   );

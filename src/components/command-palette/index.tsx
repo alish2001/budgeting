@@ -6,7 +6,6 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as VisuallyHidden from "@radix-ui/react-visually-hidden";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "next-themes";
-import { useRouter } from "next/navigation";
 import {
   Plus,
   Pencil,
@@ -30,6 +29,7 @@ import {
   ArrowRightLeft,
   Target,
   Inbox,
+  Signpost,
 } from "lucide-react";
 import { useBudget } from "@/lib/budget-context";
 import {
@@ -70,9 +70,10 @@ const groupClass = "px-2 py-1.5 text-xs font-medium text-muted-foreground";
 interface CommandPaletteProps {
   /** Open one of the dashboard's own dialogs once the palette is out of the way. */
   onOpen: (dialog: "share" | "import") => void;
+  onStartTour: () => void;
 }
 
-export function CommandPalette({ onOpen }: CommandPaletteProps) {
+export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
   const [open, setOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [mode, setMode] = useState<PaletteMode>({ type: "default" });
@@ -80,7 +81,6 @@ export function CommandPalette({ onOpen }: CommandPaletteProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const { theme, setTheme } = useTheme();
   const { designLanguage, setDesignLanguage } = useDesignLanguage();
-  const router = useRouter();
   const {
     state,
     savedBudgets,
@@ -96,6 +96,7 @@ export function CommandPalette({ onOpen }: CommandPaletteProps) {
     addBudgetItem,
     clearAllData,
     isHydrated,
+    openSamplePlan,
   } = useBudget();
 
   useEffect(() => {
@@ -238,9 +239,13 @@ export function CommandPalette({ onOpen }: CommandPaletteProps) {
           setMode({ type: "delete-saved-budget" });
           setSearch("");
           break;
-        case "onboarding":
+        case "tour":
           closePalette();
-          setTimeout(() => router.push("/onboarding"), 170);
+          setTimeout(onStartTour, 170);
+          break;
+        case "sample":
+          closePalette();
+          openSamplePlan();
           break;
         case "toggle-theme":
           setTheme(theme === "dark" ? "light" : "dark");
@@ -258,7 +263,7 @@ export function CommandPalette({ onOpen }: CommandPaletteProps) {
           break;
       }
     },
-    [theme, setTheme, closePalette, router, setDesignLanguage, onOpen],
+    [theme, setTheme, closePalette, setDesignLanguage, onOpen, onStartTour, openSamplePlan],
   );
 
   const handleClearConfirm = useCallback(() => {
@@ -630,9 +635,13 @@ export function CommandPalette({ onOpen }: CommandPaletteProps) {
                             <KeyboardShortcut shortcut={String(index + 1)} />
                           </Command.Item>
                         ))}
-                        <Command.Item value="Start Onboarding" onSelect={() => handleSelect("onboarding")} className={itemClass}>
+                        <Command.Item value="Take the Tour" keywords={["help", "onboarding", "guide"]} onSelect={() => handleSelect("tour")} className={itemClass}>
+                          <Signpost className="size-4" />
+                          <span className="flex-1">Take the Tour</span>
+                        </Command.Item>
+                        <Command.Item value="Open a Sample Plan" keywords={["demo", "example"]} onSelect={() => handleSelect("sample")} className={itemClass}>
                           <Sparkles className="size-4" />
-                          <span className="flex-1">Start Onboarding…</span>
+                          <span className="flex-1">Open a Sample Plan</span>
                         </Command.Item>
                       </Command.Group>
 

@@ -55,6 +55,7 @@ import {
   normalizePlan,
   normalizeSerializedBudget,
 } from "@/lib/budget-normalize";
+import { isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
 import { formatMoney } from "@/lib/utils";
 
 // v3 storage keys
@@ -143,7 +144,7 @@ type BudgetAction =
   | { type: "MOVE_BUDGET_ITEM"; id: string; categoryId: string | null; index?: number }
   | { type: "SET_SELECTED_CATEGORY"; categoryId: string | SpecialSelectionId | null }
   | { type: "CLEAR_ALL" }
-  | { type: "IMPORT_PLAN"; plan: BudgetPlan }
+  | { type: "IMPORT_PLAN"; plan: BudgetPlan; message?: string }
   | { type: "RESTORE_BACKUP"; plan: BudgetPlan; savedBudgets: SavedBudget[] }
   | { type: "SET_CURRENT_BUDGET_NAME"; name: string | undefined; automatic?: boolean }
   | { type: "SAVE_CURRENT_BUDGET"; budget: SavedBudget; budgetName: string }
@@ -514,6 +515,7 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
     case "UPDATE_CATEGORY_TARGET":
       return withPlan(state, (plan) => ({
         ...plan,
+        settings: { ...plan.settings, showTargets: true },
         categories: plan.categories.map((category) =>
           category.id === action.categoryId
             ? { ...category, targetPercentage: action.targetPercentage }
@@ -524,6 +526,7 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
     case "SET_CATEGORY_TARGETS":
       return withPlan(state, (plan) => ({
         ...plan,
+        settings: { ...plan.settings, showTargets: true },
         categories: plan.categories.map((category) =>
           action.targets[category.id] !== undefined
             ? { ...category, targetPercentage: action.targets[category.id] }
@@ -863,7 +866,7 @@ function describeAction(
     case "CLEAR_ALL":
       return loud("Cleared the plan");
     case "IMPORT_PLAN":
-      return loud("Opened a shared plan");
+      return loud(action.message ?? "Opened a shared plan");
     case "RESTORE_BACKUP":
       return loud("Restored your backup");
     case "LOAD_SAVED_BUDGET":
@@ -1051,6 +1054,8 @@ interface BudgetContextType {
   restoreBackup: (text: string) => boolean;
   clearAllData: () => void;
   importBudget: (data: AnySerializedBudget) => void;
+  /** Swap in made-up numbers. A plan of your own is saved first. */
+  openSamplePlan: () => void;
   exportBudget: () => SerializedBudgetV4;
   setCurrentBudgetName: (name: string | undefined) => void;
   saveCurrentBudget: (name?: string) => SavedBudget;
@@ -1218,7 +1223,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     return () => {
       window.removeEventListener("beforeunload", handleBeforeUnload);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
-      // Leaving the page inside the app, e.g. finishing onboarding, is no
+      // Leaving the page inside the app is no
       // reason to lose the last edit either.
       flushPersistedState();
     };
@@ -1524,6 +1529,17 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     return budget;
   }, []);
 
+  const openSamplePlan = useCallback(() => {
+    const current = latestStoreStateRef.current.currentPlan;
+    const isWorthKeeping = hasPlanData(current) && !isUntouchedSample(current);
+    if (isWorthKeeping) saveCurrentBudget(current.name);
+    dispatch({
+      type: "IMPORT_PLAN",
+      plan: planFromSerialized(SAMPLE_PLAN),
+      message: isWorthKeeping ? "Opened the sample. Yours is saved" : "Opened the sample plan",
+    });
+  }, [saveCurrentBudget]);
+
   const loadSavedBudget = useCallback((id: string): boolean => {
     const exists = latestStoreStateRef.current.savedBudgets.some(
       (budget) => budget.id === id,
@@ -1603,6 +1619,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         getEffectiveTargetForCategory: getEffectiveTargetForCategoryCb,
         clearAllData,
         importBudget,
+        openSamplePlan,
         exportBudget,
         setCurrentBudgetName,
         saveCurrentBudget,

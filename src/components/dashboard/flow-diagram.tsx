@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import type { BudgetPlan } from "@/types/budget";
 import {
@@ -11,12 +11,15 @@ import {
   type FlowGroup,
 } from "@/lib/flow-layout";
 import { getTotalIncome } from "@/lib/budget-plan";
+import { useElementWidth } from "@/lib/use-element-width";
 import { useTweened } from "@/lib/use-tweened";
 import { useDesignLanguage } from "@/lib/design-language-context";
-import { getUnassignedColor, resolveCategoryColor } from "@/lib/design-language";
+import { getGradientEnd, getUnassignedColor, resolveCategoryColor } from "@/lib/design-language";
 import { formatMoney, formatPercent } from "@/lib/utils";
 
-const NODE = 6;
+const NODE = 8;
+// Bars end round, however short they are.
+const rounded = (height: number) => Math.min(NODE / 2, height / 2);
 
 interface FlowDiagramProps {
   plan: BudgetPlan;
@@ -27,17 +30,9 @@ interface FlowDiagramProps {
 /** Where every dollar goes: income, then categories, then items. */
 export function FlowDiagram({ plan, multiplier = 1 }: FlowDiagramProps) {
   const { designLanguage } = useDesignLanguage();
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
+  const gradientId = useId().replace(/\W/g, "");
+  const [containerRef, width] = useElementWidth<HTMLDivElement>();
   const [activeId, setActiveId] = useState<string | null>(null);
-
-  useEffect(() => {
-    const element = containerRef.current;
-    if (!element) return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
 
   const isCompact = width < 640;
   const layout = useMemo(
@@ -82,7 +77,9 @@ export function FlowDiagram({ plan, multiplier = 1 }: FlowDiagramProps) {
     formatPercent((value / (income || layout?.total || 1)) * 100);
 
   const colorOf = (group: FlowGroup) =>
-    group.colorToken
+    group.id === LEFTOVER_ID
+      ? "var(--muted-foreground)"
+      : group.colorToken
       ? resolveCategoryColor(group.colorToken, group.sortOrder, designLanguage)
       : getUnassignedColor(designLanguage);
 
@@ -123,7 +120,7 @@ export function FlowDiagram({ plan, multiplier = 1 }: FlowDiagramProps) {
                   y={y}
                   width={NODE}
                   height={Math.max(1, height - 1)}
-                  rx={2}
+                  rx={rounded(height)}
                   fill={isShort ? "var(--negative)" : "var(--foreground)"}
                 />
                 {!isCompact && height > 26 && (
@@ -140,8 +137,10 @@ export function FlowDiagram({ plan, multiplier = 1 }: FlowDiagramProps) {
             );
           })}
 
-          {layout.groups.map((group) => {
+          {layout.groups.map((group, groupIndex) => {
             const color = colorOf(group);
+            const end = getGradientEnd(color);
+            const fill = `${gradientId}-${groupIndex}`;
             const isLeftover = group.id === LEFTOVER_ID;
             const isGroupActive =
               activeId === group.id || group.leaves.some((leaf) => leaf.id === activeId);
@@ -152,10 +151,22 @@ export function FlowDiagram({ plan, multiplier = 1 }: FlowDiagramProps) {
 
             return (
               <g key={group.id} style={{ opacity, transition: "opacity 150ms" }}>
+                <linearGradient id={`${fill}-in`}>
+                  <stop offset="0%" stopColor={color} stopOpacity={isLeftover ? 0.08 : 0.14} />
+                  <stop offset="100%" stopColor={color} stopOpacity={isLeftover ? 0.2 : 0.55} />
+                </linearGradient>
+                <linearGradient id={`${fill}-out`}>
+                  <stop offset="0%" stopColor={color} stopOpacity={isLeftover ? 0.2 : 0.55} />
+                  <stop offset="100%" stopColor={end} stopOpacity={isLeftover ? 0.08 : 0.22} />
+                </linearGradient>
+                <linearGradient id={`${fill}-node`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={end} />
+                  <stop offset="100%" stopColor={color} />
+                </linearGradient>
                 <path
-                  d={ribbonPath(x0 + NODE, at(`${group.id}.s`), x1, y, height)}
-                  fill={color}
-                  fillOpacity={activeId === group.id ? 0.42 : 0.26}
+                  d={ribbonPath(x0 + NODE, at(`${group.id}.s`), x1, y, Math.max(0.5, height - 1))}
+                  fill={`url(#${fill}-in)`}
+                  fillOpacity={activeId === null || activeId === group.id ? 1 : 0.7}
                   onPointerEnter={() => setActiveId(group.id)}
                   onClick={() => setActiveId(group.id)}
                 />
@@ -173,17 +184,16 @@ export function FlowDiagram({ plan, multiplier = 1 }: FlowDiagramProps) {
                       style={{ opacity: isDimmed ? 0.35 : 1, transition: "opacity 150ms" }}
                     >
                       <path
-                        d={ribbonPath(x1 + NODE, from, x2, at(`${leaf.id}.y`), leafHeight)}
-                        fill={color}
-                        fillOpacity={isLeftover ? 0.12 : activeId === leaf.id ? 0.42 : 0.2}
+                        d={ribbonPath(x1 + NODE, from, x2, at(`${leaf.id}.y`), Math.max(0.5, leafHeight - 1))}
+                        fill={`url(#${fill}-out)`}
                       />
                       <rect
                         x={x2}
                         y={at(`${leaf.id}.y`)}
                         width={NODE}
                         height={Math.max(1.5, leafHeight - 1)}
-                        rx={2}
-                        fill={color}
+                        rx={rounded(leafHeight)}
+                        fill={isLeftover ? "var(--track)" : end}
                       />
                       <rect
                         x={x2}
@@ -219,7 +229,7 @@ export function FlowDiagram({ plan, multiplier = 1 }: FlowDiagramProps) {
                     </g>
                   );
                 })}
-                <rect x={x1} y={y} width={NODE} height={Math.max(1.5, height - 1)} rx={2} fill={color} />
+                <rect x={x1} y={y} width={NODE} height={Math.max(1.5, height - 1)} rx={rounded(height)} fill={isLeftover ? "var(--track)" : `url(#${fill}-node)`} />
                 {!isLeftover && height > 14 && (
                   <text
                     x={x1 - 10}
@@ -233,7 +243,7 @@ export function FlowDiagram({ plan, multiplier = 1 }: FlowDiagramProps) {
                   >
                     {group.label.length > 16 ? `${group.label.slice(0, 15)}…` : group.label}
                     {!isCompact && (
-                      <tspan dx={6} fontWeight={400} fill="var(--muted-foreground)">
+                      <tspan dx={6} fontWeight={400} fillOpacity={0.75}>
                         {shareOf(group.value)}
                       </tspan>
                     )}

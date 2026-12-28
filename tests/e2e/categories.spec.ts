@@ -69,6 +69,13 @@ test.describe("category management", () => {
   });
 
   test("set category target by clicking target badge", async ({ page }) => {
+    // Targets are off until someone asks for them
+    await expect(page.getByRole("button", { name: /edit target percentage/i })).toHaveCount(0);
+    await page.keyboard.press("t");
+    await page.getByRole("switch", { name: "Use targets" }).click();
+    await expect(page.getByRole("slider", { name: "Needs target percentage" })).toBeVisible();
+    await page.getByRole("button", { name: "Done" }).click();
+
     // Click the target badge on Needs (shows "Target 50%")
     const targetBadge = page.getByRole("button", { name: /edit target percentage/i }).first();
     await expect(targetBadge).toBeVisible({ timeout: 5000 });
@@ -83,6 +90,16 @@ test.describe("category management", () => {
 
     // Badge should now show 60%
     await expect(page.getByText(/target 60%/i).first()).toBeVisible({ timeout: 3000 });
+
+    // And off again, for good, without losing the numbers
+    await page.keyboard.press("t");
+    await page.getByRole("switch", { name: "Use targets" }).click();
+    await page.getByRole("button", { name: "Done" }).click();
+    await expect(page.getByText(/target 60%/i)).toHaveCount(0);
+    await page.waitForTimeout(500);
+    await page.reload();
+    await expect(page.getByRole("region", { name: "Needs" })).toBeVisible();
+    await expect(page.getByText(/target 60%/i)).toHaveCount(0);
   });
 
   test("delete category — keep items as Unassigned", async ({ page }) => {

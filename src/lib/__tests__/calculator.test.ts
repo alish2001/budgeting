@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { isCalculation, parseAmount, parseQuickEntry } from "@/lib/money-input";
 import { formatDuration, getMonthlyContribution, monthsToReach, projectNetWorth } from "@/lib/projection";
-import { getSavingsTotal, isSavingsCategory, planFromSerialized, serializePlan } from "@/lib/budget-plan";
+import { areTargetsShown, createDefaultPlan, getSavingsTotal, getTotalBudgeted, getTotalIncome, isSavingsCategory, planFromSerialized, serializePlan } from "@/lib/budget-plan";
 import { decodeBudget, encodeBudget, extractBudgetCode, redactBudgetFromUrl } from "@/lib/budget-serialization";
 import { createHistory, historyReducer } from "@/lib/budget-context";
+import { isSamplePlan, isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
+import { getCategoryColorByIndex, resolveCategoryColor } from "@/lib/design-language";
 import { layoutFlow } from "@/lib/flow-layout";
 import type { SerializedBudgetV4 } from "@/types/budget";
 
@@ -173,4 +175,54 @@ describe("flow layout", () => {
     expect(flow.sources.at(-1)).toMatchObject({ id: "shortfall", value: 575 });
     expect(layoutFlow(planFromSerialized({ version: 4, income: [], categories: [] }), options)).toBeNull();
   });
+});
+
+describe("sample plan", () => {
+  const plan = planFromSerialized(SAMPLE_PLAN);
+
+  test("has targets that add up and money left over", () => {
+    const targets = plan.categories.reduce((sum, category) => sum + category.targetPercentage, 0);
+    expect(targets).toBe(100);
+    expect(getTotalIncome(plan)).toBeGreaterThan(getTotalBudgeted(plan));
+  });
+
+  test("knows when it has been changed", () => {
+    expect(isUntouchedSample(plan)).toBe(true);
+    const edited = { ...plan, budgetItems: plan.budgetItems.slice(1) };
+    expect(isSamplePlan(edited)).toBe(true);
+    expect(isUntouchedSample(edited)).toBe(false);
+  });
+
+  test("keeps top-level colours in order when there are subcategories", () => {
+    const colors = plan.categories
+      .filter((category) => category.parentCategoryId === null)
+      .map((category) => category.colorToken);
+    expect(colors).toEqual(createDefaultPlan().categories.map((category) => category.colorToken));
+  });
+});
+
+describe("optional targets", () => {
+  const plan = createDefaultPlan();
+  const withNeedsAt = (targetPercentage: number) => ({
+    ...plan,
+    categories: plan.categories.map((category, index) =>
+      index === 0 ? { ...category, targetPercentage } : category,
+    ),
+  });
+
+  test("stay out of the way until chosen", () => {
+    expect(areTargetsShown(plan)).toBe(false);
+    expect(areTargetsShown(planFromSerialized(SAMPLE_PLAN))).toBe(false);
+    expect(areTargetsShown(withNeedsAt(60))).toBe(true);
+  });
+
+  test("an explicit choice wins", () => {
+    const hidden = { ...withNeedsAt(60), settings: { ...plan.settings, showTargets: false } };
+    expect(areTargetsShown(hidden)).toBe(false);
+  });
+});
+
+test("plans saved with the old colours get the new ones, by position", () => {
+  expect(resolveCategoryColor("#4f7fdc", 0, "delight")).toBe(getCategoryColorByIndex(1, "delight"));
+  expect(resolveCategoryColor("#9b5fc9", 0, "delight")).toBe(getCategoryColorByIndex(11, "delight"));
 });

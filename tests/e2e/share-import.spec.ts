@@ -86,7 +86,7 @@ test.describe("share / import", () => {
       await goToDashboardWithData(page);
       const code = await getShareCode(page);
       await page.goto("about:blank");
-      await page.goto("/onboarding");
+      await page.goto("/");
       await clearAppStorage(page);
 
       await page.goto(prefix + code);
