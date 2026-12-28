@@ -31,7 +31,12 @@ import {
   toMonthKey,
   type ScenarioTemplate,
 } from "@/lib/lab";
-import { DEFAULT_ANNUAL_RETURN, getMonthlyContribution } from "@/lib/projection";
+import {
+  DEFAULT_ANNUAL_INFLATION,
+  DEFAULT_ANNUAL_RETURN,
+  getMonthlyContribution,
+  MAX_ANNUAL_RATE,
+} from "@/lib/projection";
 import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
 import type { PurchaseScenario, Scenario, ScenarioLoan } from "@/types/budget";
 
@@ -91,12 +96,13 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
   const months = Number(horizon) * 12;
   const start = state.settings.currentNetWorth ?? 0;
   const annualReturn = state.settings.annualReturn ?? DEFAULT_ANNUAL_RETURN;
+  const annualInflation = state.settings.annualInflation ?? DEFAULT_ANNUAL_INFLATION;
   const contribution = getMonthlyContribution(state);
   const monthly = contribution.total;
 
   const assumptions = useMemo(
-    () => ({ start, monthly, annualReturn, months, thisMonth }),
-    [start, monthly, annualReturn, months, thisMonth],
+    () => ({ start, monthly, annualReturn, annualInflation, months, thisMonth }),
+    [start, monthly, annualReturn, annualInflation, months, thisMonth],
   );
   const result = useMemo(
     () => simulate({ ...assumptions, scenarios: saved }),
@@ -372,7 +378,7 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
             {result.opportunityCost > 0.5 && (
               <Figure
                 label="Opportunity cost"
-                detail={`Growth you’d miss over ${yearsLabel(horizon)} by not investing the money at ${annualReturn}%`}
+                detail={`Growth after inflation you’d miss over ${yearsLabel(horizon)} by not investing the money at ${annualReturn}%`}
               >
                 {formatWholeMoney(result.opportunityCost)}
               </Figure>
@@ -401,14 +407,15 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
               label="Yearly return"
               unit="percent"
               value={annualReturn}
-              onChange={(next) => updateSettings({ annualReturn: Math.min(next, 30) }, "lab:return")}
+              onChange={(next) => updateSettings({ annualReturn: Math.min(next, MAX_ANNUAL_RATE) }, "lab:return")}
             />
           </div>
         </section>
       </div>
       <p className="mt-4 text-xs text-muted-foreground">
-        An estimate, not advice. Your plan itself doesn’t change. Assumes steady returns and no
-        inflation or tax.
+        An estimate, not advice. Your plan itself doesn’t change. Amounts are in today’s dollars,
+        with steady returns, {annualInflation}% inflation a year and no tax. Loan payments stay
+        fixed, so inflation makes them lighter over time.
       </p>
     </>
   );

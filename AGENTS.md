@@ -330,7 +330,8 @@ The application uses a dedicated context for UI design language selection:
 - **Savings** are categories with `kind: "save"`, or named like savings when unset; use `isSavingsCategory()`.
 - **Lab scenarios** (`plan.scenarios`) are what-ifs: they never change the plan’s own figures and are never serialized into links. Saved plans keep theirs beside `data` (`SavedBudget.scenarios`), because `data` is also the share format.
 - **Mortgages compound twice a year** (Canada). Convert with `fromSemiAnnualRate` before calling `loan.ts`, which compounds monthly.
-- Private settings (`currentNetWorth`, `annualReturn`, `keepUnplanned`, `showTargets`) are never serialized into links.
+- **Projections are in today’s dollars.** `projectNetWorth` removes inflation from returns and assumes monthly amounts rise with prices. Convert anything fixed in ordinary dollars, such as a loan payment, before adding it.
+- Private settings (`currentNetWorth`, `annualReturn`, `annualInflation`, `keepUnplanned`, `showTargets`) are never serialized into links.
 
 ### Serialization System
 

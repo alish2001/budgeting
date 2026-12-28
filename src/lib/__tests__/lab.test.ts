@@ -92,6 +92,21 @@ describe("purchases", () => {
     expect(at(5)).toBeCloseTo(0, 4);
   });
 
+  test("inflation wears down a loan, but not a price or a running cost", () => {
+    const input = { months: 13, annualInflation: 10 };
+    const loan = { downPayment: 0, annualRate: 0, months: 12 };
+    const real = simulate({ ...base, ...input, monthly: 0, start: 0, annualReturn: 0, scenarios: [purchase({ loan })] });
+    // Cash loses value at the rate debts do, so owing 1200 at 0% costs 1200 of the day's dollars
+    expect(real.values[1]).toBeCloseTo(-1200, 6);
+    expect(real.values[13]).toBeCloseTo(-1200 / 1.1, 6);
+    expect(real).toMatchObject({ loanPayments: 100, monthlyChange: -100 });
+    // Fixed payments never beat paying in full when the money would earn exactly the loan's rate
+    const even = purchase({ price: 20_000, loan: { downPayment: 0, annualRate: 5, months: 60 } });
+    expect(compareWithPayingUpfront(even, { ...base, months: 60, annualReturn: 5, annualInflation: 3 })).toBeCloseTo(0, 4);
+    const { opportunityCost } = simulate({ ...base, monthly: 0, annualReturn: 0, annualInflation: 0, scenarios: [purchase()] });
+    expect(opportunityCost).toBe(0);
+  });
+
   test("opportunity cost is the growth missed, not the money spent", () => {
     const input = { ...base, months: 121, annualReturn: 6 };
     const { opportunityCost } = simulate({ ...input, scenarios: [purchase({ price: 1000 })] });

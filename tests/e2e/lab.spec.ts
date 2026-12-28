@@ -11,8 +11,11 @@ const headline = (page: Page) => page.locator("main .display-number .sr-only");
 const figure = (page: Page, label: string) =>
   page.locator("dl > div").filter({ hasText: label }).locator("dd");
 
-/** The plan keeps $3,000 a month. No returns, so the sums are easy to follow. */
+/** The plan keeps $3,000 a month. No inflation, so the sums are easy to follow. */
 async function openLab(page: Page) {
+  await page.keyboard.press("3");
+  await page.getByLabel("Yearly inflation").fill("0");
+  await page.getByLabel("Yearly inflation").blur();
   await page.keyboard.press("4");
   await expect(page).toHaveURL(/view=lab/);
 }

@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { isCalculation, parseAmount, parseQuickEntry } from "@/lib/money-input";
-import { formatDuration, getMonthlyContribution, monthsToReach, projectNetWorth } from "@/lib/projection";
+import { formatDuration, getMonthlyContribution, getMonthlySpending, monthsToReach, projectNetWorth } from "@/lib/projection";
 import { areTargetsShown, createDefaultPlan, getSavingsTotal, getTotalBudgeted, getTotalIncome, isSavingsCategory, planFromSerialized, serializePlan } from "@/lib/budget-plan";
+import { normalizePlan } from "@/lib/budget-normalize";
 import { decodeBudget, encodeBudget, extractBudgetCode, redactBudgetFromUrl } from "@/lib/budget-serialization";
 import { createHistory, historyReducer } from "@/lib/budget-context";
 import { isSamplePlan, isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
@@ -75,6 +76,42 @@ describe("net worth projection", () => {
     expect(monthsToReach(1000, { start: 0, monthly: -5, annualReturn: 0 })).toBeNull();
     expect(formatDuration(26)).toBe("2 years, 2 mo");
   });
+
+  test("today's dollars match a projection where savings and prices both rise", () => {
+    const real = projectNetWorth({ start: 5000, monthly: 800, annualReturn: 5, annualInflation: 3, months: 240 });
+    let balance = 5000;
+    for (let month = 1; month <= 240; month += 1) {
+      const prices = 1.03 ** (month / 12);
+      balance = balance * (1 + 0.05 / 12) + 800 * prices;
+      expect(real[month]).toBeCloseTo(balance / prices, 4);
+    }
+  });
+
+  test("cash loses value to inflation", () => {
+    const values = projectNetWorth({ start: 1030, monthly: 0, annualReturn: 0, annualInflation: 3, months: 12 });
+    expect(values[12]).toBeCloseTo(1000, 6);
+  });
+
+  test.each([
+    [0, "21 years, 4 mo"], [2.1, "25 years, 7 mo"], [3, "28 years, 2 mo"],
+  ])("work is optional on the sample plan at %p%% inflation", (annualInflation, expected) => {
+    const plan = planFromSerialized(SAMPLE_PLAN);
+    const months = monthsToReach(getMonthlySpending(plan) * 12 * 25, {
+      start: 0, monthly: getMonthlyContribution(plan).total, annualReturn: 5, annualInflation,
+    });
+    expect(formatDuration(months!)).toBe(expected);
+  });
+
+  test("saved plans keep a valid inflation setting, and older ones load without it", () => {
+    const plan = planFromSerialized(SAMPLE);
+    const load = (settings: object) =>
+      normalizePlan(JSON.parse(JSON.stringify({ ...plan, settings })))?.settings.annualInflation;
+    expect(load({ annualReturn: 6 })).toBeUndefined();
+    expect(load({ annualInflation: 0 })).toBe(0);
+    expect(load({ annualInflation: 3.5 })).toBe(3.5);
+    expect(load({ annualInflation: -200 })).toBe(0);
+    expect(load({ annualInflation: "3" })).toBeUndefined();
+  });
 });
 
 describe("savings categories", () => {
@@ -104,8 +141,10 @@ describe("share links", () => {
 
   test("never include private assumptions", () => {
     const plan = planFromSerialized(SAMPLE);
+    const code = encodeBudget(plan);
     plan.settings.currentNetWorth = 123456;
-    expect(JSON.stringify(decodeBudget(encodeBudget(plan)))).not.toContain("123456");
+    plan.settings.annualInflation = 3.7;
+    expect(encodeBudget(plan)).toBe(code);
   });
 
   test("are stripped from analytics URLs", () => {

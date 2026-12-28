@@ -104,23 +104,35 @@ export interface Timeline {
   start: number;
   /** Paid (negative) or received once, in the first month. */
   once: number;
-  /** Regular money in or out. */
+  /** Regular money in or out, as you'd see it in your account. */
   recurring: number[];
-  /** Resale value less what's owed on it. */
+  /** The same in today's dollars. */
+  realRecurring: number[];
+  /** Resale value less what's owed on it, in today's dollars. */
   equity: number[];
 }
 
-export function getTimeline(scenario: Scenario, thisMonth: string, months: number): Timeline {
+/**
+ * Prices are in today's dollars, like the rest of a projection. A loan and a
+ * resale value are ordinary dollars from the day of the purchase on, so
+ * inflation wears those down.
+ */
+export function getTimeline(
+  scenario: Scenario,
+  { thisMonth, months, annualInflation = 0 }: Pick<SimulationInput, "thisMonth" | "months" | "annualInflation">,
+): Timeline {
   const start = getStart(scenario, thisMonth);
   const byMonth = (valueAt: (sinceStart: number) => number) =>
     Array.from({ length: months + 1 }, (_, month) => (month < start ? 0 : valueAt(month - start)));
 
   if (scenario.kind === "cash") {
     const isMonthly = scenario.repeats === "monthly";
+    const recurring = byMonth(() => (isMonthly ? scenario.amount : 0));
     return {
       start,
       once: isMonthly ? 0 : scenario.amount,
-      recurring: byMonth(() => (isMonthly ? scenario.amount : 0)),
+      recurring,
+      realRecurring: recurring,
       equity: byMonth(() => 0),
     };
   }
@@ -139,17 +151,20 @@ export function getTimeline(scenario: Scenario, thisMonth: string, months: numbe
       )
     : null;
 
+  const inflated = (since: number) => (1 + annualInflation / 100) ** (since / 12);
+  // The first payment is due a month after the money is borrowed.
+  const paymentAt = (since: number) =>
+    summary && since >= 1 && since <= loan.months ? summary.payment : 0;
+
   return {
     start,
     once: -(summary ? price - summary.borrowed : price),
-    // The first payment is due a month after the money is borrowed.
-    recurring: byMonth(
-      (since) => running - (summary && since >= 1 && since <= loan.months ? summary.payment : 0),
-    ),
+    recurring: byMonth((since) => running - paymentAt(since)),
+    realRecurring: byMonth((since) => running - paymentAt(since) / inflated(since)),
     equity: byMonth((since) => {
       const value =
         yearlyValueChange === undefined ? 0 : price * (1 + yearlyValueChange / 100) ** (since / 12);
-      return value - (balances?.[since] ?? 0);
+      return (value - (balances?.[since] ?? 0)) / inflated(since);
     }),
   };
 }
@@ -160,6 +175,7 @@ export interface SimulationInput {
   /** What the current plan adds each month. */
   monthly: number;
   annualReturn: number;
+  annualInflation?: number;
   months: number;
   thisMonth: string;
 }
@@ -175,28 +191,28 @@ export interface Simulation {
   upfront: number;
   loanPayments: number;
   interest: number;
-  /** Growth missed by spending the money instead of investing it. */
+  /** Growth, after inflation, missed by spending the money instead of investing it. */
   opportunityCost: number;
   /** The first month that spends money you wouldn't have. */
   shortfall: { month: number; amount: number } | null;
 }
 
 export function simulate(input: SimulationInput): Simulation {
-  const { start, monthly, annualReturn, months, thisMonth } = input;
+  const { start, monthly, annualReturn, annualInflation, months } = input;
   const scenarios = input.scenarios.filter((scenario) => !scenario.isOff);
-  const timelines = scenarios.map((scenario) => getTimeline(scenario, thisMonth, months));
+  const timelines = scenarios.map((scenario) => getTimeline(scenario, input));
 
   const recurringAt = (month: number) =>
     timelines.reduce((sum, timeline) => sum + timeline.recurring[month], 0);
   const cashAt = (month: number) =>
     timelines.reduce(
       (sum, timeline) => sum + (timeline.start === month ? timeline.once : 0),
-      recurringAt(month),
-    );
+      0,
+    ) + timelines.reduce((sum, timeline) => sum + timeline.realRecurring[month], 0);
   const owedAt = (month: number) =>
     -timelines.reduce((sum, timeline) => sum + timeline.equity[month], 0);
 
-  const plan = { start, monthly, annualReturn, months };
+  const plan = { start, monthly, annualReturn, annualInflation, months };
   const baseline = projectNetWorth(plan);
   const values = projectNetWorth({ ...plan, extraIn: cashAt, owedAt });
   // Without resale value or debts: what could actually be spent.
@@ -208,6 +224,7 @@ export function simulate(input: SimulationInput): Simulation {
     start: 0,
     monthly: 0,
     annualReturn,
+    annualInflation,
     months,
     extraIn: cashAt,
   })[months];
