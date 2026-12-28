@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useTheme } from "next-themes";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -17,6 +16,7 @@ import {
   Redo2,
   Save,
   Share2,
+  Signpost,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -60,6 +60,7 @@ interface TopBarProps {
   onOpen: (dialog: DashboardDialog) => void;
   onOpenPalette: () => void;
   onDownloadBackup: () => void;
+  onStartTour: () => void;
 }
 
 export function TopBar({
@@ -69,6 +70,7 @@ export function TopBar({
   onOpen,
   onOpenPalette,
   onDownloadBackup,
+  onStartTour,
 }: TopBarProps) {
   const {
     state,
@@ -77,6 +79,7 @@ export function TopBar({
     canUndo,
     canRedo,
     clearAllData,
+    openSamplePlan,
     setCurrentBudgetName,
     saveCurrentBudget,
   } = useBudget();
@@ -191,6 +194,7 @@ export function TopBar({
           value={view}
           options={VIEW_OPTIONS}
           onChange={setDashboardView}
+          data-tour="views"
           className="max-md:hidden"
         />
 
@@ -223,6 +227,7 @@ export function TopBar({
             className="max-md:hidden"
             onClick={onOpenPalette}
             aria-label="Open command menu"
+            data-tour="commands"
             title="Commands (⌘K)"
           >
             <Command />
@@ -266,10 +271,12 @@ export function TopBar({
               <DropdownMenuItem disabled={!hasData} onSelect={onDownloadBackup}>
                 <FileDown className="size-4" /> Download backup
               </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link href="/onboarding">
-                  <Sparkles className="size-4" /> Guided setup
-                </Link>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={onStartTour}>
+                <Signpost className="size-4" /> Take the tour
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={openSamplePlan}>
+                <Sparkles className="size-4" /> Open a sample plan
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem disabled={!hasData} onSelect={clearAllData}>

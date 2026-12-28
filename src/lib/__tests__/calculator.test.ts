@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { isCalculation, parseAmount, parseQuickEntry } from "@/lib/money-input";
 import { formatDuration, getMonthlyContribution, monthsToReach, projectNetWorth } from "@/lib/projection";
-import { getSavingsTotal, isSavingsCategory, planFromSerialized, serializePlan } from "@/lib/budget-plan";
+import { createDefaultPlan, getSavingsTotal, getTotalBudgeted, getTotalIncome, isSavingsCategory, planFromSerialized, serializePlan } from "@/lib/budget-plan";
 import { decodeBudget, encodeBudget, extractBudgetCode, redactBudgetFromUrl } from "@/lib/budget-serialization";
 import { createHistory, historyReducer } from "@/lib/budget-context";
+import { isSamplePlan, isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
 import { layoutFlow } from "@/lib/flow-layout";
 import type { SerializedBudgetV4 } from "@/types/budget";
 
@@ -172,5 +173,29 @@ describe("flow layout", () => {
     const flow = layoutFlow(planFromSerialized({ ...SAMPLE, income: [{ label: "Job", amount: 4000 }] }), options)!;
     expect(flow.sources.at(-1)).toMatchObject({ id: "shortfall", value: 575 });
     expect(layoutFlow(planFromSerialized({ version: 4, income: [], categories: [] }), options)).toBeNull();
+  });
+});
+
+describe("sample plan", () => {
+  const plan = planFromSerialized(SAMPLE_PLAN);
+
+  test("has targets that add up and money left over", () => {
+    const targets = plan.categories.reduce((sum, category) => sum + category.targetPercentage, 0);
+    expect(targets).toBe(100);
+    expect(getTotalIncome(plan)).toBeGreaterThan(getTotalBudgeted(plan));
+  });
+
+  test("knows when it has been changed", () => {
+    expect(isUntouchedSample(plan)).toBe(true);
+    const edited = { ...plan, budgetItems: plan.budgetItems.slice(1) };
+    expect(isSamplePlan(edited)).toBe(true);
+    expect(isUntouchedSample(edited)).toBe(false);
+  });
+
+  test("keeps top-level colours in order when there are subcategories", () => {
+    const colors = plan.categories
+      .filter((category) => category.parentCategoryId === null)
+      .map((category) => category.colorToken);
+    expect(colors).toEqual(createDefaultPlan().categories.map((category) => category.colorToken));
   });
 });

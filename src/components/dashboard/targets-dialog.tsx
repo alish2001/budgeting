@@ -48,7 +48,7 @@ export function TargetsDialog({ open, onOpenChange }: TargetsDialogProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88dvh] overflow-y-auto overscroll-contain">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>Targets</DialogTitle>
           <DialogDescription>How you’d like income to be split.</DialogDescription>

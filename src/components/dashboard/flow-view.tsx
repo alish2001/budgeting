@@ -26,10 +26,16 @@ export function FlowView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
 }
 
 export function EmptyView({ text }: { text: string }) {
+  const { openSamplePlan } = useBudget();
   return (
     <div className="hatched flex min-h-72 flex-col items-center justify-center gap-4 rounded-2xl border border-border p-6 text-center">
       <p className="rounded bg-background px-2 text-sm text-muted-foreground">{text}</p>
-      <Button onClick={() => setDashboardView("plan")}>Go to your plan</Button>
+      <div className="flex flex-wrap justify-center gap-2">
+        <Button onClick={() => setDashboardView("plan")}>Go to your plan</Button>
+        <Button variant="outline" onClick={openSamplePlan}>
+          Try a sample plan
+        </Button>
+      </div>
     </div>
   );
 }

@@ -215,6 +215,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
       <QuickEntry
         isRow
         label={`Add to ${category.name}`}
+        data-tour="expense"
         placeholder={
           items.length === 0 && children.length === 0
             ? exampleFor(category.name)

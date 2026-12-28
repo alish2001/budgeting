@@ -208,6 +208,7 @@ html.dark[data-design-language="delight"] {
   }
   body {
     @apply bg-background text-foreground;
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
   }
   button,
   a,

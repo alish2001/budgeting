@@ -557,6 +557,10 @@ export function planFromSerializedV4(
   const categories: BudgetCategory[] = [];
   const budgetItems: BudgetLineItem[] = [];
 
+  // Top-level colours go by position, so nesting something under Needs doesn't
+  // recolour Wants. Subcategories take the colours after those.
+  let nextChildColor = data.categories.length;
+
   const addCategoryNode = (
     node: SerializedCategoryV4,
     parentCategoryId: BudgetCategoryId | null,
@@ -568,7 +572,7 @@ export function planFromSerializedV4(
       name: node.name,
       targetPercentage: node.targetPercentage,
       colorToken: colorTokenForIndex(
-        categories.length % CATEGORY_PALETTE_LENGTH,
+        (parentCategoryId === null ? siblingIndex : nextChildColor++) % CATEGORY_PALETTE_LENGTH,
         designLanguage,
       ),
       sortOrder: siblingIndex,

@@ -31,6 +31,10 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  async redirects() {
+    // The guided setup that lived here is now a tour on the dashboard.
+    return [{ source: "/onboarding", destination: "/", permanent: false }];
+  },
   async headers() {
     return [
       {

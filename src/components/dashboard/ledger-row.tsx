@@ -151,6 +151,7 @@ function RowSummary({
         type="button"
         data-row=""
         data-row-id={item.id}
+        data-tour={item.categoryId ? "row" : undefined}
         onClick={() => setEditingId(item.id)}
         onKeyDown={(event) => {
           if (event.key === "Backspace" || event.key === "Delete") {

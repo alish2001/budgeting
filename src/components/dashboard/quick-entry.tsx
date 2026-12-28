@@ -15,6 +15,7 @@ interface QuickEntryProps {
   /** Take part in arrow-key navigation between rows. */
   isRow?: boolean;
   className?: string;
+  "data-tour"?: string;
 }
 
 /** One field for a name and an amount: "Groceries 550", Enter, next. */
@@ -25,6 +26,7 @@ export function QuickEntry({
   autoFocus,
   isRow,
   className,
+  "data-tour": tourId,
 }: QuickEntryProps) {
   const hintId = useId();
   const [text, setText] = useState("");
@@ -49,7 +51,7 @@ export function QuickEntry({
   };
 
   return (
-    <form onSubmit={submit} className={className} noValidate>
+    <form data-tour={tourId} onSubmit={submit} className={className} noValidate>
       <motion.div
         animate={shake}
         className="group/entry relative flex h-10 items-center rounded-lg transition-colors focus-within:bg-muted hover:bg-muted/60 pointer-coarse:h-12"

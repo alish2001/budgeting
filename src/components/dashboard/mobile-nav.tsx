@@ -17,7 +17,7 @@ export function MobileNav({ onAdd }: { onAdd: () => void }) {
       transition={{ type: "spring", stiffness: 300, damping: 32, delay: 0.15 }}
       className="fixed inset-x-0 bottom-0 z-40 flex justify-center gap-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:hidden"
     >
-      <div className="rounded-full border border-border bg-popover/90 shadow-xl backdrop-blur-xl">
+      <div data-tour="views" className="rounded-full border border-border bg-popover/90 shadow-xl backdrop-blur-xl">
         <Segmented
           label="View"
           value={view}
@@ -31,6 +31,7 @@ export function MobileNav({ onAdd }: { onAdd: () => void }) {
         onClick={onAdd}
         whileTap={{ scale: 0.9 }}
         aria-label="Add an item"
+        data-tour="add"
         className="flex size-[3.375rem] items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
         <Plus className="size-6" />

@@ -285,6 +285,7 @@ function IncomeSection() {
       <QuickEntry
         isRow
         label="Add to Income"
+        data-tour="income"
         placeholder={items.length === 0 ? "Try “Salary 5200” or “Salary 85000/yr”" : "Add…"}
         onAdd={addIncomeItem}
       />

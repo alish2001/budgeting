@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import { SlidersHorizontal } from "lucide-react";
 import { AllocationBar } from "@/components/dashboard/allocation-bar";
 import { PlanGrid } from "@/components/dashboard/plan-grid";
@@ -13,10 +12,12 @@ import { hasPlanData } from "@/lib/budget-plan";
 interface PlanViewProps {
   heroRef: React.Ref<HTMLDivElement>;
   onEditTargets: () => void;
+  /** Left out while the tour is already running. */
+  onStartTour?: () => void;
 }
 
-export function PlanView({ heroRef, onEditTargets }: PlanViewProps) {
-  const { state } = useBudget();
+export function PlanView({ heroRef, onEditTargets, onStartTour }: PlanViewProps) {
+  const { state, openSamplePlan } = useBudget();
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const goToCategory = (id: string) => {
@@ -45,14 +46,22 @@ export function PlanView({ heroRef, onEditTargets }: PlanViewProps) {
             </div>
           </div>
         ) : (
-          <p className="mt-8 rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">
-            Start with what comes in, then add what goes out. Type a name and an amount, press Enter,
-            repeat. Prefer to be walked through it?{" "}
-            <Link href="/onboarding" className="font-medium text-foreground underline underline-offset-4">
-              Use guided setup
-            </Link>
-            .
-          </p>
+          <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-4 rounded-xl border border-dashed border-border p-4 sm:p-5">
+            <p className="min-w-60 flex-1 text-sm text-muted-foreground">
+              Type a name and an amount below, press Enter, repeat. Or look around with made-up
+              numbers first.
+            </p>
+            <div className="flex gap-2">
+              <Button size="sm" className="pointer-coarse:h-11" onClick={openSamplePlan}>
+                Try a sample plan
+              </Button>
+              {onStartTour && (
+                <Button size="sm" variant="ghost" className="pointer-coarse:h-11" onClick={onStartTour}>
+                  Show me around
+                </Button>
+              )}
+            </div>
+          </div>
         )}
       </div>
       <PlanGrid highlightedId={hoveredId} />
