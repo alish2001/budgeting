@@ -37,6 +37,10 @@ export interface ProjectionInput {
   monthly: number;
   annualReturn: number;
   months: number;
+  /** Added on top of `monthly` in a given month (1 is the first). */
+  extraIn?: (month: number) => number;
+  /** Still owed at the end of a month, taken off what you have. */
+  owedAt?: (month: number) => number;
 }
 
 /** Net worth at the end of each month; index 0 is today. */
@@ -45,13 +49,15 @@ export function projectNetWorth({
   monthly,
   annualReturn,
   months,
+  extraIn,
+  owedAt,
 }: ProjectionInput): number[] {
   const rate = annualReturn / 100 / 12;
-  const values = [start];
+  const owned = [start];
   for (let month = 1; month <= months; month += 1) {
-    values.push(values[month - 1] * (1 + rate) + monthly);
+    owned.push(owned[month - 1] * (1 + rate) + monthly + (extraIn?.(month) ?? 0));
   }
-  return values;
+  return owedAt ? owned.map((value, month) => value - owedAt(month)) : owned;
 }
 
 /** First month a balance is reached, or null within the search window. */
