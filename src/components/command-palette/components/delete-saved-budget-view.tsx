@@ -7,7 +7,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   FolderOpen,
-  Loader2,
   Search,
   Trash2,
 } from "lucide-react";
@@ -29,7 +28,6 @@ export function DeleteSavedBudgetView({
   const { savedBudgets, deleteSavedBudget, isHydrated } = useBudget();
   const [search, setSearch] = useState("");
   const [selectedBudgetId, setSelectedBudgetId] = useState<string | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
 
   const selectedBudget = useMemo(
     () => savedBudgets.find((budget) => budget.id === selectedBudgetId) || null,
@@ -58,19 +56,15 @@ export function DeleteSavedBudgetView({
   };
 
   const handleDelete = () => {
-    if (!selectedBudget || isDeleting) return;
+    if (!selectedBudget) return;
 
-    setIsDeleting(true);
-    setTimeout(() => {
-      const deleted = deleteSavedBudget(selectedBudget.id);
-      setIsDeleting(false);
+    const deleted = deleteSavedBudget(selectedBudget.id);
 
-      if (deleted) {
-        onSuccess();
-      } else {
-        setSelectedBudgetId(null);
-      }
-    }, 300);
+    if (deleted) {
+      onSuccess();
+    } else {
+      setSelectedBudgetId(null);
+    }
   };
 
   if (!isHydrated) return null;
@@ -190,7 +184,6 @@ export function DeleteSavedBudgetView({
           type="button"
           variant="secondary"
           onClick={() => setSelectedBudgetId(null)}
-          disabled={isDeleting}
         >
           Cancel
         </Button>
@@ -198,20 +191,10 @@ export function DeleteSavedBudgetView({
           type="button"
           variant="destructive"
           onClick={handleDelete}
-          disabled={isDeleting}
           className="gap-2"
         >
-          {isDeleting ? (
-            <>
-              <Loader2 className="size-4 animate-spin" />
-              Deleting…
-            </>
-          ) : (
-            <>
-              <Trash2 className="size-4" />
+          <Trash2 className="size-4" />
               Delete Budget
-            </>
-          )}
         </Button>
       </div>
     </motion.div>

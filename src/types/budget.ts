@@ -64,6 +64,8 @@ export interface BudgetCategory {
   sortOrder: number;
   /** null / undefined = top-level; otherwise the parent category's id. */
   parentCategoryId?: BudgetCategoryId | null;
+  /** Set only when chosen by hand; otherwise inferred from the name. */
+  kind?: CategoryKind;
   isDefault?: boolean;
   createdAt?: string;
   updatedAt?: string;
@@ -80,9 +82,17 @@ export interface BudgetLineItem {
   updatedAt?: string;
 }
 
+/** Whether money in a category is spent, or kept and grows net worth. */
+export type CategoryKind = "spend" | "save";
+
 export interface BudgetPlanSettings {
   /** What happens to a category's items when the category is deleted. */
   unassignedBehavior: "keep" | "delete";
+  /** Projection assumptions. Private: never part of a share link. */
+  currentNetWorth?: number;
+  annualReturn?: number;
+  /** Assume income without a job gets kept. Defaults to true. */
+  keepUnplanned?: boolean;
 }
 
 export interface BudgetPlan {
@@ -132,6 +142,7 @@ export interface SerializedCategoryV4 {
   name: string;
   targetPercentage: number;
   items: SerializedBudgetItem[];
+  kind?: CategoryKind;
   children?: SerializedCategoryV4[];
 }
 

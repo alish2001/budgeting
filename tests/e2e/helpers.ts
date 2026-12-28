@@ -60,6 +60,18 @@ export async function clearAppStorage(page: Page) {
   });
 }
 
+/**
+ * Bring the whole plan grid into view before a mouse drag. Dragging to a point
+ * near the window's edge autoscrolls the page out from under the pointer.
+ */
+export async function scrollGridIntoView(page: Page) {
+  await page.evaluate(() => {
+    const top = document.getElementById("income")!.getBoundingClientRect().top;
+    window.scrollBy(0, top - 90);
+  });
+  await page.waitForTimeout(150);
+}
+
 /** Read all relevant localStorage keys. */
 export async function readStorage(page: Page) {
   return page.evaluate(() => {

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clearAppStorage, goToDashboardWithData } from "./helpers";
+import { clearAppStorage, goToDashboardWithData, scrollGridIntoView } from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
@@ -69,20 +69,20 @@ test.describe("category management", () => {
   });
 
   test("set category target by clicking target badge", async ({ page }) => {
-    // Click the target badge on Needs (shows "Target: 50%")
+    // Click the target badge on Needs (shows "Target 50%")
     const targetBadge = page.getByRole("button", { name: /edit target percentage/i }).first();
     await expect(targetBadge).toBeVisible({ timeout: 5000 });
     await targetBadge.click();
 
-    // The spinbutton that appeared (there may be multiple buttons with same label — use spinbutton role)
-    const input = page.getByRole("spinbutton", { name: /target percentage/i }).first();
+    // The spinbutton that appeared 
+    const input = page.getByRole("textbox", { name: /target percentage/i });
     await expect(input).toBeVisible({ timeout: 3000 });
     await input.fill("60");
     await input.press("Enter");
     await page.waitForTimeout(300);
 
     // Badge should now show 60%
-    await expect(page.getByText(/target: 60%/i).first()).toBeVisible({ timeout: 3000 });
+    await expect(page.getByText(/target 60%/i).first()).toBeVisible({ timeout: 3000 });
   });
 
   test("delete category — keep items as Unassigned", async ({ page }) => {
@@ -112,7 +112,7 @@ test.describe("category management", () => {
     await expect(needsCards).toHaveCount(0, { timeout: 3000 });
 
     // Rent item should be in Unassigned lane
-    await expect(page.getByText("Rent")).toBeVisible({ timeout: 3000 });
+    await expect(page.getByRole("button", { name: /edit rent/i })).toBeVisible({ timeout: 3000 });
   });
 
   test("delete category — delete items", async ({ page }) => {
@@ -132,7 +132,7 @@ test.describe("category management", () => {
     // Both Needs card and Rent item should be gone
     await expect(page.getByRole("button", { name: /rename needs/i })).toHaveCount(0);
     // Rent item gone too
-    const rentItems = page.getByText("Rent");
+    const rentItems = page.getByRole("button", { name: /edit rent/i });
     await expect(rentItems).toHaveCount(0, { timeout: 3000 });
   });
 
@@ -155,7 +155,7 @@ test.describe("category management", () => {
     await expect(page.getByRole("button", { name: /rename housing/i })).toBeVisible({ timeout: 3000 });
     await expect(page.getByRole("button", { name: /collapse housing/i })).toHaveCount(0);
     // Needs' own item landed in Unassigned
-    await expect(page.getByText("Rent")).toBeVisible();
+    await expect(page.getByRole("button", { name: /edit rent/i })).toBeVisible();
   });
 
   test("delete a parent — delete the whole subtree", async ({ page }) => {
@@ -174,23 +174,23 @@ test.describe("category management", () => {
     // Needs, Housing, and the Rent item are all gone
     await expect(page.getByRole("button", { name: /rename needs/i })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /rename housing/i })).toHaveCount(0);
-    await expect(page.getByText("Rent")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /edit rent/i })).toHaveCount(0);
   });
 
-  test("reorder categories via Move left/right in dropdown menu", async ({ page }) => {
+  test("reorder categories via Move earlier/later in dropdown menu", async ({ page }) => {
     // The initial order is Needs (0), Wants (1), Savings (2)
-    // Move Wants left → should become first
+    // Move Wants earlier → should become first
     const wantsMenu = page.getByRole("button", { name: /wants options/i });
     await expect(wantsMenu).toBeVisible({ timeout: 5000 });
     await wantsMenu.click();
 
-    const moveLeft = page.getByRole("menuitem", { name: /move left/i });
+    const moveLeft = page.getByRole("menuitem", { name: /move earlier/i });
     await expect(moveLeft).toBeVisible({ timeout: 3000 });
     await moveLeft.click();
     await page.waitForTimeout(300);
 
-    // Verify the category still shows up (reorder worked without crash)
-    await expect(page.getByRole("button", { name: /wants options/i })).toBeVisible();
+    const names = await page.getByRole("button", { name: /^Rename / }).allInnerTexts();
+    expect(names).toEqual(["Wants", "Needs", "Savings"]);
   });
 });
 
@@ -209,13 +209,11 @@ test.describe("subcategories", () => {
     await expect(page.getByRole("button", { name: /collapse housing/i })).toBeVisible({ timeout: 3000 });
 
     // Give Housing an item so we can verify the subtree travels with it
-    // (the first "+ Add Item" in DOM order is Housing's, inside the Needs card)
-    await page.getByRole("button", { name: /^\+ add item$/i }).first().click();
-    await page.getByLabel("Label").fill("Hydro");
-    await page.getByLabel(/amount/i).fill("500");
-    await page.getByRole("button", { name: /^add$/i }).click();
+    await page.getByLabel("Add to Housing").fill("Hydro 500");
+    await page.keyboard.press("Enter");
     await page.waitForTimeout(300);
 
+    await scrollGridIntoView(page);
     const handle = page.getByRole("button", { name: /drag housing subcategory/i });
     const handleBox = await handle.boundingBox();
     // The Wants card title sits inside the Wants drop zone
@@ -240,26 +238,23 @@ test.describe("subcategories", () => {
     await expect(page.getByRole("button", { name: /collapse housing/i })).toBeVisible({ timeout: 3000 });
     await expect(page.getByText("Hydro").first()).toBeVisible();
     // Wants rolls up Housing's subtree: no direct items, $500 from subcategories
-    await expect(page.getByText(/Direct: \$0\.00 · Subcategories: \$500\.00/)).toBeVisible();
+    await expect(page.getByText(/Direct: \$0 · Subcategories: \$500/)).toBeVisible();
     // Needs is back to its own $2,000 with no rollup line
-    await expect(page.getByText("$2,000.00").first()).toBeVisible();
+    await expect(page.getByText("$2,000").first()).toBeVisible();
   });
 
   test("items in a subcategory roll up into the parent card total", async ({ page }) => {
     await addSubcategory(page, "needs", "Housing");
     await expect(page.getByRole("button", { name: /collapse housing/i })).toBeVisible({ timeout: 3000 });
 
-    // Add an item inside the subcategory (its "+ Add Item" comes first in DOM
-    // order, before the parent card's footer button)
-    await page.getByRole("button", { name: /^\+ add item$/i }).first().click();
-    await page.getByLabel("Label").fill("Hydro");
-    await page.getByLabel(/amount/i).fill("500");
-    await page.getByRole("button", { name: /^add$/i }).click();
+    // Add an item inside the subcategory
+    await page.getByLabel("Add to Housing").fill("Hydro 500");
+    await page.keyboard.press("Enter");
     await page.waitForTimeout(300);
 
     // Needs header rolls up 2000 (Rent) + 500 (Hydro)
-    await expect(page.getByText("$2,500.00").first()).toBeVisible({ timeout: 3000 });
-    await expect(page.getByText(/Direct: \$2,000\.00/)).toBeVisible();
+    await expect(page.getByText("$2,500").first()).toBeVisible({ timeout: 3000 });
+    await expect(page.getByText(/Direct: \$2,000/)).toBeVisible();
   });
 
   test("move a category under another via the command palette", async ({ page }) => {
@@ -287,8 +282,7 @@ test.describe("subcategories", () => {
   test("drag a top-level category card into another to nest it", async ({ page }) => {
     const handle = page.getByRole("button", { name: /drag wants category/i });
     await expect(handle).toBeVisible({ timeout: 5000 });
-    // The grid sits below the fold; mouse coords must be inside the viewport
-    await handle.scrollIntoViewIfNeeded();
+    await scrollGridIntoView(page);
     const handleBox = await handle.boundingBox();
     const needsTitle = page.getByRole("button", { name: /rename needs/i });
     const needsBox = await needsTitle.boundingBox();
@@ -311,6 +305,7 @@ test.describe("subcategories", () => {
 
   test("drag a subcategory out into the wild to make it a top-level card", async ({ page }) => {
     await addSubcategory(page, "needs", "Housing");
+    await scrollGridIntoView(page);
     const handle = page.getByRole("button", { name: /drag housing subcategory/i });
     await expect(handle).toBeVisible({ timeout: 3000 });
     const handleBox = await handle.boundingBox();
@@ -343,14 +338,12 @@ test.describe("subcategories", () => {
     await expect(page.getByRole("button", { name: /collapse housing/i })).toBeVisible({ timeout: 3000 });
 
     const rentHandle = page.getByRole("button", { name: /drag rent/i });
-    await rentHandle.scrollIntoViewIfNeeded();
-    // Keep both points mid-viewport so dnd-kit autoscroll stays out of the way
-    await page.evaluate(() => window.scrollBy(0, 200));
+    await scrollGridIntoView(page);
 
     // Drop Rent onto the Needs card's own footer area — inside the parent
     // card but outside the Housing sub-card. It must stay a direct item of
     // Needs (previously the drop snapped to the nearest subcategory).
-    const needsFooter = page.getByRole("button", { name: /^\+ add item$/i }).nth(1);
+    const needsFooter = page.getByLabel("Add to Needs");
     let from = await rentHandle.boundingBox();
     let to = await needsFooter.boundingBox();
     expect(from).not.toBeNull();
@@ -370,7 +363,7 @@ test.describe("subcategories", () => {
     if (!from || !to) return;
     await dragBetween(page, from, to);
 
-    await expect(page.getByText(/Direct: \$0\.00 · Subcategories: \$2,000\.00/)).toBeVisible({ timeout: 3000 });
+    await expect(page.getByText(/Direct: \$0 · Subcategories: \$2,000/)).toBeVisible({ timeout: 3000 });
   });
 
   test("palette pick lists show hierarchical path labels", async ({ page }) => {

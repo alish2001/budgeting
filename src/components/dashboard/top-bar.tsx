@@ -1,0 +1,284 @@
+"use client";
+
+import Link from "next/link";
+import { useTheme } from "next-themes";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  ChevronDown,
+  Command,
+  Download,
+  Eraser,
+  FileDown,
+  FolderOpen,
+  Keyboard,
+  MoreHorizontal,
+  Moon,
+  Pencil,
+  Redo2,
+  Save,
+  Share2,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+  Undo2,
+} from "lucide-react";
+import { InlineField } from "@/components/dashboard/category-section";
+import { Money } from "@/components/dashboard/money";
+import { Segmented } from "@/components/dashboard/segmented";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { useBudget } from "@/lib/budget-context";
+import { hasPlanData } from "@/lib/budget-plan";
+import { summarizePlan } from "@/lib/plan-summary";
+import {
+  setDashboardView,
+  useDashboardView,
+  usePeriod,
+  type DashboardView,
+} from "@/lib/url-state";
+import { cn } from "@/lib/utils";
+
+export const VIEW_OPTIONS: { value: DashboardView; label: string; hint: string }[] = [
+  { value: "plan", label: "Plan", hint: "1" },
+  { value: "flow", label: "Flow", hint: "2" },
+  { value: "future", label: "Future", hint: "3" },
+];
+
+export type DashboardDialog = "share" | "import" | "plans" | "targets" | "shortcuts" | "add";
+
+interface TopBarProps {
+  /** The hero has scrolled away, so keep its figures in reach here. */
+  showSummary: boolean;
+  isRenaming: boolean;
+  onRenamingChange: (isRenaming: boolean) => void;
+  onOpen: (dialog: DashboardDialog) => void;
+  onOpenPalette: () => void;
+  onDownloadBackup: () => void;
+}
+
+export function TopBar({
+  showSummary,
+  isRenaming,
+  onRenamingChange,
+  onOpen,
+  onOpenPalette,
+  onDownloadBackup,
+}: TopBarProps) {
+  const {
+    state,
+    undo,
+    redo,
+    canUndo,
+    canRedo,
+    clearAllData,
+    setCurrentBudgetName,
+    saveCurrentBudget,
+  } = useBudget();
+  const { resolvedTheme, setTheme } = useTheme();
+  const view = useDashboardView();
+  const period = usePeriod();
+  const { spending, leftover } = summarizePlan(state, period);
+  const hasData = hasPlanData(state);
+  const isDark = resolvedTheme === "dark";
+
+  return (
+    <header
+      className={cn(
+        "sticky top-0 z-40 border-b bg-background/85 pt-[env(safe-area-inset-top)] backdrop-blur-xl transition-colors duration-200",
+        showSummary ? "border-border" : "border-transparent",
+      )}
+    >
+      <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:px-6 md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+        <div className="relative flex h-full min-w-0 flex-1 items-center">
+          <AnimatePresence mode="popLayout" initial={false}>
+            {showSummary && hasData && !isRenaming ? (
+              <motion.div
+                key="summary"
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 14 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="flex items-baseline gap-4 whitespace-nowrap"
+              >
+                <span className="flex items-baseline gap-1.5">
+                  <Money whole value={spending} className="text-lg font-semibold tracking-tight tabular-nums" />
+                  <span className="text-xs text-muted-foreground">spent</span>
+                </span>
+                <span className="flex items-baseline gap-1.5">
+                  <Money
+                    whole
+                    value={Math.abs(leftover)}
+                    className={cn(
+                      "text-lg font-semibold tracking-tight tabular-nums",
+                      leftover < 0 ? "text-negative" : "text-positive",
+                    )}
+                  />
+                  <span className="text-xs text-muted-foreground">{leftover < 0 ? "over" : "left"}</span>
+                </span>
+              </motion.div>
+            ) : (
+              <motion.div
+                key="name"
+                initial={{ opacity: 0, y: -14 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -14 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="flex min-w-0 items-center gap-2"
+              >
+                <span className={cn("delight-serif-display text-lg font-semibold tracking-tight", hasData && "max-sm:sr-only")}>
+                  Oversight
+                </span>
+                {hasData && (
+                  <>
+                    <span className="text-border max-sm:hidden" aria-hidden="true">/</span>
+                    {isRenaming ? (
+                      <InlineField
+                        label="Budget name"
+                        initialValue={state.name ?? ""}
+                        placeholder="Plan name…"
+                        className="w-44"
+                        onCommit={setCurrentBudgetName}
+                        onClose={() => onRenamingChange(false)}
+                      />
+                    ) : (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            aria-label={`${state.name ?? "Plan"}, plan menu`}
+                            className="flex h-10 min-w-0 items-center gap-1 rounded-md text-sm font-medium outline-none hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring sm:px-1.5"
+                          >
+                            <span className="truncate">{state.name ?? "Plan"}</span>
+                            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          align="start"
+                          onCloseAutoFocus={(event) => event.preventDefault()}
+                        >
+                          <DropdownMenuItem onSelect={() => onRenamingChange(true)}>
+                            <Pencil className="size-4" /> Rename…
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() => {
+                              saveCurrentBudget(state.name);
+                              onOpen("plans");
+                            }}
+                          >
+                            <Save className="size-4" /> Save a copy
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => onOpen("plans")}>
+                            <FolderOpen className="size-4" /> Saved plans…
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                  </>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        <Segmented
+          label="View"
+          value={view}
+          options={VIEW_OPTIONS}
+          onChange={setDashboardView}
+          className="max-md:hidden"
+        />
+
+        <div className="flex shrink-0 items-center justify-end gap-0.5">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="pointer-coarse:size-11"
+            onClick={undo}
+            disabled={!canUndo}
+            aria-label="Undo"
+            title="Undo (⌘Z)"
+          >
+            <Undo2 />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="max-sm:hidden"
+            onClick={redo}
+            disabled={!canRedo}
+            aria-label="Redo"
+            title="Redo (⇧⌘Z)"
+          >
+            <Redo2 />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="max-md:hidden"
+            onClick={onOpenPalette}
+            aria-label="Open command menu"
+            title="Commands (⌘K)"
+          >
+            <Command />
+          </Button>
+          <Button
+            size="sm"
+            className="mx-1 rounded-full px-4 max-sm:hidden"
+            onClick={() => onOpen("share")}
+            disabled={!hasData}
+            title="Share (S)"
+          >
+            Share
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="-mr-2 pointer-coarse:size-11" aria-label="More">
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-52">
+              <DropdownMenuItem className="sm:hidden" disabled={!hasData} onSelect={() => onOpen("share")}>
+                <Share2 className="size-4" /> Share…
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={onOpenPalette}>
+                <Command className="size-4" /> Commands
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onOpen("targets")}>
+                <SlidersHorizontal className="size-4" /> Targets…
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setTheme(isDark ? "light" : "dark")}>
+                {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+                {isDark ? "Light mode" : "Dark mode"}
+              </DropdownMenuItem>
+              <DropdownMenuItem className="max-md:hidden" onSelect={() => onOpen("shortcuts")}>
+                <Keyboard className="size-4" /> Keyboard shortcuts
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => onOpen("import")}>
+                <Download className="size-4" /> Import or restore…
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!hasData} onSelect={onDownloadBackup}>
+                <FileDown className="size-4" /> Download backup
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href="/onboarding">
+                  <Sparkles className="size-4" /> Guided setup
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={!hasData} onSelect={clearAllData}>
+                <Eraser className="size-4" /> Clear plan
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+    </header>
+  );
+}

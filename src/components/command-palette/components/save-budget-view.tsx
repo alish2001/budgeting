@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { ArrowLeft, Check, Loader2, Save } from "lucide-react";
+import { ArrowLeft, Check, Save } from "lucide-react";
 import { useBudget } from "@/lib/budget-context";
 import { generateBudgetName } from "@/lib/budget-storage";
 import { hasPlanData } from "@/lib/budget-plan";
@@ -19,7 +19,6 @@ interface SaveBudgetViewProps {
 export function SaveBudgetView({ onCancel, onSuccess }: SaveBudgetViewProps) {
   const { state, saveCurrentBudget, isHydrated } = useBudget();
   const [name, setName] = useState(state.name || "");
-  const [isSaving, setIsSaving] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const defaultName = useMemo(() => generateBudgetName(), []);
 
@@ -32,16 +31,12 @@ export function SaveBudgetView({ onCancel, onSuccess }: SaveBudgetViewProps) {
 
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!hasData || isSaving) return;
+    if (!hasData) return;
 
-    setIsSaving(true);
     const trimmed = name.trim();
     const nextName = trimmed || state.name || defaultName;
     saveCurrentBudget(nextName);
-    setTimeout(() => {
-      setIsSaving(false);
-      onSuccess();
-    }, 300);
+    onSuccess();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -104,7 +99,7 @@ export function SaveBudgetView({ onCancel, onSuccess }: SaveBudgetViewProps) {
             onKeyDown={handleKeyDown}
             placeholder="e.g., January 2025 Budget…"
             className="h-9"
-            disabled={!hasData || isSaving}
+            disabled={!hasData}
           />
           <p className="text-xs text-muted-foreground">
             Leave blank to use “{defaultName}”.
@@ -114,20 +109,11 @@ export function SaveBudgetView({ onCancel, onSuccess }: SaveBudgetViewProps) {
         <div className="flex items-center justify-between pt-2">
           <Button
             type="submit"
-            disabled={!hasData || isSaving}
+            disabled={!hasData}
             className="h-9 px-4 gap-2"
           >
-            {isSaving ? (
-              <>
-                <Loader2 className="size-4 animate-spin" />
+            <Check className="size-4" />
                 Save Budget
-              </>
-            ) : (
-              <>
-                <Check className="size-4" />
-                Save Budget
-              </>
-            )}
           </Button>
           <span className="text-xs text-muted-foreground hidden sm:block">
             Press <kbd className="px-1.5 py-0.5 bg-muted rounded text-[10px] font-mono">⌘↵</kbd> to save

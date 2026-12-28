@@ -10,6 +10,40 @@ const currencyFormatter = new Intl.NumberFormat("en-US", {
   currency: "USD",
 });
 
+const wholeCurrencyFormatter = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 0,
+});
+
+const compactCurrencyFormatter = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+
 export function formatCurrency(amount: number): string {
   return currencyFormatter.format(amount);
+}
+
+/** Drops ".00" so whole amounts stay easy to scan. */
+export function formatMoney(amount: number): string {
+  const cents = Math.round(amount * 100);
+  return cents % 100 === 0
+    ? wholeCurrencyFormatter.format(cents / 100)
+    : currencyFormatter.format(cents / 100);
+}
+
+export function formatWholeMoney(amount: number): string {
+  return wholeCurrencyFormatter.format(Math.round(amount));
+}
+
+export function formatCompactMoney(amount: number): string {
+  return compactCurrencyFormatter.format(amount);
+}
+
+export function formatPercent(value: number): string {
+  if (value > 0 && value < 1) return "<1%";
+  return `${Math.round(value)}%`;
 }

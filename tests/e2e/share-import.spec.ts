@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { clearAppStorage, goToDashboardWithData } from "./helpers";
 import pako from "pako";
 
@@ -18,108 +18,111 @@ test.beforeEach(async ({ page }) => {
   await clearAppStorage(page);
 });
 
+/** Open the share dialog and read the code out of it. */
+async function getShareCode(page: Page): Promise<string> {
+  await page.getByRole("button", { name: "Share" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Use a code instead").click();
+  const code = await dialog.getByLabel("Budget code").inputValue();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  return code;
+}
+
+const rent = (page: Page) => page.getByRole("button", { name: /edit rent/i });
+
 test.describe("share / import", () => {
-  test("share dialog opens and shows a budget code", async ({ page }) => {
+  test("share dialog summarises the plan and offers a code", async ({ page }) => {
     await goToDashboardWithData(page);
-
-    const shareBtn = page.getByRole("button", { name: /share/i });
-    await expect(shareBtn).toBeVisible({ timeout: 5000 });
-    await shareBtn.click();
-
-    const dialog = page.getByRole("dialog");
-    await expect(dialog).toBeVisible({ timeout: 3000 });
-
-    // The "Budget code" input (aria-label="Budget code")
-    const codeInput = dialog.getByLabel("Budget code");
-    await expect(codeInput).toBeVisible({ timeout: 3000 });
-
-    const code = await codeInput.inputValue();
-    expect(code.length).toBeGreaterThan(10);
-
+    await page.getByRole("button", { name: "Share" }).click();
+    await expect(page.getByRole("dialog")).toContainText("I spend $2,000 a month.");
     await page.keyboard.press("Escape");
+    expect((await getShareCode(page)).length).toBeGreaterThan(10);
+  });
+
+  test("copied link keeps the plan out of the part sent to the server", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await goToDashboardWithData(page);
+    await page.getByRole("button", { name: "Share" }).click();
+    await page.getByRole("button", { name: "Copy link" }).click();
+    await expect(page.getByRole("button", { name: "Link copied" })).toBeVisible();
+    const url = new URL(await page.evaluate(() => navigator.clipboard.readText()));
+    expect(url.search).toBe("");
+    expect(url.hash).toMatch(/^#budget=.{10,}/);
   });
 
   test("import a v2 legacy share code", async ({ page }) => {
     await goToDashboardWithData(page);
-
-    const v2Payload = {
+    const code = buildV2ShareCode({
       items: {
         income: [{ label: "Job", amount: 3000 }],
         needs: [{ label: "Mortgage", amount: 1000 }],
         wants: [],
         savings: [],
       },
-    };
-    const v2Code = buildV2ShareCode(v2Payload);
+    });
 
-    // Open import dialog
-    const importBtn = page.getByRole("button", { name: /import/i });
-    await expect(importBtn).toBeVisible({ timeout: 5000 });
-    await importBtn.click();
-
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: /import/i }).click();
     const dialog = page.getByRole("dialog");
-    await expect(dialog).toBeVisible({ timeout: 3000 });
 
-    // Fill the "Budget Code" input (label "Budget Code")
-    const codeInput = dialog.getByLabel("Budget Code");
-    await expect(codeInput).toBeVisible({ timeout: 3000 });
-    await codeInput.fill(v2Code);
-    await page.waitForTimeout(300);
+    await dialog.getByLabel("Share link or code").fill("not a code");
+    await expect(dialog.getByText(/isn’t a complete link or code/i)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Import plan" })).toBeDisabled();
 
-    // Preview should appear showing the decoded budget
-    await expect(dialog).toContainText("Budget Preview", { timeout: 3000 });
-    await expect(dialog).toContainText("Needs");
+    await dialog.getByLabel("Share link or code").fill(code);
+    await expect(dialog).toContainText("$3,000");
+    await dialog.getByRole("button", { name: "Import plan" }).click();
+    await expect(page.getByRole("button", { name: /edit mortgage/i })).toBeVisible();
+    await expect(rent(page)).toHaveCount(0);
 
-    // Import
-    const importConfirm = dialog.getByRole("button", { name: /import budget/i });
-    await expect(importConfirm).toBeVisible({ timeout: 3000 });
-    await importConfirm.click();
-    await page.waitForTimeout(1800); // wait for success + close animation
-
-    // Dashboard should now show the imported plan with Needs/Wants/Savings
-    await expect(page.getByText("Needs").first()).toBeVisible({ timeout: 5000 });
+    // Importing over a plan can be taken back
+    await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+    await expect(rent(page)).toBeVisible();
   });
 
-  test("round-trip v3 share code via URL", async ({ page }) => {
+  for (const prefix of ["/#budget=", "/?budget="]) {
+    test(`a new visitor can view and copy a plan from ${prefix}`, async ({ page }) => {
+      await goToDashboardWithData(page);
+      const code = await getShareCode(page);
+      await page.goto("about:blank");
+      await page.goto("/onboarding");
+      await clearAppStorage(page);
+
+      await page.goto(prefix + code);
+      await expect(page.getByRole("heading", { name: "Test Budget" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Make a copy" })).toBeVisible();
+
+      await page.getByRole("button", { name: "Make a copy" }).click();
+      await expect(page).toHaveURL("/");
+      await expect(rent(page)).toBeVisible();
+
+      // And it's really theirs
+      await page.waitForTimeout(500);
+      await page.reload();
+      await expect(rent(page)).toBeVisible();
+    });
+  }
+
+  test("copying a shared plan saves your own first", async ({ page }) => {
     await goToDashboardWithData(page);
+    const code = buildV2ShareCode({
+      items: { income: [], needs: [{ label: "Mortgage", amount: 1000 }], wants: [], savings: [] },
+    });
+    await page.goto("about:blank");
+    await page.goto(`/#budget=${code}`);
+    await page.getByRole("button", { name: "Make a copy" }).click();
+    await expect(page.getByRole("button", { name: /edit mortgage/i })).toBeVisible();
 
-    // Get the share code from the dialog
-    const shareBtn = page.getByRole("button", { name: /share/i });
-    await shareBtn.click();
+    await page.getByRole("button", { name: /plan menu/i }).click();
+    await page.getByRole("menuitem", { name: /saved plans/i }).click();
+    await page.getByRole("button", { name: "Open Test Budget" }).click();
+    await expect(rent(page)).toBeVisible();
+  });
 
-    const dialog = page.getByRole("dialog");
-    await expect(dialog).toBeVisible({ timeout: 3000 });
-
-    // "Budget code" input has aria-label="Budget code"
-    const codeInput = dialog.getByLabel("Budget code");
-    await expect(codeInput).toBeVisible({ timeout: 3000 });
-    const shareCode = await codeInput.inputValue();
-    await page.keyboard.press("Escape");
-    await page.waitForTimeout(200);
-
-    if (!shareCode || shareCode.length < 5) { test.skip(); return; }
-
-    // Clear storage and navigate with the code as a URL param
-    await clearAppStorage(page);
-    await page.goto(`/?budget=${shareCode}`);
-    await page.waitForLoadState("networkidle");
-    await page.waitForTimeout(500);
-
-    // The ImportBudgetDialog auto-opens when a ?budget= param is present
-    const importDialog = page.getByRole("dialog");
-    await expect(importDialog).toBeVisible({ timeout: 5000 });
-
-    // Preview should decode successfully and show the budget
-    await expect(importDialog).toContainText("Budget Preview", { timeout: 3000 });
-
-    // Import the budget
-    const importConfirm = importDialog.getByRole("button", { name: /import budget/i });
-    await expect(importConfirm).toBeEnabled({ timeout: 3000 });
-    await importConfirm.click();
-    await page.waitForTimeout(1800); // success animation + close
-
-    // After import the URL param is cleared; page shows the imported plan
-    await expect(page).toHaveURL("/", { timeout: 5000 });
-    await expect(page.getByText("Needs").first()).toBeVisible({ timeout: 5000 });
+  test("a cut-off link explains itself", async ({ page }) => {
+    await page.goto("about:blank");
+    await page.goto("/#budget=eJwabc");
+    await expect(page.getByRole("heading", { name: /link is incomplete/i })).toBeVisible();
   });
 });

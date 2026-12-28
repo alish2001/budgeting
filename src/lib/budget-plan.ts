@@ -210,6 +210,40 @@ export function nextIncomeSortOrder(plan: BudgetPlan): number {
 }
 
 // ---------------------------------------------------------------------------
+// Savings
+// ---------------------------------------------------------------------------
+
+const SAVINGS_NAME =
+  /\b(sav(?:e|ing|ings)|invest\w*|retire\w*|401\s?\(?k\)?|roth|ira|rrsp|tfsa|fhsa|pension|emergency|nest egg)(?!\w)/i;
+
+/**
+ * Does money in this category stay yours? An explicit choice wins, then a
+ * recognisable name; anything undecided inherits from its parent.
+ */
+export function isSavingsCategory(
+  plan: BudgetPlan,
+  categoryId: BudgetCategoryId | null,
+): boolean {
+  if (categoryId === null) return false;
+  for (const category of getCategoryPath(plan, categoryId).reverse()) {
+    if (category.kind) return category.kind === "save";
+    if (SAVINGS_NAME.test(category.name)) return true;
+  }
+  return false;
+}
+
+export function getSavingsTotal(plan: BudgetPlan): number {
+  const savingsIds = new Set(
+    plan.categories
+      .filter((category) => isSavingsCategory(plan, category.id))
+      .map((category) => category.id),
+  );
+  return plan.budgetItems
+    .filter((item) => item.categoryId !== null && savingsIds.has(item.categoryId))
+    .reduce((sum, item) => sum + item.amount, 0);
+}
+
+// ---------------------------------------------------------------------------
 // Hierarchy (subcategories)
 //
 // Categories form a tree via parentCategoryId (flat adjacency list). The
@@ -481,6 +515,9 @@ export function serializePlan(plan: BudgetPlan): SerializedBudgetV4 {
         amount: item.amount,
       })),
     };
+    if (category.kind) {
+      serialized.kind = category.kind;
+    }
     if (children.length > 0) {
       serialized.children = children;
     }
@@ -536,6 +573,7 @@ export function planFromSerializedV4(
       ),
       sortOrder: siblingIndex,
       parentCategoryId,
+      ...(node.kind ? { kind: node.kind } : {}),
       isDefault: false,
       createdAt: now,
       updatedAt: now,

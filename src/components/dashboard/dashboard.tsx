@@ -1,0 +1,162 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useTheme } from "next-themes";
+import { AnimatePresence, motion } from "framer-motion";
+import { AddDialog } from "@/components/dashboard/add-dialog";
+import { FlowView } from "@/components/dashboard/flow-view";
+import { FutureView } from "@/components/dashboard/future-view";
+import { ImportDialog } from "@/components/dashboard/import-dialog";
+import { MobileNav } from "@/components/dashboard/mobile-nav";
+import { PlansDialog } from "@/components/dashboard/plans-dialog";
+import { PlanView } from "@/components/dashboard/plan-view";
+import { ShareDialog } from "@/components/dashboard/share-dialog";
+import { ShortcutsDialog } from "@/components/dashboard/shortcuts-dialog";
+import { TargetsDialog } from "@/components/dashboard/targets-dialog";
+import { Toaster } from "@/components/dashboard/toaster";
+import { TopBar, type DashboardDialog } from "@/components/dashboard/top-bar";
+import { CommandPalette } from "@/components/command-palette";
+import { useBudget } from "@/lib/budget-context";
+import { hasPlanData } from "@/lib/budget-plan";
+import {
+  DASHBOARD_VIEWS,
+  setDashboardView,
+  setPeriod,
+  useDashboardView,
+  usePeriod,
+} from "@/lib/url-state";
+
+function isTyping(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || target.matches("input, textarea, select"))
+  );
+}
+
+export function Dashboard() {
+  const { state, undo, redo, createBackup } = useBudget();
+  const { resolvedTheme, setTheme } = useTheme();
+  const view = useDashboardView();
+  const period = usePeriod();
+  const [dialog, setDialog] = useState<DashboardDialog | null>(null);
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [isHeroVisible, setIsHeroVisible] = useState(true);
+  const observerRef = useRef<IntersectionObserver | null>(null);
+  const hasData = hasPlanData(state);
+
+  // Each view mounts its own hero, so observe through a callback ref.
+  const heroRef = useCallback((node: HTMLDivElement | null) => {
+    observerRef.current?.disconnect();
+    if (!node) return;
+    observerRef.current = new IntersectionObserver(
+      ([entry]) => setIsHeroVisible(entry.isIntersecting),
+      { rootMargin: "-150px 0px 0px 0px" },
+    );
+    observerRef.current.observe(node);
+  }, []);
+
+  const openPalette = useCallback(() => {
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }),
+    );
+  }, []);
+
+  const downloadBackup = useCallback(() => {
+    const url = URL.createObjectURL(new Blob([createBackup()], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `oversight-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }, [createBackup]);
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [view]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (isTyping(event.target)) return;
+      const key = event.key.toLowerCase();
+
+      if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+        if (key === "z") {
+          event.preventDefault();
+          if (event.shiftKey) redo();
+          else undo();
+        } else if (key === "y") {
+          event.preventDefault();
+          redo();
+        }
+        return;
+      }
+      if (event.altKey || event.repeat || document.querySelector("[role=dialog], [role=menu]")) return;
+
+      const viewIndex = ["1", "2", "3"].indexOf(key);
+      if (viewIndex !== -1) setDashboardView(DASHBOARD_VIEWS[viewIndex]);
+      else if (key === "n") setDialog("add");
+      else if (key === "s" && hasData) setDialog("share");
+      else if (key === "t") setDialog("targets");
+      else if (key === "m") setPeriod(period === "year" ? "month" : "year");
+      else if (key === "d") setTheme(resolvedTheme === "dark" ? "light" : "dark");
+      else if (key === "?") setDialog("shortcuts");
+      else return;
+      event.preventDefault();
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [undo, redo, hasData, period, resolvedTheme, setTheme]);
+
+  const dialogProps = (name: DashboardDialog) => ({
+    open: dialog === name,
+    onOpenChange: (open: boolean) => setDialog(open ? name : null),
+  });
+
+  return (
+    <div className="min-h-dvh bg-background">
+      <a
+        href="#main"
+        className="sr-only z-50 rounded-md bg-primary px-4 py-2 text-primary-foreground focus:not-sr-only focus:fixed focus:left-4 focus:top-3"
+      >
+        Skip to content
+      </a>
+      <CommandPalette onOpen={setDialog} />
+      <TopBar
+        showSummary={!isHeroVisible}
+        isRenaming={isRenaming}
+        onRenamingChange={setIsRenaming}
+        onOpen={setDialog}
+        onOpenPalette={openPalette}
+        onDownloadBackup={downloadBackup}
+      />
+      <main id="main" className="mx-auto max-w-6xl px-4 pb-32 pt-6 sm:px-6 sm:pt-12 md:pb-16">
+        <h1 className="sr-only">{state.name ?? "Your plan"}</h1>
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={view}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, transition: { duration: 0.08 } }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          >
+            {view === "plan" && <PlanView heroRef={heroRef} onEditTargets={() => setDialog("targets")} />}
+            {view === "flow" && <FlowView heroRef={heroRef} />}
+            {view === "future" && <FutureView heroRef={heroRef} />}
+          </motion.div>
+        </AnimatePresence>
+        <footer className="mt-12 flex flex-wrap justify-between gap-x-6 gap-y-1 text-xs text-muted-foreground">
+          <p>Your plan stays in this browser. No account, nothing uploaded.</p>
+          <p>By Ali Shariatmadari</p>
+        </footer>
+      </main>
+      <MobileNav onAdd={() => setDialog("add")} />
+      <AddDialog {...dialogProps("add")} />
+      <ShareDialog {...dialogProps("share")} />
+      <ImportDialog {...dialogProps("import")} />
+      <PlansDialog {...dialogProps("plans")} />
+      <TargetsDialog {...dialogProps("targets")} />
+      <ShortcutsDialog {...dialogProps("shortcuts")} />
+      <Toaster onDownloadBackup={downloadBackup} />
+    </div>
+  );
+}

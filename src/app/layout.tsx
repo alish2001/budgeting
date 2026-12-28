@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Analytics } from "@vercel/analytics/next";
-import { SpeedInsights } from "@vercel/speed-insights/next";
+import { Telemetry } from "@/components/telemetry";
 import { ThemeProvider } from "@/components/theme-provider";
 import { DesignLanguageProvider } from "@/lib/design-language-context";
 import {
@@ -14,9 +13,10 @@ import "./globals.css";
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
-    { media: "(prefers-color-scheme: dark)", color: "#0f172a" },
+    { media: "(prefers-color-scheme: light)", color: "#fbfaf9" },
+    { media: "(prefers-color-scheme: dark)", color: "#0b0c0d" },
   ],
 };
 
@@ -24,7 +24,7 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://oversight.finance"),
   title: "Oversight - Budget Planner",
   description:
-    "A simple budgeting app using the 50/30/20 rule to manage your finances",
+    "See what you spend, what you keep, and where it leads. Then share it.",
   keywords: [
     "oversight",
     "budget",
@@ -49,7 +49,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "Oversight - Budget Planner",
     description:
-      "A simple budgeting app using the 50/30/20 rule to manage your finances",
+      "See what you spend, what you keep, and where it leads. Then share it.",
     url: "https://oversight.finance",
     siteName: "Oversight - Budget Planner",
     type: "website",
@@ -66,7 +66,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "Oversight - Budget Planner",
     description:
-      "A simple budgeting app using the 50/30/20 rule to manage your finances",
+      "See what you spend, what you keep, and where it leads. Then share it.",
     images: ["https://oversight.finance/oversight-og.png"],
   },
   robots: {
@@ -120,8 +120,7 @@ export default function RootLayout({
         >
           <DesignLanguageProvider>{children}</DesignLanguageProvider>
         </ThemeProvider>
-        <Analytics />
-        <SpeedInsights />
+        <Telemetry />
       </body>
     </html>
   );

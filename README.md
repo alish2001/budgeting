@@ -4,14 +4,15 @@ A modern budgeting web application that helps you track expenses using the **50/
 
 ## Features
 
-- **Three-category budgeting** - Organize expenses into Needs, Wants, and Savings
-- **Interactive pie charts** - Visualize budget breakdown with drill-down analysis
-- **Real-time calculations** - Automatic totals and percentage tracking
-- **Target comparison** - Visual progress bars comparing actual vs. target percentages
-- **Command palette** - Quick save/switch/rename/delete saved budget flows via `Cmd/Ctrl+K`
-- **Persistent storage** - In-memory UI state with debounced localStorage persistence (`oversight-current-budget-v2`, `oversight-saved-budgets-v2`, `oversight-app-meta-v2`)
-- **Dark mode** - Automatic theme switching
-- **Responsive design** - Optimized for all devices
+- See what you spend a month or a year, and what's left over
+- Type `Groceries 550` and press Enter. Sums and `1200/yr` work too
+- **Plan**, **Flow** and **Future** views of the same numbers
+- Undo anything, download backups
+- Share a link that never sends your numbers to the server
+- `⌘K` for everything, `?` for the shortcuts
+- Light and dark, phone and desktop
+
+![The plan view](docs/screenshots/plan-light.png)
 
 ## Getting Started
 
@@ -43,7 +44,7 @@ bun run start
 - **Language**: TypeScript
 - **Styling**: Tailwind CSS v4
 - **UI**: ShadCN/UI (Radix UI)
-- **Charts**: Recharts
+- **Charts**: hand-built SVG
 - **State**: React Context API
 
 ## Deployment

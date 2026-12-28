@@ -1,0 +1,330 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { EmptyView } from "@/components/dashboard/flow-view";
+import { Money } from "@/components/dashboard/money";
+import { Segmented } from "@/components/dashboard/segmented";
+import { ValueChart } from "@/components/dashboard/value-chart";
+import { Slider } from "@/components/ui/slider";
+import { useBudget } from "@/lib/budget-context";
+import { getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
+import { parseAmount } from "@/lib/money-input";
+import {
+  DEFAULT_ANNUAL_RETURN,
+  formatDuration,
+  getMonthlyContribution,
+  getMonthlySpending,
+  monthsToReach,
+  projectNetWorth,
+} from "@/lib/projection";
+import { cn, formatCompactMoney, formatMoney, formatWholeMoney } from "@/lib/utils";
+
+const HORIZONS = ["1", "3", "5", "10", "20", "30"] as const;
+type Horizon = (typeof HORIZONS)[number];
+
+function monthName(offset: number): string {
+  const now = new Date();
+  return new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(
+    new Date(now.getFullYear(), now.getMonth() + offset, 1),
+  );
+}
+
+/** Where today's plan leads, and what changing it would do. */
+export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
+  const { state, updateSettings } = useBudget();
+  const [horizon, setHorizon] = useState<Horizon>("10");
+  const [scrubbed, setScrubbed] = useState<number | null>(null);
+  const [extra, setExtra] = useState(0);
+
+  const start = state.settings.currentNetWorth ?? 0;
+  const annualReturn = state.settings.annualReturn ?? DEFAULT_ANNUAL_RETURN;
+  const keepsUnplanned = state.settings.keepUnplanned !== false;
+  const contribution = getMonthlyContribution(state);
+  const spending = getMonthlySpending(state);
+  const months = Number(horizon) * 12;
+  const monthly = contribution.total + extra;
+
+  const values = useMemo(
+    () => projectNetWorth({ start, monthly, annualReturn, months }),
+    [start, monthly, annualReturn, months],
+  );
+  const baseline = useMemo(
+    () => projectNetWorth({ start, monthly: contribution.total, annualReturn, months }),
+    [start, contribution.total, annualReturn, months],
+  );
+
+  const index = Math.min(scrubbed ?? months, months);
+  const value = values[index];
+  const putIn = start + monthly * index;
+  const growth = value - putIn;
+  const difference = value - baseline[index];
+  const isGrowing = values[months] >= start;
+
+  const milestones = [
+    { label: "3 months of expenses", detail: "A basic emergency fund", amount: spending * 3 },
+    { label: "$100,000", detail: "Returns start to pull their weight", amount: 100_000 },
+    { label: "A year off", detail: "12 months of expenses", amount: spending * 12 },
+    { label: "$1 million", detail: "In that year’s dollars", amount: 1_000_000 },
+    {
+      label: "Work is optional",
+      detail: "25× yearly spending, a common rule of thumb",
+      amount: spending * 12 * 25,
+    },
+  ]
+    .filter((milestone) => milestone.amount > 0)
+    .sort((a, b) => a.amount - b.amount)
+    .map((milestone) => ({
+      ...milestone,
+      months: monthsToReach(milestone.amount, { start, monthly, annualReturn }),
+    }));
+
+  const habits = state.budgetItems
+    .filter((item) => item.amount > 0 && !isSavingsCategory(state, item.categoryId))
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, 8)
+    .map((item) => ({
+      ...item,
+      total: projectNetWorth({ start: 0, monthly: item.amount, annualReturn, months })[months],
+    }));
+
+  if (!hasPlanData(state)) {
+    return <EmptyView text="Add some income and spending to see where it leads." />;
+  }
+
+  return (
+    <>
+      <div ref={heroRef}>
+        <p className="text-sm text-muted-foreground">
+          {index === 0 ? "Today you have" : `In ${monthName(index)} you’d have`}
+        </p>
+        <Money
+          whole
+          value={value}
+          className={cn(
+            "display-number mt-3 block text-[clamp(3rem,13vw,6.5rem)] font-semibold",
+            value < 0 && "text-negative",
+          )}
+        />
+        <p className="mt-3 min-h-5 text-sm tabular-nums">
+          {extra !== 0 && index > 0 ? (
+            <span className="font-medium text-positive">
+              {formatWholeMoney(difference)} more than your current plan
+            </span>
+          ) : growth > 0 ? (
+            <span className="font-medium text-positive">
+              {formatWholeMoney(growth)} of that is investment growth
+            </span>
+          ) : null}
+        </p>
+      </div>
+
+      <ValueChart
+        className="mt-6 h-56 sm:h-80"
+        values={values}
+        baseline={extra !== 0 ? baseline : undefined}
+        baselineLabel="Current plan"
+        color={isGrowing ? "var(--positive)" : "var(--negative)"}
+        onScrub={setScrubbed}
+        describe={(month) => `${monthName(month)}: ${formatWholeMoney(values[month])}`}
+      />
+      <div className="mt-2 flex justify-between text-xs text-muted-foreground">
+        <span>Today</span>
+        <span>{monthName(months)}</span>
+      </div>
+      <div className="mt-4">
+        <Segmented
+          label="How far ahead"
+          value={horizon}
+          onChange={setHorizon}
+          className="w-full sm:w-auto [&>button]:px-2 sm:[&>button]:px-4"
+          options={HORIZONS.map((years) => ({ value: years, label: `${years}Y` }))}
+        />
+      </div>
+
+      <div className="mt-10 grid grid-cols-[minmax(0,1fr)] gap-px overflow-hidden rounded-2xl border border-border bg-border lg:grid-cols-[repeat(2,minmax(0,1fr))]">
+        <section className="bg-card p-4 sm:p-6">
+          <h2 className="text-base font-semibold">What if you kept more?</h2>
+          <div className="mt-4 flex items-baseline justify-between gap-3">
+            <span className="text-sm text-muted-foreground">Extra each month</span>
+            <Money whole value={extra} className="text-xl font-semibold tabular-nums" />
+          </div>
+          <Slider
+            value={[extra]}
+            min={0}
+            max={Math.max(500, Math.ceil(getTotalIncome(state) / 4 / 100) * 100)}
+            step={25}
+            onValueChange={([next]) => setExtra(next)}
+            aria-label="Extra saved each month"
+            style={{ "--slider-color": "var(--positive)" } as React.CSSProperties}
+          />
+          <p className="text-sm text-muted-foreground">
+            {extra > 0 ? (
+              <>
+                Worth{" "}
+                <span className="font-medium text-foreground">
+                  {formatWholeMoney(values[months] - baseline[months])}
+                </span>{" "}
+                in {horizon} {horizon === "1" ? "year" : "years"}.
+              </>
+            ) : (
+              "Drag to compare it with your current plan."
+            )}
+          </p>
+        </section>
+
+        <section className="bg-card p-4 sm:p-6">
+          <h2 className="text-base font-semibold">Assumptions</h2>
+          <div className="mt-3 divide-y divide-border text-sm">
+            <Assumption
+              label="Net worth today"
+              value={start}
+              format={formatMoney}
+              allowNegative
+              onChange={(next, key) => updateSettings({ currentNetWorth: next }, key)}
+            />
+            <Assumption
+              label="Yearly return"
+              value={annualReturn}
+              format={(amount) => `${amount}%`}
+              onChange={(next, key) => updateSettings({ annualReturn: Math.min(next, 30) }, key)}
+            />
+            <div className="flex min-h-12 items-center justify-between gap-4">
+              <div className="text-muted-foreground">Planned savings</div>
+              <div className="font-medium tabular-nums">{formatMoney(contribution.saved)}/mo</div>
+            </div>
+            {contribution.unplanned < 0 ? (
+              <div className="flex min-h-12 items-center justify-between gap-4">
+                <div className="text-muted-foreground">Overspending</div>
+                <div className="font-medium tabular-nums text-negative">
+                  {formatMoney(contribution.unplanned)}/mo
+                </div>
+              </div>
+            ) : (
+              <label className="flex min-h-12 cursor-pointer items-center justify-between gap-4">
+                <span className="text-muted-foreground">
+                  Keep what’s left over ({formatMoney(contribution.unplanned)}/mo)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={keepsUnplanned}
+                  onChange={(event) => updateSettings({ keepUnplanned: event.target.checked })}
+                  className="size-5 shrink-0 accent-foreground"
+                />
+              </label>
+            )}
+          </div>
+        </section>
+
+        <section className="bg-card p-4 sm:p-6">
+          <h2 className="text-base font-semibold">Milestones</h2>
+          <ol className="mt-3 divide-y divide-border">
+            {milestones.map((milestone) => (
+              <li key={milestone.label} className="flex items-center justify-between gap-4 py-3 text-sm">
+                <div className="min-w-0">
+                  <p className="font-medium">
+                    {milestone.label}
+                    {!milestone.label.startsWith("$") && (
+                      <span className="ml-2 font-normal tabular-nums text-muted-foreground">
+                        {formatCompactMoney(milestone.amount)}
+                      </span>
+                    )}
+                  </p>
+                  <p className="text-xs text-muted-foreground">{milestone.detail}</p>
+                </div>
+                <span className="shrink-0 text-right font-medium tabular-nums">
+                  {milestone.months === null ? (
+                    <span className="font-normal text-muted-foreground">Not on this path</span>
+                  ) : (
+                    formatDuration(milestone.months)
+                  )}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <section className="bg-card p-4 sm:p-6">
+          <h2 className="text-base font-semibold">What spending adds up to</h2>
+          <p className="mt-1 text-xs text-muted-foreground">
+            If you invested it for {horizon} {horizon === "1" ? "year" : "years"} instead
+          </p>
+          <ul className="mt-3 space-y-1">
+            {habits.map((habit) => (
+              <li key={habit.id} className="relative flex h-10 items-center justify-between gap-4 rounded-lg px-2.5 text-sm">
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-y-1 left-0 rounded-md bg-muted"
+                  style={{ width: `${(habit.amount / habits[0].amount) * 100}%` }}
+                />
+                <span className="relative min-w-0 truncate">
+                  {habit.label}
+                  <span className="ml-2 text-xs tabular-nums text-muted-foreground">
+                    {formatMoney(habit.amount)}/mo
+                  </span>
+                </span>
+                <Money whole value={habit.total} className="relative shrink-0 font-medium tabular-nums" />
+              </li>
+            ))}
+            {habits.length === 0 && (
+              <li className="text-sm text-muted-foreground">No spending in your plan yet.</li>
+            )}
+          </ul>
+        </section>
+      </div>
+      <p className="mt-4 text-xs text-muted-foreground">
+        A projection, not a promise. Assumes steady returns and no inflation or tax.
+      </p>
+    </>
+  );
+}
+
+function Assumption({
+  label,
+  value,
+  format,
+  allowNegative,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  format: (value: number) => string;
+  allowNegative?: boolean;
+  onChange: (value: number, coalesceKey: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [focusCount, setFocusCount] = useState(0);
+
+  const parse = (text: string): number | null => {
+    const isNegative = allowNegative && /^\s*[-−]/.test(text);
+    const parsed = parseAmount(text.replace(/^\s*[-−]/, "").replace(/%\s*$/, ""));
+    return parsed === null ? null : isNegative ? -parsed : parsed;
+  };
+
+  return (
+    <div className="flex min-h-12 items-center justify-between gap-4">
+      <div className="text-muted-foreground">
+        <label htmlFor={`assumption-${label}`}>{label}</label>
+      </div>
+      <div>
+        <input
+          id={`assumption-${label}`}
+          name={label}
+          autoComplete="off"
+          value={draft ?? format(value)}
+          onFocus={(event) => {
+            setFocusCount((count) => count + 1);
+            event.currentTarget.select();
+          }}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            const parsed = parse(event.target.value);
+            if (parsed !== null) onChange(parsed, `assumption:${label}:${focusCount}`);
+          }}
+          onBlur={() => setDraft(null)}
+          onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}
+          className="h-9 w-32 rounded-md border border-input bg-background px-2.5 text-right text-base font-medium tabular-nums outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 md:text-sm"
+        />
+      </div>
+    </div>
+  );
+}
