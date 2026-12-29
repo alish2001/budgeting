@@ -58,14 +58,16 @@ test("reads a file, keeps it, and never puts it in the address", async ({ page }
   expect(page.url()).toMatch(/\/\?view=explore$/);
   await page.getByRole("button", { name: "Remove" }).click();
   await page.getByRole("button", { name: "Put back what I removed" }).click();
-  await expect(total(page)).toHaveText("$200");
+  await expect(total(page)).toHaveText("$150");
 });
 
-test("splits with more detail, goes in and comes back out", async ({ page }) => {
+test("goes into bubbles and back out, by click, button and browser", async ({ page }) => {
   await openWithFile(page);
-  await expect(page.locator("[data-bubble]")).toHaveCount(3);
-  await page.getByRole("button", { name: "More detail" }).click();
+  await expect(page.getByRole("button", { name: /^Back to/ })).toHaveCount(0);
+  await page.locator('[data-bubble="Food"]').click();
   await expect(page.locator('[data-bubble="Pizza"]')).toBeVisible();
+  await page.getByRole("button", { name: "Back to All spending" }).click();
+  await expect(total(page)).toHaveText("$200");
 
   await list(page).filter({ hasText: "Food" }).click();
   await list(page).filter({ hasText: "Pizza" }).click();
@@ -76,7 +78,34 @@ test("splits with more detail, goes in and comes back out", async ({ page }) => 
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect(total(page)).toHaveText("$150");
-  await page.keyboard.press("Escape");
+  await page.goBack();
+  await expect(total(page)).toHaveText("$50");
+  await page.goBack();
+  await expect(total(page)).toHaveText("$150");
+  await page.goBack();
+  await expect(total(page)).toHaveText("$200");
+});
+
+test("scrolling moves in and out, and dragging doesn’t count as a click", async ({ page }) => {
+  await openWithFile(page);
+  const food = (await page.locator('[data-bubble="Food"] circle').boundingBox())!;
+  const middle = { x: food.x + food.width / 2, y: food.y + food.height / 2 };
+  await page.mouse.move(middle.x, middle.y);
+  await expect(async () => {
+    await page.mouse.wheel(0, -120);
+    await expect(total(page)).toHaveText("$150", { timeout: 200 });
+  }).toPass();
+  await expect(page.locator('[data-bubble="Groceries"]')).toBeVisible();
+
+  await page.mouse.down();
+  await page.mouse.move(middle.x + 30, middle.y + 10, { steps: 3 });
+  await page.mouse.up();
+  await expect(page.getByLabel("Where you are")).toContainText("Food");
+
+  await expect(async () => {
+    await page.mouse.wheel(0, 120);
+    await expect(page.getByRole("button", { name: "Zoom out" })).toBeDisabled({ timeout: 200 });
+  }).toPass();
   await expect(total(page)).toHaveText("$200");
 });
 
@@ -92,8 +121,9 @@ test("regroups by another angle in every look", async ({ page }) => {
   await page.getByRole("button", { name: "Back out of Want" }).click();
 
   await page.getByRole("radio", { name: "Categories" }).click();
-  await page.getByRole("button", { name: "More detail" }).click();
   await expect(list(page).filter({ hasText: "Things" })).toBeVisible();
+  await page.getByRole("button", { name: "Less detail" }).click();
+  await expect(list(page).filter({ hasText: "Things" })).toHaveCount(0);
 });
 
 test("takes pasted text and says when it can't read it", async ({ page }) => {

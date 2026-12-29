@@ -1,4 +1,4 @@
-import { hierarchy, pack } from "d3-hierarchy";
+import { packEnclose, packSiblings } from "d3-hierarchy";
 import type { LensNode, LensShape } from "@/lib/lens";
 import type { MorphItem } from "@/lib/use-morph";
 
@@ -9,45 +9,121 @@ const ancestorsOf = (node: LensNode): string[] =>
 // Bubbles
 // ---------------------------------------------------------------------------
 
-export interface Bubble extends MorphItem {
+/** Where a bubble is, with everything as a circle of radius 1 around 0,0. */
+export interface Bubble {
   node: LensNode;
-  /** Drawn as a ring around its parts. */
-  isRing: boolean;
-  /** Levels below what's in focus; 0 is the focus itself. */
-  level: number;
-  /** Where it settles. */
+  x: number;
+  y: number;
   r: number;
-  /** Nearly fills the ring around it, so their labels would collide. */
-  isSnug: boolean;
+  /** What it splits into, drawn once it's close enough. */
+  parts: Bubble[];
 }
 
-/** Circles inside circles, each leaf's area in proportion to what it cost. */
-export function layoutBubbles(whole: LensShape, size: number): Bubble[] {
-  // A ring around a single bubble would say the same thing twice.
-  const unwrap = (shape: LensShape): LensShape => {
-    if (shape.children.length === 1) return unwrap(shape.children[0]);
-    return { ...shape, children: shape.children.map(unwrap) };
-  };
-  // The outermost ones keep their own name: "Phone" says more here than "Plan" inside it.
-  const shape = {
-    ...whole,
-    children: whole.children.map((outer) => ({ ...outer, children: unwrap(outer).children })),
-  };
-  const root = pack<LensShape>()
-    .size([size, size])
-    .padding((circle) => (circle.depth === 0 ? 6 : 3))(
-    hierarchy(shape, ({ children }) => children).sum((part) => (part.children.length > 0 ? 0 : part.size)),
-  );
-  return root.descendants().map(({ data, x, y, r, depth, children, parent }) => ({
-    id: data.node.id,
-    ancestors: ancestorsOf(data.node),
-    node: data.node,
-    isRing: Boolean(children),
-    level: depth,
+/** Room left between a bubble's edge and its parts. */
+const FILL = 0.9;
+/** A single part would otherwise cover what it's in. */
+const FILL_ALONE = 0.76;
+
+/**
+ * Bubbles inside bubbles, all the way down to single purchases. Next to each
+ * other, areas are in proportion to what was spent. Refunds have no size.
+ */
+export function layoutBubbles(node: LensNode, x = 0, y = 0, r = 1): Bubble {
+  const circles = node.children
+    .filter(({ total }) => total > 0)
+    .map((child) => ({ child, x: 0, y: 0, r: Math.sqrt(child.total) }));
+  if (circles.length === 0) return { node, x, y, r, parts: [] };
+  const gap = circles[0].r * 0.03;
+  packSiblings(circles.map((circle) => Object.assign(circle, { r: circle.r + gap })));
+  const around = packEnclose(circles);
+  const scale = (r * (circles.length === 1 ? FILL_ALONE : FILL)) / around.r;
+  return {
+    node,
+    x,
+    y,
     r,
-    isSnug: depth > 1 && r > (parent?.r ?? Infinity) * 0.8,
-    shape: [x, y, r, 1],
-  }));
+    parts: circles.map((circle) =>
+      layoutBubbles(
+        circle.child,
+        x + (circle.x - around.x) * scale,
+        y + (circle.y - around.y) * scale,
+        (circle.r - gap) * scale,
+      ),
+    ),
+  };
+}
+
+/** What the camera is looking at: its centre, and how much of the world fits across. */
+export interface View {
+  x: number;
+  y: number;
+  width: number;
+}
+
+export const HOME: View = { x: 0, y: 0, width: 2.06 };
+
+export const fitBubble = ({ x, y, r }: Bubble): View =>
+  r === 1 ? HOME : { x, y, width: (r * 2) / 0.92 };
+
+/** Part of the way from one view to another, without swinging past anything in between. */
+export function moveView(from: View, to: View, share: number): View {
+  if (share >= 1) return to;
+  const width = from.width * (to.width / from.width) ** share;
+  const change = to.width - from.width;
+  const moved = Math.abs(change) < from.width * 0.001 ? share : (width - from.width) / change;
+  return { x: from.x + (to.x - from.x) * moved, y: from.y + (to.y - from.y) * moved, width };
+}
+
+/** Zoom while the point under the pointer stays put, never leaving the bubbles behind. */
+export function zoomView(view: View, factor: number, at: { x: number; y: number }, narrowest: number): View {
+  const width = Math.min(HOME.width, Math.max(narrowest, view.width / factor));
+  const ratio = width / view.width;
+  return keepInside({ x: at.x + (view.x - at.x) * ratio, y: at.y + (view.y - at.y) * ratio, width });
+}
+
+/** The further out, the closer to the middle; all the way out is always the same. */
+export function keepInside(view: View): View {
+  const reach = 1 - view.width / HOME.width;
+  const distance = Math.hypot(view.x, view.y);
+  if (distance <= reach) return view;
+  if (reach <= 0) return { ...view, x: 0, y: 0 };
+  const share = reach / distance;
+  return { ...view, x: view.x * share, y: view.y * share };
+}
+
+export function findBubble(bubble: Bubble, id: string): Bubble | null {
+  if (bubble.node.id === id) return bubble;
+  for (const part of bubble.parts) {
+    const found = findBubble(part, id);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** The innermost group around the middle of the view that fills most of it. */
+export function getBubbleInView(root: Bubble, view: View): Bubble {
+  const next = root.parts.find(
+    (part) =>
+      part.parts.length > 0 &&
+      part.r > view.width * 0.38 &&
+      Math.hypot(part.x - view.x, part.y - view.y) < part.r,
+  );
+  return next ? getBubbleInView(next, view) : root;
+}
+
+/** Lay a label out in a circle of radius 100, as large as it fits. */
+export function fitLabel(label: string): { lines: string[]; fontSize: number } {
+  let best = { lines: [label], fontSize: 0 };
+  for (const maxLines of [1, 2, 3]) {
+    for (let limit = 4; limit <= label.length + 1; limit += 1) {
+      const lines = wrapLabel(label, limit, 9);
+      if (lines.length > maxLines || lines.some((line) => line.endsWith("…"))) continue;
+      const longest = Math.max(4, ...lines.map((line) => line.length));
+      const fontSize = Math.min(30, 164 / (longest * 0.58), 128 / ((lines.length + 1) * 1.15));
+      if (fontSize > best.fontSize) best = { lines, fontSize };
+    }
+  }
+  return best;
 }
 
 // ---------------------------------------------------------------------------

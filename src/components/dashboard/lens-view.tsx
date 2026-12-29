@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, ClipboardPaste, Copy, CopyCheck, FileUp, Minus, Plus, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, ClipboardPaste, Copy, CopyCheck, FileUp, Minus, Plus, X } from "lucide-react";
 import { FIELD_CLASS } from "@/components/dashboard/form-fields";
 import { LensBubbles } from "@/components/dashboard/lens-bubbles";
 import { GuessMark, LensCategories, LensRow } from "@/components/dashboard/lens-categories";
@@ -37,6 +37,7 @@ export function LensView() {
   const [sample, setSample] = useState<Lens | null>(null);
   const [isReplacing, setIsReplacing] = useState(false);
   const [removed, setRemoved] = useState<Lens | null>(null);
+  const [loads, setLoads] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const lens = sample ?? stored;
@@ -45,6 +46,9 @@ export function LensView() {
     const result = readLens(text);
     if ("error" in result) return setError(result.error);
     const isSaved = storeLens(result.lens);
+    // Somewhere in the old one means nothing in the new one.
+    rememberPlace("all", "replaceState");
+    setLoads((count) => count + 1);
     setError(null);
     setSample(null);
     setRemoved(null);
@@ -106,6 +110,7 @@ export function LensView() {
         onSample={() => {
           setError(null);
           setIsReplacing(false);
+          rememberPlace("all", "replaceState");
           setSample(createSampleLens());
         }}
         onBack={lens ? () => setIsReplacing(false) : undefined}
@@ -128,7 +133,7 @@ export function LensView() {
           {error ?? message}
         </p>
       )}
-      <LensExplorer lens={lens} />
+      <LensExplorer key={loads} lens={lens} />
       <div className="mt-10 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-muted-foreground">
         <p className="max-w-prose">
           {sample
@@ -296,8 +301,8 @@ const LOOKS: { value: Look; label: string }[] = [
 function LensExplorer({ lens }: { lens: Lens }) {
   const [look, setLook] = useState<Look>("bubbles");
   const [angle, setAngle] = useState("");
-  const [focusId, setFocusId] = useState("all");
-  const [asked, setAsked] = useState(1);
+  const [focusId, setFocusId] = useState(readPlace);
+  const [asked, setAsked] = useState(2);
   const [active, setActive] = useState<LensNode | null>(null);
   const [picked, setPicked] = useState<LensNode | null>(null);
 
@@ -313,39 +318,66 @@ function LensExplorer({ lens }: { lens: Lens }) {
     [deepest],
   );
 
-  const goTo = useCallback((node: LensNode) => {
-    setFocusId(node.id);
+  const show = useCallback((id: string) => {
+    setFocusId(id);
     setPicked(null);
     setActive(null);
   }, []);
+
+  // Each step gets a place in the browser's history, so its back button steps out again.
+  const goTo = useCallback(
+    (node: LensNode) => {
+      if (node.id !== readPlace()) rememberPlace(node.id, "pushState");
+      show(node.id);
+    },
+    [show],
+  );
+
+  // Zooming passes many places, and going back through each would be a chore.
+  const arrive = useCallback(
+    (node: LensNode) => {
+      rememberPlace(node.id, readPlace() === "all" ? "pushState" : "replaceState");
+      show(node.id);
+    },
+    [show],
+  );
+
+  useEffect(() => {
+    const handlePopState = () => show(readPlace());
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [show]);
 
   const open = (node: LensNode) => {
     if (node.children.length > 0) goTo(getLensFocus(node));
     else setPicked(picked?.id === node.id ? null : node);
   };
 
+  // Groups holding a single group were skipped on the way in, so skip them on the way out.
+  let outer = focus.parent;
+  while (outer?.parent && getLensFocus(outer) !== outer) outer = outer.parent;
+
   const leave = useCallback(() => {
     if (picked) return setPicked(null);
-    let parent = focus.parent;
-    // Groups holding a single group were skipped on the way in, so skip them on the way out.
-    while (parent?.parent && getLensFocus(parent) !== parent) parent = parent.parent;
-    if (parent) goTo(parent);
-  }, [focus, goTo, picked]);
+    if (outer) goTo(outer);
+  }, [goTo, outer, picked]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select")) return;
       if (document.querySelector("[role=dialog], [role=menu]")) return;
-      if (event.key === "+" || event.key === "=") changeDetail(detail + 1);
+      if (event.key === "Escape") leave();
+      // Bubbles have their own, for zooming.
+      else if (look === "bubbles") return;
+      else if (event.key === "+" || event.key === "=") changeDetail(detail + 1);
       else if (event.key === "-") changeDetail(detail - 1);
-      else if (event.key === "Escape") leave();
       else return;
       event.preventDefault();
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [changeDetail, detail, leave]);
+  }, [changeDetail, detail, leave, look]);
 
   const count = focus.purchases.filter(({ amount }) => amount > 0).length;
   const perWeek = count / span.weeks;
@@ -354,9 +386,21 @@ function LensExplorer({ lens }: { lens: Lens }) {
 
   return (
     <div className="-mt-2 sm:-mt-8">
-      <nav aria-label="Where you are" className="-ml-1.5 flex min-h-9 flex-wrap items-center text-sm">
+      <nav aria-label="Where you are" className="flex min-h-11 flex-wrap items-center text-sm">
+        {outer && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="mr-2 pointer-coarse:h-11"
+            aria-label={`Back to ${outer.label}`}
+            title="Back (Esc)"
+            onClick={() => goTo(outer)}
+          >
+            <ArrowLeft /> Back
+          </Button>
+        )}
         {trail.map((node, index) => (
-          <span key={node.id} className="flex min-w-0 items-center">
+          <span key={node.id} className={cn("flex min-w-0 items-center", index === 0 && !outer && "-ml-1.5")}>
             {index > 0 && <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
             <button
               type="button"
@@ -404,7 +448,7 @@ function LensExplorer({ lens }: { lens: Lens }) {
 
       <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-1">
         <Segmented label="Look" value={look} options={LOOKS} onChange={setLook} className="max-sm:w-full" />
-        <DetailControl value={detail} max={deepest} onChange={changeDetail} />
+        {look !== "bubbles" && <DetailControl value={detail} max={deepest} onChange={changeDetail} />}
       </div>
 
       {picked && <PurchaseCard lens={lens} node={picked} onClose={() => setPicked(null)} />}
@@ -413,16 +457,17 @@ function LensExplorer({ lens }: { lens: Lens }) {
         {look === "bubbles" && (
           <div className="grid gap-x-10 gap-y-6 sm:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_22rem]">
             <BubbleStage>
-              {(size) => (
+              {(width, height) => (
                 <LensBubbles
+                  tree={tree}
                   focus={focus}
-                  detail={detail}
-                  size={size}
+                  width={width}
+                  height={height}
                   activeId={activeId}
                   onActivate={setActive}
                   onOpen={open}
                   onLeave={leave}
-                  onPinch={(step) => changeDetail(detail + step)}
+                  onArrive={arrive}
                 />
               )}
             </BubbleStage>
@@ -436,7 +481,7 @@ function LensExplorer({ lens }: { lens: Lens }) {
                     {active.isGuess && <GuessMark />}
                   </>
                 ) : (
-                  "Click a bubble to go in, or pinch for detail."
+                  "Scroll to move in and out, or click a bubble."
                 )}
               </p>
               <PartList key={focus.id} focus={focus} activeId={activeId} onOpen={open} onActivate={setActive} />
@@ -457,6 +502,16 @@ function LensExplorer({ lens }: { lens: Lens }) {
       </div>
     </div>
   );
+}
+
+/** Kept in the history entry rather than the address, which analytics can see. */
+function readPlace(): string {
+  const place: unknown = window.history.state?.lens;
+  return typeof place === "string" ? place : "all";
+}
+
+function rememberPlace(id: string, how: "pushState" | "replaceState") {
+  window.history[how]({ lens: id }, "", window.location.href);
 }
 
 const LISTED_AT_FIRST = 9;
@@ -492,8 +547,8 @@ function PartList({
   );
 }
 
-/** As large a square as fits beside the list without scrolling. */
-function BubbleStage({ children }: { children: (size: number) => React.ReactNode }) {
+/** As large as fits beside the list without scrolling. */
+function BubbleStage({ children }: { children: (width: number, height: number) => React.ReactNode }) {
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const [tallest, setTallest] = useState(() => window.innerHeight);
   useEffect(() => {
@@ -501,10 +556,10 @@ function BubbleStage({ children }: { children: (size: number) => React.ReactNode
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
   }, []);
-  const size = Math.floor(Math.min(width, Math.max(320, tallest - 310), 680));
+  const height = Math.floor(Math.min(width, Math.max(320, tallest - 310), 680));
   return (
-    <div ref={ref} className="flex min-w-0 justify-center">
-      {width > 0 && children(size)}
+    <div ref={ref} className="min-w-0">
+      {width > 0 && children(Math.floor(width), height)}
     </div>
   );
 }

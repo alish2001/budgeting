@@ -10,7 +10,18 @@ import {
   type Lens,
   type LensNode,
 } from "@/lib/lens";
-import { layoutBubbles, layoutLensFlow, wrapLabel } from "@/lib/lens-layout";
+import {
+  fitBubble,
+  fitLabel,
+  getBubbleInView,
+  HOME,
+  layoutBubbles,
+  layoutLensFlow,
+  moveView,
+  wrapLabel,
+  zoomView,
+  type Bubble,
+} from "@/lib/lens-layout";
 import { LENS_PROMPT } from "@/lib/lens-prompt";
 import { createSampleLens } from "@/lib/lens-sample";
 
@@ -114,10 +125,38 @@ describe("the tree", () => {
 });
 
 describe("layouts", () => {
-  test("bubble areas match what was spent", () => {
-    const bubbles = layoutBubbles(cutLens(buildLensTree(read(FILE)), 1), 400).filter(({ isRing }) => !isRing);
-    const perDollar = bubbles.map(({ r, node }) => (r * r) / node.total);
-    for (const value of perDollar) expect(value / perDollar[0]).toBeCloseTo(1, 1);
+  test("bubbles stay inside what they're part of, with areas that match what was spent", () => {
+    const check = (bubble: Bubble) => {
+      bubble.parts.forEach((part, index) => {
+        expect(Math.hypot(part.x - bubble.x, part.y - bubble.y) + part.r).toBeLessThan(bubble.r);
+        const [first] = bubble.parts;
+        expect(part.r ** 2 / part.node.total / (first.r ** 2 / first.node.total)).toBeCloseTo(1, 5);
+        for (const other of bubble.parts.slice(index + 1)) {
+          expect(Math.hypot(part.x - other.x, part.y - other.y)).toBeGreaterThan((part.r + other.r) * 0.999);
+        }
+        check(part);
+      });
+    };
+    check(layoutBubbles(buildLensTree(createSampleLens())));
+  });
+
+  test("zooming keeps the point under the pointer, and all the way out is home", () => {
+    const at = { x: 0.3, y: -0.2 };
+    const near = zoomView(HOME, 4, at, 0.01);
+    expect((at.x - near.x) / near.width).toBeCloseTo(at.x / HOME.width, 5);
+    expect(zoomView(near, 100, at, 0.2).width).toBe(0.2);
+    expect(zoomView(near, 0.001, at, 0.01)).toEqual(HOME);
+  });
+
+  test("filling the view with a bubble puts it in focus, and half way there is in between", () => {
+    const root = layoutBubbles(buildLensTree(createSampleLens()));
+    const food = root.parts.find(({ node }) => node.label === "Food")!;
+    expect(getBubbleInView(root, HOME)).toBe(root);
+    expect(getBubbleInView(root, fitBubble(food))).toBe(food);
+    const half = moveView(HOME, fitBubble(food), 0.5);
+    expect(half.width).toBeLessThan(HOME.width);
+    expect(half.width).toBeGreaterThan(fitBubble(food).width);
+    expect(moveView(HOME, fitBubble(food), 1)).toEqual(fitBubble(food));
   });
 
   test("a stream leaves its parent in order, and small parts fold together", () => {
@@ -138,5 +177,7 @@ describe("layouts", () => {
     expect(wrapLabel("Late night pizza", 10, 2)).toEqual(["Late night", "pizza"]);
     expect(wrapLabel("Subscriptions", 8, 1)).toEqual(["Subscri…"]);
     expect(wrapLabel("Food", 2, 1)).toEqual([]);
+    expect(fitLabel("Sweets and drinks").lines.join(" ")).toBe("Sweets and drinks");
+    expect(fitLabel("Food").fontSize).toBeGreaterThan(fitLabel("Subscriptions").fontSize);
   });
 });
