@@ -161,6 +161,37 @@ test("try a purchase, finance it, and find it after a reload", async ({ page }) 
   await expect(headline(page)).toHaveText("$4,800");
 });
 
+test("the chart reads out both sides, and zooms in on what sets them apart", async ({ page }) => {
+  await openLab(page);
+  await page.getByRole("button", { name: "Simulate it" }).click();
+  await page.keyboard.type("Couch");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("3500");
+  await page.keyboard.press("Enter");
+  await flow(page).getByRole("button", { name: /^pay in full/i }).click();
+  await finish(page);
+  await page.getByLabel("Yearly return").fill("0");
+
+  const chart = page.getByRole("slider", { name: "Net worth with and without it" });
+  const amounts = chart.locator('[data-axis="money"]');
+  await expect(figure(page, "Difference")).toHaveText("−$3,500");
+  await expect(amounts.first()).toHaveText("$0");
+  await expect(amounts.last()).toHaveText(/^\$\d+K$/);
+
+  // Today, nothing has been bought yet
+  await chart.focus();
+  await page.keyboard.press("Home");
+  await expect(figure(page, "Difference")).toHaveText("$0");
+  await expect(figure(page, "With it")).toHaveText((await figure(page, "Without it").textContent())!);
+  await page.keyboard.press("End");
+  await expect(chart).toHaveAttribute("aria-valuetext", /−\$3,500 difference/);
+
+  await page.getByRole("radio", { name: "Difference" }).click();
+  await expect(amounts.first()).toHaveText("−$4K");
+  await expect(amounts.last()).toHaveText("$0");
+  await expect(figure(page, "Difference")).toHaveText("−$3,500");
+});
+
 test("any month can be picked, kept, and changed later", async ({ page }) => {
   await openLab(page);
   await page.getByRole("button", { name: "Simulate it" }).click();

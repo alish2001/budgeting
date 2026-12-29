@@ -6,6 +6,7 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { BigAmount, BigText, Chips, Dial, widthInEms } from "@/components/dashboard/lab-flow-inputs";
+import { LabChart, MonthAxis } from "@/components/dashboard/lab-chart";
 import { PayPaths } from "@/components/dashboard/lab-paths";
 import { MonthSelect, roomyMax, YearSelect } from "@/components/dashboard/lab-fields";
 import { EASE_OUT, getTintColor } from "@/components/dashboard/lab-visuals";
@@ -14,7 +15,6 @@ import { Money } from "@/components/dashboard/money";
 import { lengthOptions } from "@/components/dashboard/scenario-editor";
 import { Segmented } from "@/components/dashboard/segmented";
 import { getBend, NO_BEND, SimulationField } from "@/components/dashboard/simulation-field";
-import { ValueChart } from "@/components/dashboard/value-chart";
 import {
   addMonths,
   buyNow,
@@ -821,7 +821,6 @@ function ResultStep({
 }) {
   // Counts up from nothing as it arrives
   const [isShown, setIsShown] = useState(false);
-  const [scrubbed, setScrubbed] = useState<number | null>(null);
   useEffect(() => {
     const timer = window.setTimeout(() => setIsShown(true), 380);
     return () => window.clearTimeout(timer);
@@ -834,10 +833,6 @@ function ResultStep({
   const values = isShown ? result.values : result.baseline;
   const leftThen = leftNow + result.monthlyChange;
   const isCost = draft.kind === "purchase";
-  const onDate = (month: number) =>
-    new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(
-      new Date(Number(thisMonth.slice(0, 4)), Number(thisMonth.slice(5)) - 1 + month, 1),
-    );
 
   return (
     <div className={SPLIT}>
@@ -869,24 +864,18 @@ function ResultStep({
       ) : (
         <div className={cn(SPLIT_CONTROLS, "max-w-none space-y-4 text-left sm:space-y-6 snug:space-y-2 squat:space-y-2")}>
         <div>
-          <p className="mb-2 text-xs tabular-nums text-muted-foreground sm:text-base">
-            Net worth in {onDate(scrubbed ?? months)}:{" "}
-            <span className="font-medium text-foreground">{formatWholeMoney(values[scrubbed ?? months])}</span>
-          </p>
-          <ValueChart
-            className="h-[clamp(5.5rem,18dvh,15rem)] w-full beside:h-[clamp(5.5rem,30dvh,15rem)] squat:h-[5.5rem]"
-            label="Net worth with this change"
+          <LabChart
+            isBrief
+            chartClassName="h-[clamp(5.5rem,18dvh,15rem)] beside:h-[clamp(5.5rem,30dvh,15rem)] snug:h-[4.5rem] squat:h-[4.5rem]"
             values={values}
             baseline={result.baseline}
-            baselineLabel="Without it"
-            showsGap
-            gapColor={color}
+            thisMonth={thisMonth}
             color={color}
-            onScrub={setScrubbed}
-            describe={(month) =>
-              `${onDate(month)}: ${formatWholeMoney(values[month])}, or ${formatWholeMoney(result.baseline[month])} without it`
-            }
+            without="it"
           />
+          <div className="pr-12">
+            <MonthAxis months={months} thisMonth={thisMonth} start="Today" />
+          </div>
         </div>
       <dl className="grid w-full shrink-0 auto-cols-auto grid-flow-col justify-between gap-3">
         {isCost && result.monthlyChange < -0.5 && (
