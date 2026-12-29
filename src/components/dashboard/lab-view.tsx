@@ -15,13 +15,12 @@ import {
   MonthBar,
   OpportunityCost,
   ScenarioIcon,
-  Sparkline,
   Timeline,
-  Verdict,
   type Lane,
 } from "@/components/dashboard/lab-visuals";
 import { Reveal } from "@/components/dashboard/ledger-row";
 import { Money } from "@/components/dashboard/money";
+import { WaysToBuy } from "@/components/dashboard/lab-ways";
 import { ScenarioEditor } from "@/components/dashboard/scenario-editor";
 import { Segmented } from "@/components/dashboard/segmented";
 import { ValueChart } from "@/components/dashboard/value-chart";
@@ -35,19 +34,21 @@ import {
 import { useBudget } from "@/lib/budget-context";
 import { createId, getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
 import { getDebtProjection, getDebts } from "@/lib/debt";
-import { isSamplePlan } from "@/lib/sample-plan";
 import { avoidTints, getStartTint } from "@/lib/lab-colors";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import {
   addMonths,
-  compareWithPayingUpfront,
   createBlankScenario,
   getAmortization,
+  getAnswer,
+  getCost,
   getStart,
+  getWait,
   hasAmount,
   simulate,
   summarizeLoan,
   toMonthKey,
+  type Answer,
   type ScenarioTemplate,
 } from "@/lib/lab";
 import {
@@ -262,7 +263,7 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
       <>
         {flowDialog}
         <div key="start" ref={heroRef}>
-          <LabStart assumptions={assumptions} planName={isSamplePlan(state) ? "the sample plan" : "your plan"} income={income} rent={rent} isPaused={flow !== null} onStart={(origin, tint) => add("purchase", origin, tint)} />
+          <LabStart assumptions={assumptions} leftNow={contribution.unplanned} income={income} rent={rent} isPaused={flow !== null} onStart={(origin, tint) => add("purchase", origin, tint)} />
         </div>
       </>
     );
@@ -272,9 +273,13 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
   const { baseline } = result;
   const values = hasOpened ? result.values : baseline;
   const index = Math.min(scrubbed ?? months, months);
-  const difference = values[index] - baseline[index];
   const leftNow = contribution.unplanned;
   const leftThen = leftNow + (hasOpened ? result.monthlyChange : 0);
+  const answer = getAnswer(saved, leftNow, result.monthlyChange);
+  const waits = active.flatMap((scenario) => {
+    const wait = getWait(scenario, leftNow, assumptions);
+    return wait && scenario.kind !== "cash" ? [{ scenario, wait }] : [];
+  });
   const colorOf = (id: string) => {
     const index = saved.findIndex((scenario) => scenario.id === id);
     return getTintColor(tintOf(saved[index], index), designLanguage);
@@ -295,47 +300,59 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
   return (
     <>
       {flowDialog}
-      <StickyResult isShown={!isResultVisible && !flow} difference={values[months] - baseline[months]} leftThen={leftThen} values={values} baseline={baseline} />
+      <StickyResult isShown={!isResultVisible && !flow} answer={answer} leftThen={leftThen} />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:gap-12">
         {/* On a wide screen the result stays put while you work through the options. */}
         <div className="min-w-0 lg:[@media(min-height:47rem)]:sticky lg:[@media(min-height:47rem)]:top-20 lg:self-start">
           <div ref={heroRef}>
             <div ref={resultRef}>
               <p className="text-sm text-muted-foreground">
-                By {monthName(addMonths(thisMonth, index))} you’d be
+                {answer.label}
               </p>
-              <p className="mt-3 flex flex-wrap items-baseline gap-x-3">
+              <p className={cn("mt-3", answer.isShort && "text-negative")}>
                 <Money
                   whole
-                  value={Math.abs(difference)}
+                  value={hasOpened ? answer.amount : 0}
                   className="display-number block text-[clamp(3rem,15vw,7.5rem)] font-semibold"
                 />
-                <Verdict isPending={!hasOpened} difference={difference} className="text-xl sm:text-3xl" />
               </p>
-              <p className="mt-3 min-h-5 text-sm tabular-nums text-muted-foreground">
-                {active.length === 0 ? (
-                  "Nothing is switched on, so this is your current plan."
-                ) : (
-                  <>
-                    <span className="font-medium text-foreground">{formatWholeMoney(values[index])}</span>{" "}
-                    instead of {formatWholeMoney(baseline[index])} on your current plan
-                  </>
-                )}
+              <p className="mt-3 min-h-7 text-balance text-lg font-medium sm:text-2xl">
+                {active.length === 0 ? "Nothing is switched on." : answer.detail}
               </p>
             </div>
           </div>
 
+              {waits.map(({ scenario, wait }) => (
+                <div key={scenario.id} className="mt-6">
+                  <h3 className="mb-3 font-medium">{nameOf(scenario)}: now or later?</h3>
+                  <WaysToBuy
+                    now={scenario}
+                    wait={wait}
+                    isWaiting={false}
+                    leftNow={leftNow}
+                    shortBy={result.shortfall?.amount ?? 0}
+                    thisMonth={thisMonth}
+                    color={colorOf(scenario.id)}
+                    onChoose={saveScenario}
+                  />
+                </div>
+              ))}
+          <p className="mt-8 text-sm tabular-nums text-muted-foreground">
+            Net worth in {monthName(addMonths(thisMonth, index))}:{" "}
+            <span className="font-medium text-foreground">{formatWholeMoney(values[index])}</span>
+          </p>
           <ValueChart
-            className="mt-6 h-52 sm:h-72"
+            className="mt-3 h-44 sm:h-60"
             label="Net worth with these changes"
             values={values}
             baseline={baseline}
-            baselineLabel="Current plan"
+            baselineLabel={active.length === 1 ? "Without it" : "Without these"}
+            gapColor={active.length === 1 ? colorOf(active[0].id) : undefined}
             showsGap
             color="var(--foreground)"
             onScrub={setScrubbed}
             describe={(month) =>
-              `${monthName(addMonths(thisMonth, month))}: ${formatWholeMoney(values[month])}, or ${formatWholeMoney(baseline[month])} on your current plan`
+              `${monthName(addMonths(thisMonth, month))}: ${formatWholeMoney(values[month])}, or ${formatWholeMoney(baseline[month])} without ${active.length === 1 ? "it" : "these"}`
             }
           />
           <Timeline lanes={active.map((scenario) => ({ ...toLane(scenario, thisMonth, months), color: colorOf(scenario.id) }))} months={months} />
@@ -385,7 +402,7 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
                             scenario={scenario}
                             color={colorOf(scenario.id)}
                             thisMonth={thisMonth}
-                            impact={impactOf(scenario, assumptions)}
+                            cost={describeCost(scenario)}
                             onOpen={() => open(scenario)}
                             onToggle={(isOn) => saveScenario({ ...scenario, isOff: !isOn })}
                           />
@@ -434,14 +451,6 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
               shares={shares}
             />
             <div className="mt-4 divide-y divide-border border-t border-border">
-              {result.opportunityCost > 0.5 && result.spent > 0 && (
-                <OpportunityCost
-                  spent={result.spent}
-                  missed={result.opportunityCost}
-                  annualReturn={annualReturn}
-                  years={yearsLabel(horizon)}
-                />
-              )}
               {(result.upfront > 0 || loans.length > 0) && (
                 <dl className="divide-y divide-border">
                   {result.upfront > 0 && (
@@ -474,14 +483,17 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
                 <LoanDetails
                   key={scenario.id}
                   scenario={scenario}
-                  ahead={
-                    scenario.kind === "purchase"
-                      ? compareWithPayingUpfront(scenario, assumptions)
-                      : null
-                  }
-                  horizon={horizon}
                 />
               ))}
+              {/* Everyday spending doesn't need this. Only what takes more than a month's spare money */}
+              {result.opportunityCost > 0.5 && result.spent > Math.max(0, leftNow) && (
+                <OpportunityCost
+                  spent={result.spent}
+                  missed={result.opportunityCost}
+                  annualReturn={annualReturn}
+                  years={yearsLabel(horizon)}
+                />
+              )}
               <div className="grid grid-cols-2 gap-2 pt-4">
                 <NumberField
                   label={hasDebts ? "What you own today" : "Net worth today"}
@@ -514,16 +526,12 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
 /** On a phone, the answer follows you down to the sliders that change it. */
 function StickyResult({
   isShown,
-  difference,
+  answer,
   leftThen,
-  values,
-  baseline,
 }: {
   isShown: boolean;
-  difference: number;
+  answer: Answer;
   leftThen: number;
-  values: number[];
-  baseline: number[];
 }) {
   return (
     <AnimatePresence>
@@ -537,10 +545,9 @@ function StickyResult({
           className="fixed inset-x-0 top-[calc(3.5rem+env(safe-area-inset-top))] z-30 border-b border-border bg-background/90 backdrop-blur-xl lg:hidden"
         >
           <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4 sm:px-6">
-            <Sparkline values={values} baseline={baseline} className="h-9 w-16 shrink-0 overflow-visible" />
             <p className="flex min-w-0 flex-1 items-baseline gap-1.5">
-              <Money whole value={Math.abs(difference)} className="text-lg font-semibold tracking-tight tabular-nums" />
-              <Verdict difference={difference} className="text-xs" />
+              <Money whole value={answer.amount} className="text-lg font-semibold tracking-tight tabular-nums" />
+              <span className="truncate text-xs text-muted-foreground">{answer.label.toLowerCase()}</span>
             </p>
             <p className="flex shrink-0 items-baseline gap-1.5">
               <Money
@@ -572,16 +579,12 @@ function toLane(scenario: Scenario, thisMonth: string, months: number): Omit<Lan
   return { ...base, to, detail: `paid off ${on(to)}` };
 }
 
-/** What one scenario does by itself, whether or not it is switched on. */
-function impactOf(
-  scenario: Scenario,
-  assumptions: Omit<Parameters<typeof simulate>[0], "scenarios">,
-): number {
-  const { values, baseline } = simulate({
-    ...assumptions,
-    scenarios: [{ ...scenario, isOff: false }],
-  });
-  return values[assumptions.months] - baseline[assumptions.months];
+/** The figure beside its name: what it takes in all, or in a year. */
+function describeCost(scenario: Scenario): string {
+  if (scenario.kind !== "cash") {
+    return formatWholeMoney(scenario.kind === "home" ? scenario.price : getCost(scenario).total);
+  }
+  return scenario.repeats === "monthly" ? `${signed(scenario.amount * 12)}/yr` : signed(scenario.amount);
 }
 
 function describe(scenario: Scenario, thisMonth: string): string {
@@ -598,14 +601,14 @@ function ScenarioRow({
   scenario,
   color,
   thisMonth,
-  impact,
+  cost,
   onOpen,
   onToggle,
 }: {
   scenario: Scenario;
   color: string;
   thisMonth: string;
-  impact: number;
+  cost: string;
   onOpen: () => void;
   onToggle: (isOn: boolean) => void;
 }) {
@@ -630,7 +633,7 @@ function ScenarioRow({
           <span className="min-w-0 flex-1">
             <span className="flex justify-between gap-3 font-medium">
               <span className="min-w-0 truncate">{name}</span>
-              <span className="shrink-0 tabular-nums">{signed(impact)}</span>
+              <span className="shrink-0 tabular-nums">{cost}</span>
             </span>
             <span className="mt-0.5 block truncate text-xs tabular-nums text-muted-foreground">{details}</span>
           </span>
@@ -680,27 +683,13 @@ function Figure({
 
 function LoanDetails({
   scenario,
-  ahead,
-  horizon,
 }: {
   scenario: PurchaseScenario & { loan: ScenarioLoan };
-  /** Compared with paying in full. Null when that isn't a realistic option. */
-  ahead: number | null;
-  horizon: Horizon;
 }) {
   const name = nameOf(scenario);
   const years = getAmortization(scenario, scenario.loan);
   return (
     <div className="py-3">
-      {ahead !== null && (
-        <p className="mb-1 text-muted-foreground">
-          Financing {name} leaves you{" "}
-          <span className="font-medium text-foreground">
-            {formatWholeMoney(Math.abs(ahead))} {ahead < 0 ? "behind" : "ahead of"}
-          </span>{" "}
-          paying in full, after {yearsLabel(horizon)}.
-        </p>
-      )}
       <details className="group/schedule">
         <summary className="flex h-8 cursor-pointer list-none items-center gap-1 rounded font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11 [&::-webkit-details-marker]:hidden">
           <span className="truncate">{name}: payoff schedule</span>

@@ -4,7 +4,7 @@ import { normalizePlan, normalizeScenarios, normalizeSerializedBudget } from "@/
 import { planFromSerialized } from "@/lib/budget-plan";
 import { decodeBudget, encodeBudget } from "@/lib/budget-serialization";
 import {
-  addMonths, compareWithPayingUpfront, createScenario, fromSemiAnnualRate, getAmortization, guessTemplate, monthsBetween, simulate, summarizeLoan,
+  addMonths, createScenario, getAnswer, getMonthsToSave, getWait, fromSemiAnnualRate, getAmortization, guessTemplate, monthsBetween, simulate, summarizeLoan,
 } from "@/lib/lab";
 import { avoidTints, getTint } from "@/lib/lab-colors";
 import { isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
@@ -16,6 +16,11 @@ const cash = (patch: Partial<CashScenario> = {}): CashScenario => ({
 const purchase = (patch: Partial<PurchaseScenario> = {}): PurchaseScenario => ({
   id: "p", kind: "purchase", label: "Mattress", price: 1200, startMonth: "2027-01", ...patch,
 });
+/** How much further on financing leaves you than paying in full. */
+const compareWithPayingUpfront = (scenario: PurchaseScenario, input: Omit<Parameters<typeof simulate>[0], "scenarios">) => {
+  const worth = (option: Scenario) => simulate({ ...input, scenarios: [option] }).values[input.months];
+  return worth(scenario) - worth({ ...scenario, loan: undefined });
+};
 const base = { start: 10_000, monthly: 1000, annualReturn: 0, months: 12, thisMonth: "2026-12" };
 const effect = (scenario: Scenario, patch = {}) => {
   const { values, baseline } = simulate({ ...base, ...patch, scenarios: [scenario] });
@@ -264,4 +269,37 @@ test("a home or a car is known by its name", () => {
   for (const name of ["Car seat", "Dog house", "House plant", "Toy car", "Eight Sleep", ""]) {
     expect(guessTemplate(name)).toBe("purchase");
   }
+});
+
+describe("answers", () => {
+  const loan = { downPayment: 0, annualRate: 10, months: 12 };
+  const input = { ...base, start: 0 };
+
+  test("waiting is offered when it skips interest or a shortfall", () => {
+    expect(getMonthsToSave(1200, 400)).toBe(3);
+    expect(getMonthsToSave(1201, 400)).toBe(4);
+    expect(getMonthsToSave(1200, 0)).toBeNull();
+    const wait = getWait(purchase({ loan }), 400, input);
+    expect(wait).toMatchObject({ months: 3, scenario: { startMonth: "2027-03", loan: undefined } });
+    expect(wait?.saves).toBeCloseTo(summarizeLoan(purchase(), loan).interest, 6);
+    // Too soon to pay for in full, then nothing left to suggest
+    expect(getWait(purchase(), 400, { ...input, monthly: 400 })?.months).toBe(3);
+    expect(getWait(wait!.scenario, 400, { ...input, monthly: 400 })).toBeNull();
+    expect(getWait(purchase(), 400, base)).toBeNull();
+    // Free credit, next month's money, and a lifetime of saving
+    expect(getWait(purchase({ loan: { ...loan, annualRate: 0 } }), 400, input)).toBeNull();
+    expect(getWait(purchase({ loan }), 5000, input)).toBeNull();
+    expect(getWait(purchase({ loan }), 1, input)).toBeNull();
+  });
+
+  test("a purchase answers with its cost, and a change with what's left", () => {
+    const { interest } = summarizeLoan(purchase(), loan);
+    const financed = getAnswer([purchase({ loan })], 400, -100);
+    expect(financed).toMatchObject({ label: "Total cost" });
+    expect(financed.amount).toBeCloseTo(1200 + interest, 6);
+    expect(financed.detail).toContain("more than buying outright");
+    expect(getAnswer([purchase()], 400, 0).detail).toBe("About 3 months of what you have left over");
+    expect(getAnswer([cash()], 400, -500)).toMatchObject({ amount: 100, isShort: true });
+    expect(getAnswer([cash({ isOff: true })], 400, 0)).toMatchObject({ amount: 400, isShort: false });
+  });
 });

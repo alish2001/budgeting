@@ -2,7 +2,7 @@
 
 import { useId, useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Car, House, Repeat, ShoppingBag, TrendingDown, TrendingUp } from "lucide-react";
+import { ChevronDown, Car, House, Repeat, ShoppingBag, TrendingDown, TrendingUp } from "lucide-react";
 import { Money } from "@/components/dashboard/money";
 import { getCategoryColorByIndex, getGradientEnd, type DesignLanguage } from "@/lib/design-language";
 import { useElementWidth } from "@/lib/use-element-width";
@@ -13,7 +13,7 @@ import type { Scenario } from "@/types/budget";
 export const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
 // The palette's colours in the order of the rainbow, so any two neighbours mix
-// cleanly. Leaves out its red and green, which mean behind and ahead here.
+// cleanly. Leaves out its red and green, which mean short and to spare here.
 const RAMP: Record<DesignLanguage, number[]> = {
   delight: [2, 4, 0, 6, 7, 3],
   cyberpunk: [6, 1, 4, 5, 8, 3],
@@ -65,52 +65,6 @@ export function ScenarioIcon({
   );
 }
 
-/** The plan and the what-if as two small lines, with the gap between them shaded. */
-export function Sparkline({
-  values,
-  baseline,
-  className,
-}: {
-  values: number[];
-  baseline: number[];
-  className?: string;
-}) {
-  const steps = 24;
-  const all = [...values, ...baseline];
-  const low = Math.min(...all);
-  const high = Math.max(...all, low + 1);
-  const toPoints = (series: number[]) =>
-    Array.from({ length: steps + 1 }, (_, step) => {
-      const value = series[Math.round((step / steps) * (series.length - 1))];
-      return `${(step / steps) * 100},${(37 - ((value - low) / (high - low)) * 34).toFixed(2)}`;
-    });
-  const last = values.length - 1;
-  const color = values[last] >= baseline[last] ? "var(--positive)" : "var(--negative)";
-  const line = `M${toPoints(values).join("L")}`;
-  return (
-    <svg viewBox="0 0 100 40" preserveAspectRatio="none" className={className} aria-hidden="true">
-      <path d={`${line}L${toPoints(baseline).reverse().join("L")}Z`} fill={color} opacity={0.18} />
-      <path
-        d={`M${toPoints(baseline).join("L")}`}
-        fill="none"
-        stroke="var(--muted-foreground)"
-        strokeWidth={1.25}
-        strokeDasharray="1.5 4"
-        strokeLinecap="round"
-        vectorEffect="non-scaling-stroke"
-      />
-      <path
-        d={line}
-        fill="none"
-        stroke={color}
-        strokeWidth={2}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        vectorEffect="non-scaling-stroke"
-      />
-    </svg>
-  );
-}
 
 // ---------------------------------------------------------------------------
 // Timeline
@@ -323,11 +277,14 @@ export function OpportunityCost({
   const share = spent / (spent + missed);
   const spring = { type: "spring", stiffness: 170, damping: 26 } as const;
   return (
-    <div className="py-4" data-testid="opportunity-cost">
-      <div className="flex items-baseline justify-between gap-4">
-        <p className="text-muted-foreground">Opportunity cost</p>
-        <Money whole value={missed} className="text-lg font-semibold tracking-tight tabular-nums" />
-      </div>
+    <details className="group/invest py-3" data-testid="opportunity-cost">
+      <summary className="flex h-8 cursor-pointer list-none items-center gap-1 rounded font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11 [&::-webkit-details-marker]:hidden">
+        If you invested it instead
+        <ChevronDown
+          className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-open/invest:rotate-180"
+          aria-hidden="true"
+        />
+      </summary>
       <div aria-hidden="true" className="mt-2.5 space-y-1.5">
         <div className="h-2.5 overflow-hidden rounded-full">
           <motion.div
@@ -349,40 +306,11 @@ export function OpportunityCost({
         </div>
       </div>
       <p className="mt-2.5 text-xs text-muted-foreground">
-        The {formatWholeMoney(spent)} you’d spend could be{" "}
-        <span className="font-medium text-foreground">{formatWholeMoney(spent + missed)}</span> after{" "}
-        {years} invested at {annualReturn}%, after inflation.
+        {formatWholeMoney(spent)} could grow by{" "}
+        <span className="font-medium text-foreground">{formatWholeMoney(missed)}</span> in {years} at{" "}
+        {annualReturn}%, after inflation. Something to weigh for a big decision, not a reason to skip
+        what makes life good.
       </p>
-    </div>
-  );
-}
-
-export function Verdict({
-  difference,
-  isPending = false,
-  className,
-}: {
-  difference: number;
-  /** Keeps its place, but says nothing until there is an answer. */
-  isPending?: boolean;
-  className?: string;
-}) {
-  const rounded = Math.round(difference);
-  return (
-    <motion.span
-      // Nudges when the answer flips
-      key={isPending ? "pending" : Math.sign(rounded)}
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.25, ease: EASE_OUT }}
-      className={cn(
-        "font-medium",
-        isPending && "invisible",
-        rounded === 0 ? "text-muted-foreground" : rounded > 0 ? "text-positive" : "text-negative",
-        className,
-      )}
-    >
-      {rounded >= 0 ? "ahead" : "behind"}
-    </motion.span>
+    </details>
   );
 }

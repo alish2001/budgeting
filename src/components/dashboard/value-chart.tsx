@@ -17,6 +17,7 @@ interface ValueChartProps {
   baselineLabel?: string;
   /** Shade the space between the two lines instead of the area below. */
   showsGap?: boolean;
+  gapColor?: string;
   label?: string;
   color: string;
   describe: (index: number) => string;
@@ -37,6 +38,7 @@ export function ValueChart({
   baseline,
   baselineLabel,
   showsGap = false,
+  gapColor = "var(--muted-foreground)",
   label = "Projected net worth over time",
   color,
   describe,
@@ -149,8 +151,8 @@ export function ValueChart({
                 <path d={`${toPath("b")}V${side === "above" ? 0 : HEIGHT}H0Z`} />
               </clipPath>
               <linearGradient id={`${gradientId}-${side}-fill`}>
-                <stop offset="0%" stopColor={side === "above" ? "var(--positive)" : "var(--negative)"} stopOpacity={0.06} />
-                <stop offset="100%" stopColor={side === "above" ? "var(--positive)" : "var(--negative)"} stopOpacity={0.34} />
+                <stop offset="0%" stopColor={gapColor} stopOpacity={0.06} />
+                <stop offset="100%" stopColor={gapColor} stopOpacity={0.34} />
               </linearGradient>
               <path
                 d={`${line}L${toPoints("b").reverse().join("L")}Z`}

@@ -3,19 +3,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
-import { getTintColor, Verdict } from "@/components/dashboard/lab-visuals";
+import { getTintColor } from "@/components/dashboard/lab-visuals";
 import { Money } from "@/components/dashboard/money";
 import { getBend, SimulationField } from "@/components/dashboard/simulation-field";
 import { getStartTint } from "@/lib/lab-colors";
 import { useDesignLanguage } from "@/lib/design-language-context";
-import { addMonths, createScenario, simulate, type SimulationInput } from "@/lib/lab";
+import { addMonths, createScenario, describeInLeftover, simulate, summarizeLoan, type SimulationInput } from "@/lib/lab";
 import type { Scenario } from "@/types/budget";
 
 interface Idea {
   /** Finishes "What if I bought…". */
   item: string;
-  /** What the preview assumes. */
-  example: string;
+  /** How it's paid for, when that isn't in full. */
+  terms?: string;
   template?: "car" | "home";
   price?: number;
 }
@@ -23,15 +23,15 @@ interface Idea {
 // Only for inspiration: none of it is filled in for you. Neighbours differ in
 // size, so the paths always have somewhere to go.
 const IDEAS: Idea[] = [
-  { item: "a car?", example: "$35,000 financed", template: "car" },
-  { item: "100 goats?", example: "$30,000 in full", price: 30_000 },
-  { item: "a home?", example: "$700,000, 20% down", template: "home" },
-  { item: "a mattress?", example: "$4,500 in full", price: 4_500 },
-  { item: "an island?", example: "$1,200,000 in full", price: 1_200_000 },
-  { item: "an e-bike?", example: "$3,000 in full", price: 3_000 },
-  { item: "a T. rex?", example: "$8,000,000 in full", price: 8_000_000 },
+  { item: "a car?", terms: "$35,000 over 5 years", template: "car" },
+  { item: "100 goats?", price: 30_000 },
+  { item: "a home?", terms: "$700,000 over 25 years, 20% down", template: "home" },
+  { item: "a mattress?", price: 4_500 },
+  { item: "an island?", price: 1_200_000 },
+  { item: "an e-bike?", price: 3_000 },
+  { item: "a T. rex?", price: 8_000_000 },
   // Anything at all, so the paths go everywhere
-  { item: "?????", example: "" },
+  { item: "?????" },
 ];
 
 const IDEA_SECONDS = 2.8;
@@ -95,14 +95,14 @@ function Item({ text, color }: { text: string; color: string }) {
 /** The first thing in Lab: ideas going by, each already running on your own plan. */
 export function LabStart({
   assumptions,
-  planName,
+  leftNow,
   income,
   rent,
   isPaused,
   onStart,
 }: {
   assumptions: Omit<SimulationInput, "scenarios">;
-  planName: string;
+  leftNow: number;
   income: number;
   rent: number;
   /** While something else has the screen. */
@@ -113,7 +113,7 @@ export function LabStart({
   const { designLanguage } = useDesignLanguage();
   const reduceMotion = useReducedMotion();
   const [index, setIndex] = useState(0);
-  const { item, example } = IDEAS[index];
+  const { item, terms } = IDEAS[index];
   const isMystery = item === "?????";
 
   // The paths scatter with each new idea, then close in on it
@@ -153,12 +153,15 @@ export function LabStart({
         const { months } = assumptions;
         const { values, baseline } = simulate({ ...assumptions, scenarios: [scenario] });
         const difference = values[months] - baseline[months];
-        return { difference, bend: getBend(difference, baseline[months] - baseline[0], 1, months) };
+        const loan = scenario.kind === "cash" ? undefined : scenario.loan;
+        const price = scenario.kind === "cash" ? 0 : scenario.price;
+        const cost = loan && scenario.kind !== "cash" ? summarizeLoan(scenario, loan).payment : price;
+        return { cost, bend: getBend(difference, baseline[months] - baseline[0], 1, months) };
       }),
     [assumptions, income, rent],
   );
 
-  const { difference } = previews[index];
+  const { cost } = previews[index];
   const { bend } = previews[isMystery ? wander % previews.length : index];
 
   return (
@@ -199,10 +202,10 @@ export function LabStart({
               <>
                 <Money
                   whole
-                  value={Math.abs(difference)}
+                  value={cost}
                   className="display-number text-4xl font-semibold sm:text-5xl"
                 />
-                <Verdict difference={difference} className="text-lg sm:text-2xl" />
+                {terms && <span className="text-lg font-medium text-muted-foreground sm:text-2xl">a month</span>}
               </>
             )}
           </p>
@@ -210,7 +213,7 @@ export function LabStart({
             <span className="sr-only">What if I bought {isMystery ? "something else?" : item} </span>
             {isMystery
               ? "Name anything, and see where it takes you."
-              : `In ${assumptions.months / 12} years, on ${planName}. ${example}.`}
+              : (terms ?? (describeInLeftover(cost, leftNow) || "Paid in full"))}
           </p>
         </div>
           <button

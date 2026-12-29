@@ -3,8 +3,8 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { widthInEms } from "@/components/dashboard/lab-flow-inputs";
-import { EASE_OUT, Verdict } from "@/components/dashboard/lab-visuals";
-import { DEFAULT_LOAN, simulate, summarizeLoan, type SimulationInput } from "@/lib/lab";
+import { EASE_OUT } from "@/components/dashboard/lab-visuals";
+import { addMonths, DEFAULT_LOAN, describeInLeftover, getMonthsToSave, summarizeLoan } from "@/lib/lab";
 import { cn, formatWholeMoney } from "@/lib/utils";
 import type { PurchaseScenario, ScenarioLoan } from "@/types/budget";
 
@@ -26,13 +26,15 @@ export function PayPaths({
   draft,
   initialLoan,
   color,
-  assumptions,
+  leftNow,
+  thisMonth,
   onChoose,
 }: {
   draft: PurchaseScenario;
   initialLoan?: ScenarioLoan;
   color: string;
-  assumptions: Omit<SimulationInput, "scenarios">;
+  leftNow: number;
+  thisMonth: string;
   onChoose: (draft: PurchaseScenario) => void;
 }) {
   const reduceMotion = useReducedMotion();
@@ -46,11 +48,6 @@ export function PayPaths({
       downPayment: initialLoan ? Math.round(draft.price / 7) : 0,
     };
     const { payment, interest } = summarizeLoan(draft, loan);
-    const { months } = assumptions;
-    const differenceOf = (scenario: PurchaseScenario) => {
-      const { values, baseline } = simulate({ ...assumptions, scenarios: [scenario] });
-      return values[months] - baseline[months];
-    };
     const inFull = { ...draft, loan: undefined };
     const financed = { ...draft, loan };
     return [
@@ -60,20 +57,20 @@ export function PayPaths({
         unit: "once",
         detail: "No interest",
         payments: 1,
-        difference: differenceOf(inFull),
+        outcome: describeInLeftover(draft.price, leftNow),
         scenario: inFull,
       },
       {
         title: "Finance it",
         figure: formatWholeMoney(payment),
         unit: `a month for ${loan.months} months`,
-        detail: `${formatWholeMoney(interest)} interest at ${loan.annualRate}%`,
+        detail: `At ${loan.annualRate}% interest`,
         payments: Math.min(12, loan.months),
-        difference: differenceOf(financed),
+        outcome: interest > 0.5 ? `${formatWholeMoney(interest)} more than paying in full` : "Costs the same as paying in full",
         scenario: financed,
       },
     ];
-  }, [draft, initialLoan, assumptions]);
+  }, [draft, initialLoan, leftNow]);
 
   // Long enough to see the light travel up it
   useEffect(() => {
@@ -82,10 +79,14 @@ export function PayPaths({
     return () => window.clearTimeout(timer);
   }, [chosen, onChoose, paths, reduceMotion]);
 
+  // Only worth offering when it's more than next month, and not a lifetime away
+  const waitMonths = getMonthsToSave(draft.price, leftNow);
+  const canWait = waitMonths !== null && waitMonths > 1 && waitMonths <= 60;
   const lit = chosen ?? pointed;
   const size = Math.max(...paths.map(({ figure }) => widthInEms(figure)));
 
   return (
+    <>
     <div className="relative -mx-3 grid w-[calc(100%+1.5rem)] flex-1 grid-cols-2">
       <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-6 top-[max(12.5rem,34%)] sm:top-[max(17.5rem,40%)] [@media(max-height:30rem)]:hidden">
         <motion.svg
@@ -156,7 +157,7 @@ export function PayPaths({
         </span>
       </div>
 
-      {paths.map(({ title, figure, unit, detail, difference }, index) => (
+      {paths.map(({ title, figure, unit, detail, outcome }, index) => (
         <button
           key={title}
           type="button"
@@ -185,14 +186,26 @@ export function PayPaths({
           </span>
           <span className="mt-2 text-balance text-sm font-medium sm:text-xl">{unit}</span>
           <span className="mt-1 text-balance text-xs text-muted-foreground sm:text-base">{detail}</span>
-          <span className="mt-4 text-balance text-xs text-muted-foreground sm:text-base">
-            <span className="font-semibold tabular-nums text-foreground">
-              {formatWholeMoney(Math.abs(difference))}
-            </span>{" "}
-            <Verdict difference={difference} /> in {assumptions.months / 12} years
-          </span>
+          <span className="mt-3 max-w-44 text-balance text-xs font-medium sm:mt-4 sm:max-w-none sm:text-base">{outcome}</span>
         </button>
       ))}
     </div>
+      {canWait && (
+        <button
+          type="button"
+          disabled={chosen !== null}
+          onClick={() =>
+            onChoose({ ...draft, loan: undefined, startMonth: addMonths(thisMonth, waitMonths) })
+          }
+          className="min-h-14 w-full max-w-md shrink-0 touch-manipulation rounded-full px-5 py-2 text-sm font-medium outline-none transition-transform duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring sm:text-base"
+          style={{ background: `color-mix(in oklab, ${color} 16%, var(--card))` }}
+        >
+          Or save up for {waitMonths} months
+          <span className="block text-xs text-muted-foreground sm:text-sm">
+            Pay in full from what’s left over, no interest
+          </span>
+        </button>
+      )}
+    </>
   );
 }

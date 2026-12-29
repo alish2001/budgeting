@@ -37,7 +37,7 @@ async function addFirst(page: Page) {
   await page.keyboard.press("Enter");
   await page.keyboard.type("1");
   await page.keyboard.press("Enter");
-  await flow(page).getByRole("button", { name: /pay in full/i }).click();
+  await flow(page).getByRole("button", { name: /^pay in full/i }).click();
   await finish(page);
   await page.getByRole("checkbox", { name: "Include Gum" }).uncheck();
 }
@@ -98,14 +98,14 @@ test("try a purchase, finance it, and find it after a reload", async ({ page }) 
   await page.keyboard.press("Backspace");
   await expect(flow(page).getByLabel("Amount")).toHaveValue("4,800");
   await page.keyboard.press("Enter");
-  await flow(page).getByRole("button", { name: /pay in full/i }).click();
+  await flow(page).getByRole("button", { name: /^pay in full/i }).click();
   await finish(page);
   const row = page.getByRole("button", { name: /edit eight sleep/i });
   await expect(row).toBeFocused();
 
   await page.getByLabel("Yearly return").fill("0");
   await expect(headline(page)).toHaveText("$4,800");
-  await expect(page.getByText("behind", { exact: true })).toBeVisible();
+  await expect(page.getByText("About 2 months of what you have left over")).toBeVisible();
 
   await row.click();
   await page.getByLabel("Price", { exact: true }).fill("4000+800");
@@ -122,6 +122,27 @@ test("try a purchase, finance it, and find it after a reload", async ({ page }) 
   await expect(headline(page)).toHaveText("$4,800");
 });
 
+test("financing is weighed against saving up for it", async ({ page }) => {
+  await openLab(page);
+  await page.getByRole("button", { name: "Simulate it" }).click();
+  await page.keyboard.type("Sofa");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("8000");
+  await page.keyboard.press("Enter");
+  await expect(flow(page).getByRole("button", { name: /^or save up for 3 months/i })).toBeVisible();
+  await flow(page).getByRole("button", { name: /^finance it/i }).click();
+  await next(page);
+  await flow(page).getByRole("button", { name: "See what happens" }).click();
+  // 12 payments of $703.33 at 10%
+  await expect(flow(page).getByText("$440 more than buying outright")).toBeVisible();
+  await expect(flow(page).getByRole("radio", { name: /finance it.*\$8,440.*\$2,297 left over/i })).toBeChecked();
+  await flow(page).getByRole("radio", { name: /save up for 3 months.*\$8,000/i }).click();
+  await expect(flow(page).getByText("About 3 months of what you have left over")).toBeVisible();
+  await flow(page).getByRole("button", { name: "Save to Lab" }).click();
+  await expect(headline(page)).toHaveText("$8,000");
+  await expect(page.getByText(/behind/i)).toHaveCount(0);
+});
+
 test("opportunity cost shows what the money could have earned", async ({ page }) => {
   await openLab(page);
   await page.getByRole("button", { name: "Simulate it" }).click();
@@ -130,10 +151,11 @@ test("opportunity cost shows what the money could have earned", async ({ page })
   await expect(flow(page).getByRole("heading", { name: "How much for the Laptop?" })).toBeVisible();
   await page.keyboard.type("10000");
   await page.keyboard.press("Enter");
-  await flow(page).getByRole("button", { name: /pay in full/i }).click();
+  await flow(page).getByRole("button", { name: /^pay in full/i }).click();
   await finish(page);
   await page.getByLabel("Yearly return").fill("5");
   // 119 months of growth at 5% a year on $10,000
+  await page.getByText("If you invested it instead").click();
   await expect(page.getByTestId("opportunity-cost")).toContainText("$6,402");
 });
 
@@ -152,7 +174,7 @@ test("edit, switch off, remove and undo a pay cut; the plan stays as it was", as
   await expect(row).toBeVisible();
 
   await page.getByRole("checkbox", { name: "Include Pay cut" }).uncheck();
-  await expect(headline(page)).toHaveText("$0");
+  await expect(headline(page)).toHaveText("$3,000");
   await page.getByRole("checkbox", { name: "Include Pay cut" }).check();
 
   await row.click();

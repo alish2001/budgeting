@@ -8,7 +8,8 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { BigAmount, BigText, Chips, Dial, widthInEms } from "@/components/dashboard/lab-flow-inputs";
 import { PayPaths } from "@/components/dashboard/lab-paths";
 import { roomyMax } from "@/components/dashboard/lab-fields";
-import { EASE_OUT, getTintColor, Verdict } from "@/components/dashboard/lab-visuals";
+import { EASE_OUT, getTintColor } from "@/components/dashboard/lab-visuals";
+import { WaysToBuy } from "@/components/dashboard/lab-ways";
 import { Money } from "@/components/dashboard/money";
 import { lengthOptions } from "@/components/dashboard/scenario-editor";
 import { Segmented } from "@/components/dashboard/segmented";
@@ -17,7 +18,10 @@ import { ValueChart } from "@/components/dashboard/value-chart";
 import {
   addMonths,
   createBlankScenario,
+  describeInLeftover,
+  getAnswer,
   getStart,
+  getWait,
   guessTemplate,
   hasAmount,
   monthsBetween,
@@ -411,7 +415,8 @@ export function LabFlow({
                         draft={purchase}
                         initialLoan={initial.kind === "cash" ? undefined : initial.loan}
                         color={color}
-                        assumptions={assumptions}
+                        leftNow={leftNow}
+                        thisMonth={thisMonth}
                         onChoose={choosePath}
                       />
                     )}
@@ -429,7 +434,7 @@ export function LabFlow({
                     )}
 
                     {step === "result" && (
-                      <ResultStep draft={draft} color={color} assumptions={assumptions} leftNow={leftNow} />
+                      <ResultStep draft={draft} color={color} assumptions={assumptions} leftNow={leftNow} onChange={setDraft} />
                     )}
                   </motion.section>
                 </AnimatePresence>
@@ -519,14 +524,11 @@ function describeAmount(draft: Scenario, template: ScenarioTemplate, income: num
     return income > 0 ? `${formatPercent((amount / income) * 100)} of what you bring in` : "";
   }
   if (template === "monthly") return `${formatWholeMoney(amount * 12)} a year`;
-  const months = leftNow > 0 ? amount / leftNow : Infinity;
-  if (months < 1) return "Less than you have left over in a month";
-  if (months <= 24) {
-    const rounded = Math.round(months);
-    return `About ${rounded} ${rounded === 1 ? "month" : "months"} of what you have left over`;
-  }
   const years = income > 0 ? amount / (income * 12) : 0;
-  return years > 0 ? `${Number(years.toFixed(1))}× what you bring in a year` : "";
+  return (
+    describeInLeftover(amount, leftNow) ||
+    (years > 0 ? `${Number(years.toFixed(1))}× what you bring in a year` : "")
+  );
 }
 
 function AmountStep({
@@ -753,7 +755,7 @@ function WhenStep({
       </div>
       {needed > 0 && (
         <p className="min-h-10 max-w-md shrink-0 [@media(max-height:30rem)]:min-h-0 [@media(max-height:30rem)]:max-w-none text-balance text-base tabular-nums text-muted-foreground sm:text-xl">
-          On your current plan you’d have {formatWholeMoney(worth)} by then
+          You’d have about {formatWholeMoney(worth)} by then
           {short > 0.5 && (
             <span className="text-negative">, {formatWholeMoney(short)} short of what you’d pay up front</span>
           )}
@@ -770,13 +772,15 @@ function ResultStep({
   color,
   assumptions,
   leftNow,
+  onChange,
 }: {
   draft: Scenario;
   color: string;
   assumptions: Omit<SimulationInput, "scenarios">;
   leftNow: number;
+  onChange: (draft: Scenario) => void;
 }) {
-  // Opens on the current plan, then bends away from it.
+  // Counts up from nothing as it arrives
   const [isShown, setIsShown] = useState(false);
   const [scrubbed, setScrubbed] = useState<number | null>(null);
   useEffect(() => {
@@ -786,11 +790,17 @@ function ResultStep({
 
   const { months, thisMonth } = assumptions;
   const result = useMemo(() => simulate({ ...assumptions, scenarios: [draft] }), [assumptions, draft]);
+  // As it was on arrival, so both ways stay on offer after switching
+  const [offer] = useState(() => {
+    const wait = getWait(draft, leftNow, assumptions);
+    return wait && draft.kind !== "cash"
+      ? { now: draft, wait, shortBy: result.shortfall?.amount ?? 0 }
+      : null;
+  });
+  const answer = getAnswer([draft], leftNow, result.monthlyChange);
   const values = isShown ? result.values : result.baseline;
-  const at = scrubbed ?? months;
-  const difference = values[at] - result.baseline[at];
-  const leftThen = leftNow + (isShown ? result.monthlyChange : 0);
-  const starts = getStart(draft, thisMonth);
+  const leftThen = leftNow + result.monthlyChange;
+  const isCost = draft.kind === "purchase";
   const onDate = (month: number) =>
     new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(
       new Date(Number(thisMonth.slice(0, 4)), Number(thisMonth.slice(5)) - 1 + month, 1),
@@ -799,32 +809,62 @@ function ResultStep({
   return (
     <>
       <div className="flex w-full flex-1 flex-col items-center justify-center">
-        <p className="text-base text-muted-foreground sm:text-xl">By {onDate(at)} you’d be</p>
-        <div className="mt-3">
-          <BigMoney value={Math.abs(difference)} max={14} share={17} />
+        <p className="text-base text-muted-foreground sm:text-xl">{answer.label}</p>
+        <div className={cn("mt-3", answer.isShort && "text-negative")}>
+          <BigMoney value={isShown ? answer.amount : 0} max={14} share={17} />
         </div>
-        <Verdict isPending={!isShown} difference={difference} className="mt-1 text-2xl sm:text-5xl [@media(max-height:30rem)]:text-2xl" />
+        <motion.p
+          className="mt-3 text-balance text-lg font-medium sm:text-3xl"
+          initial={false}
+          animate={{ opacity: isShown ? 1 : 0, y: isShown ? 0 : 8 }}
+          transition={{ duration: 0.25, ease: EASE_OUT }}
+        >
+          {answer.detail}
+        </motion.p>
       </div>
-      <ValueChart
-        className="h-[clamp(5.5rem,18dvh,15rem)] w-full shrink-0 [@media(max-height:30rem)]:hidden"
-        label="Net worth with this change"
-        values={values}
-        baseline={result.baseline}
-        baselineLabel="Current plan"
-        showsGap
-        color={color}
-        onScrub={setScrubbed}
-        describe={(month) =>
-          `${onDate(month)}: ${formatWholeMoney(values[month])}, or ${formatWholeMoney(result.baseline[month])} on your current plan`
-        }
-      />
+      {offer ? (
+        <div className="w-full max-w-2xl shrink-0">
+          <WaysToBuy
+            {...offer}
+            isWaiting={draft.kind === "purchase" && !draft.loan && draft.startMonth === offer.wait.scenario.startMonth}
+            leftNow={leftNow}
+            thisMonth={thisMonth}
+            color={color}
+            onChoose={onChange}
+          />
+        </div>
+      ) : (
+        <div className="w-full shrink-0 text-left [@media(max-height:30rem)]:hidden">
+          <p className="mb-2 text-xs tabular-nums text-muted-foreground sm:text-base">
+            Net worth in {onDate(scrubbed ?? months)}:{" "}
+            <span className="font-medium text-foreground">{formatWholeMoney(values[scrubbed ?? months])}</span>
+          </p>
+          <ValueChart
+            className="h-[clamp(5.5rem,18dvh,15rem)] w-full"
+            label="Net worth with this change"
+            values={values}
+            baseline={result.baseline}
+            baselineLabel="Without it"
+            showsGap
+            gapColor={color}
+            color={color}
+            onScrub={setScrubbed}
+            describe={(month) =>
+              `${onDate(month)}: ${formatWholeMoney(values[month])}, or ${formatWholeMoney(result.baseline[month])} without it`
+            }
+          />
+        </div>
+      )}
+      {!offer && (
       <dl className="grid w-full shrink-0 auto-cols-auto grid-flow-col justify-between gap-3 text-left">
-        {starts < months && Math.round(result.monthlyChange) !== 0 && (
+        {isCost && result.monthlyChange < -0.5 && (
           <Fact label={leftThen < 0 ? "Short a month" : "Left a month"} isBad={leftThen < 0} value={Math.abs(leftThen)} />
         )}
-        {result.interest > 0.5 && <Fact label="Interest" value={result.interest} />}
-        {result.opportunityCost > 0.5 && <Fact label="Opportunity cost" value={result.opportunityCost} />}
+        {draft.kind !== "cash" && draft.loan && <Fact label="Payment a month" value={result.loanPayments} />}
+        {draft.kind === "home" && <Fact label="Interest" value={result.interest} />}
+        {draft.kind === "cash" && draft.repeats === "monthly" && <Fact label="A year" value={Math.abs(draft.amount) * 12} />}
       </dl>
+      )}
     </>
   );
 }

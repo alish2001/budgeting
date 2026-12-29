@@ -1,0 +1,137 @@
+"use client";
+
+import { motion, useReducedMotion } from "framer-motion";
+import { EASE_OUT } from "@/components/dashboard/lab-visuals";
+import { getCost, getStart, monthsBetween, summarizeLoan, type Wait } from "@/lib/lab";
+import { cn, formatWholeMoney } from "@/lib/utils";
+import type { PurchaseScenario } from "@/types/budget";
+
+function monthName(key: string): string {
+  return new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(
+    new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, 1),
+  );
+}
+
+/** Buying now next to saving up first: what each costs, and how long each takes. */
+export function WaysToBuy({
+  now,
+  wait,
+  isWaiting,
+  leftNow,
+  shortBy,
+  thisMonth,
+  color,
+  onChoose,
+}: {
+  /** The purchase as first described. */
+  now: PurchaseScenario;
+  wait: Wait;
+  isWaiting: boolean;
+  leftNow: number;
+  /** What's missing if it's paid in full now. */
+  shortBy: number;
+  thisMonth: string;
+  color: string;
+  onChoose: (scenario: PurchaseScenario) => void;
+}) {
+  const { loan } = now;
+  const leaves = leftNow - (loan ? summarizeLoan(now, loan).payment : 0) - (now.monthlyCosts ?? 0);
+  const start = getStart(now, thisMonth);
+  const end = loan ? start + loan.months : start;
+  const span = Math.max(end, monthsBetween(thisMonth, wait.scenario.startMonth)) + 1;
+  const ways = [
+    {
+      title: loan ? "Finance it" : `Buy it in ${monthName(now.startMonth)}`,
+      scenario: now,
+      total: getCost(now).total,
+      detail: loan
+        ? `Yours in ${monthName(now.startMonth)}, then ${formatWholeMoney(Math.abs(leaves))} ${leaves < 0 ? "short" : "left over"} each month until it’s paid off`
+        : `${formatWholeMoney(shortBy)} more than you’d have by then`,
+      isBad: !loan || leaves < 0,
+      from: start,
+      to: end,
+    },
+    {
+      title: `Save up for ${wait.months} ${wait.months === 1 ? "month" : "months"}`,
+      scenario: wait.scenario,
+      total: wait.scenario.price,
+      detail: `Yours in ${monthName(wait.scenario.startMonth)}, from the ${formatWholeMoney(leftNow)} left over each month`,
+      isBad: false,
+      from: 0,
+      to: wait.months,
+    },
+  ];
+  return (
+    <div className="w-full text-left">
+      <div role="radiogroup" aria-label="Ways to buy it" className="space-y-2">
+        {ways.map(({ title, scenario, total, detail, isBad, from, to }, index) => {
+          const isChosen = (index === 1) === isWaiting;
+          return (
+            <button
+              key={index}
+              type="button"
+              role="radio"
+              aria-checked={isChosen}
+              onClick={() => !isChosen && onChoose(scenario)}
+              className={cn(
+                "relative block w-full touch-manipulation text-left overflow-hidden rounded-2xl px-4 py-3 outline-none transition-opacity duration-200 focus-visible:ring-2 focus-visible:ring-ring",
+                !isChosen && "opacity-80 hover:opacity-100",
+              )}
+              style={{
+                background: `color-mix(in oklab, ${color} ${isChosen ? 16 : 5}%, var(--card))`,
+              }}
+            >
+              <span className="flex items-baseline justify-between gap-3">
+                <span className="flex items-center gap-2 text-sm font-medium sm:text-base">
+                  <span
+                    aria-hidden="true"
+                    className="flex size-4 shrink-0 items-center justify-center rounded-full border-2"
+                    style={{ borderColor: isChosen ? color : "var(--muted-foreground)" }}
+                  >
+                    {isChosen && <span className="size-1.5 rounded-full" style={{ background: color }} />}
+                  </span>
+                  {title}
+                </span>
+                <span className="text-lg font-semibold tracking-tight tabular-nums sm:text-xl">
+                  {formatWholeMoney(total)}
+                </span>
+              </span>
+              <Lane from={from / span} to={to / span} isSaving={index === 1} color={color} />
+              <span className={cn("block text-xs sm:text-sm", isBad ? "text-negative" : "text-muted-foreground")}>
+                {detail}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** Time from today. Paying is solid, saving up is a dotted run to the day it's yours. */
+function Lane({ from, to, isSaving, color }: { from: number; to: number; isSaving: boolean; color: string }) {
+  const reduceMotion = useReducedMotion();
+  const owned = isSaving ? to : from;
+  return (
+    <span aria-hidden="true" className="relative my-2.5 block h-2 rounded-full bg-[var(--track)]">
+      <motion.span
+        className="absolute inset-y-0 rounded-full"
+        style={{
+          left: `${from * 100}%`,
+          width: `${Math.max(0, to - from) * 100}%`,
+          originX: 0,
+          background: isSaving
+            ? `repeating-linear-gradient(90deg, color-mix(in oklab, ${color} 55%, transparent) 0 4px, transparent 4px 8px)`
+            : color,
+        }}
+        initial={reduceMotion ? false : { scaleX: 0 }}
+        animate={{ scaleX: 1 }}
+        transition={{ duration: 0.7, ease: EASE_OUT }}
+      />
+      <span
+        className="absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-card"
+        style={{ left: `${owned * 100}%`, background: color }}
+      />
+    </span>
+  );
+}

@@ -1,6 +1,7 @@
 import type { PurchaseScenario, Scenario, ScenarioLoan } from "@/types/budget";
 import { loanBalances, loanPayment } from "@/lib/loan";
 import { projectNetWorth, type ProjectionInput } from "@/lib/projection";
+import { formatWholeMoney } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
 // Months
@@ -273,17 +274,110 @@ export function simulate(input: SimulationInput): Simulation {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Answers
+// ---------------------------------------------------------------------------
+
+/** What it takes to own it: the price, and what borrowing adds. */
+export function getCost(scenario: PurchaseScenario): { total: number; interest: number } {
+  const interest = scenario.loan ? summarizeLoan(scenario, scenario.loan).interest : 0;
+  return { total: scenario.price + interest, interest };
+}
+
+/** Months until the money left over covers it. Null when nothing is left over. */
+export function getMonthsToSave(amount: number, left: number): number | null {
+  return left > 0 && amount > 0 ? Math.max(1, Math.ceil(amount / left - 1e-9)) : null;
+}
+
+/** "About 4 months of what you have left over": a price in terms of your own month. */
+export function describeInLeftover(amount: number, left: number): string {
+  if (amount <= 0 || left <= 0) return "";
+  const months = amount / left;
+  if (months < 1) return "Less than you have left over in a month";
+  if (months < 23.5) {
+    const rounded = Math.round(months);
+    return `About ${rounded} ${rounded === 1 ? "month" : "months"} of what you have left over`;
+  }
+  const years = months / 12;
+  return `About ${Number(years.toFixed(years < 10 ? 1 : 0))} years of what you have left over`;
+}
+
+/** Longer than this and saving up first isn't much of a suggestion. */
+const LONGEST_WAIT = 60;
+
+export interface Wait {
+  months: number;
+  /** The same purchase, paid in full once the money is there. */
+  scenario: PurchaseScenario;
+  /** Interest it avoids. */
+  saves: number;
+}
+
 /**
- * How much further ahead (or behind, if negative) financing leaves you than
- * paying in full. Borrowing wins when investments return more than it costs.
+ * Saving up first, when that beats buying now: it skips interest, or the money
+ * wouldn't be there yet. Homes are left out, since few people save up for one.
  */
-export function compareWithPayingUpfront(
-  scenario: PurchaseScenario,
+export function getWait(
+  scenario: Scenario,
+  left: number,
   input: Omit<SimulationInput, "scenarios">,
-): number {
-  const finalWorth = (option: Scenario) =>
-    simulate({ ...input, scenarios: [option] }).values[input.months];
-  return finalWorth(scenario) - finalWorth({ ...scenario, loan: undefined });
+): Wait | null {
+  if (scenario.kind !== "purchase") return null;
+  const months = getMonthsToSave(scenario.price, left);
+  if (months === null || months > LONGEST_WAIT) return null;
+  if (months <= getStart(scenario, input.thisMonth)) return null;
+  const { interest } = getCost(scenario);
+  const isWorthIt = scenario.loan
+    ? interest > 0.5
+    : simulate({ ...input, scenarios: [scenario] }).shortfall !== null;
+  if (!isWorthIt) return null;
+  return {
+    months,
+    saves: interest,
+    scenario: { ...scenario, loan: undefined, startMonth: addMonths(input.thisMonth, months) },
+  };
+}
+
+/** The one figure that matters most about what is switched on. */
+export interface Answer {
+  label: string;
+  amount: number;
+  detail: string;
+  isShort: boolean;
+}
+
+export function getAnswer(scenarios: Scenario[], left: number, monthlyChange: number): Answer {
+  const active = scenarios.filter((scenario) => !scenario.isOff);
+  const bought = active.flatMap((scenario) => (scenario.kind === "purchase" ? [getCost(scenario)] : []));
+  const once = active.reduce(
+    (sum, scenario) =>
+      scenario.kind === "cash" && scenario.repeats !== "monthly" ? sum + scenario.amount : sum,
+    0,
+  );
+  const total = bought.reduce((sum, cost) => sum + cost.total, 0) - Math.min(0, once);
+  if (total > 0) {
+    const interest = bought.reduce((sum, cost) => sum + cost.interest, 0);
+    return {
+      label: "Total cost",
+      amount: total,
+      detail:
+        interest > 0.5
+          ? `${formatWholeMoney(interest)} more than buying outright`
+          : describeInLeftover(total, left) || "Nothing added for interest",
+      isShort: false,
+    };
+  }
+  const then = left + monthlyChange;
+  const isShort = then < -0.5;
+  return {
+    label: isShort ? "You’d be short each month" : "You’d have left each month",
+    amount: Math.abs(then),
+    detail:
+      Math.abs(monthlyChange) < 0.5
+        ? "The same as now"
+        : `${formatWholeMoney(Math.abs(monthlyChange))} ${monthlyChange < 0 ? "less" : "more"} than now`,
+    isShort,
+  };
 }
 
 // ---------------------------------------------------------------------------
