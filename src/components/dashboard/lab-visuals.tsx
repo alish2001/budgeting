@@ -12,17 +12,28 @@ import type { Scenario } from "@/types/budget";
 
 export const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
-// One for each of COLOR_SLOTS, all easy to tell apart. Leaves out red and green,
-// which mean behind and ahead here.
-const PALETTE_ORDER: Record<DesignLanguage, number[]> = {
-  delight: [0, 3, 4, 6, 7, 2],
-  cyberpunk: [1, 3, 4, 6, 5, 8],
+// The palette's colours in the order of the rainbow, so any two neighbours mix
+// cleanly. Leaves out its red and green, which mean behind and ahead here.
+const RAMP: Record<DesignLanguage, number[]> = {
+  delight: [2, 4, 0, 6, 7, 3],
+  cyberpunk: [6, 1, 4, 5, 8, 3],
 };
 
-/** A scenario keeps one colour everywhere: its row, its timeline, your month. */
-export function getScenarioColor(slot: number, designLanguage: DesignLanguage): string {
-  const order = PALETTE_ORDER[designLanguage];
-  return getCategoryColorByIndex(order[slot % order.length], designLanguage);
+/** A tint's colour, as #rrggbb. A scenario keeps the same one everywhere. */
+export function getTintColor(tint: number, designLanguage: DesignLanguage): string {
+  const ramp = RAMP[designLanguage];
+  const place = Math.min(1, Math.max(0, tint)) * (ramp.length - 1);
+  const low = Math.min(ramp.length - 2, Math.floor(place));
+  const channels = (index: number) =>
+    getCategoryColorByIndex(ramp[index], designLanguage)
+      .slice(1)
+      .match(/../g)!
+      .map((pair) => parseInt(pair, 16));
+  const next = channels(low + 1);
+  const mixed = channels(low).map((channel, index) =>
+    Math.round(channel + (next[index] - channel) * (place - low)),
+  );
+  return `#${mixed.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
 export function getScenarioIcon(scenario: Scenario) {

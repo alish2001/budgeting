@@ -8,7 +8,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { BigAmount, BigText, Chips, Dial, widthInEms } from "@/components/dashboard/lab-flow-inputs";
 import { PayPaths } from "@/components/dashboard/lab-paths";
 import { roomyMax } from "@/components/dashboard/lab-fields";
-import { EASE_OUT, getScenarioColor, Verdict } from "@/components/dashboard/lab-visuals";
+import { EASE_OUT, getTintColor, Verdict } from "@/components/dashboard/lab-visuals";
 import { Money } from "@/components/dashboard/money";
 import { lengthOptions } from "@/components/dashboard/scenario-editor";
 import { Segmented } from "@/components/dashboard/segmented";
@@ -24,7 +24,7 @@ import {
   type ScenarioTemplate,
   type SimulationInput,
 } from "@/lib/lab";
-import { pickColorSlot } from "@/lib/lab-colors";
+import { getTint, type Description } from "@/lib/lab-colors";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { useVisibleArea } from "@/lib/use-visible-area";
 import { cn, formatPercent, formatWholeMoney } from "@/lib/utils";
@@ -50,6 +50,36 @@ function getSteps(template: ScenarioTemplate, draft: Scenario): Step[] {
 
 function getAmount(scenario: Scenario): number {
   return scenario.kind === "cash" ? Math.abs(scenario.amount) : scenario.price;
+}
+
+/** What has been said about it so far. Suggestions left alone say nothing. */
+function describeForTint(draft: Scenario, initial: Scenario): Description {
+  const details: string[] = [];
+  if (draft.kind !== "cash" && initial.kind !== "cash") {
+    const { loan } = draft;
+    if (Boolean(loan) !== Boolean(initial.loan)) details.push(loan ? "financed" : "in full");
+    if (loan && loan.annualRate !== initial.loan?.annualRate) details.push(`rate ${loan.annualRate}`);
+    if (loan && loan.months !== initial.loan?.months) details.push(`months ${loan.months}`);
+    if (draft.monthlySavings !== initial.monthlySavings) details.push(`rent ${draft.monthlySavings}`);
+    if (draft.monthlyCosts !== initial.monthlyCosts) details.push(`costs ${draft.monthlyCosts}`);
+  }
+  if (draft.startMonth !== initial.startMonth) details.push(draft.startMonth);
+  return {
+    name: draft.label === initial.label ? "" : draft.label,
+    amount: getAmount(draft) === getAmount(initial) ? 0 : getAmount(draft),
+    details,
+  };
+}
+
+/** From 0, nothing said yet, to 1, the whole picture. */
+function getCertainty(step: Step, index: number, count: number, draft: Scenario, initial: Scenario) {
+  const typed =
+    step === "name"
+      ? 1 - 0.82 ** draft.label.trim().length
+      : step === "amount" && getAmount(draft) !== getAmount(initial)
+        ? 1 - 0.6 ** String(getAmount(draft)).length
+        : 0;
+  return Math.min(1, (index + typed) / (count - 1));
 }
 
 const NAME_IDEAS: Partial<Record<ScenarioTemplate, string[]>> = {
@@ -111,8 +141,8 @@ export interface LabFlowProps {
   template: ScenarioTemplate;
   /** A starting point, with the usual figures filled in. */
   initial: Scenario;
-  /** Colours that other scenarios already have. */
-  takenSlots: number[];
+  /** Tints that other scenarios already have. */
+  takenTints: number[];
   /** What was tapped. The screen grows out of it. */
   origin: Box;
   assumptions: Omit<SimulationInput, "scenarios">;
@@ -129,7 +159,7 @@ export interface LabFlowProps {
 export function LabFlow({
   template,
   initial,
-  takenSlots,
+  takenTints,
   origin,
   assumptions,
   income,
@@ -171,7 +201,7 @@ export function LabFlow({
     if (isLeaving) return;
     let landed: Box | null = null;
     flushSync(() => {
-      landed = onSave({ ...draft, colorSlot });
+      landed = onSave({ ...draft, tint });
     });
     setLeavingTo(landed ?? origin);
   };
@@ -190,15 +220,10 @@ export function LabFlow({
   }, [step]);
 
   const purchase = draft.kind === "cash" ? null : draft;
-  // The name and amount decide the colour. Until one is typed, it keeps the
-  // colour the idea had.
-  const isTyped =
-    draft.label.trim() !== initial.label.trim() || getAmount(draft) !== getAmount(initial);
-  const colorSlot = isTyped
-    ? pickColorSlot(draft.label, getAmount(draft), takenSlots)
-    : (initial.colorSlot ?? 0);
+  const tint = getTint(initial.tint ?? 0, describeForTint(draft, initial), takenTints);
+  const certainty = getCertainty(step, index, steps.length, draft, initial);
   const { designLanguage } = useDesignLanguage();
-  const accent = getScenarioColor(colorSlot, designLanguage);
+  const accent = getTintColor(tint, designLanguage);
   const color = "var(--lab-color)";
   const { months, thisMonth } = assumptions;
   const bend = useMemo(() => {
@@ -265,6 +290,7 @@ export function LabFlow({
               animate={{ opacity: isLeaving ? 0 : 1 }}
               transition={{ duration: 0.14 }}
             >
+              <Glow certainty={certainty} />
               <motion.div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-y-0 left-1/2 w-screen -translate-x-1/2"
@@ -272,7 +298,7 @@ export function LabFlow({
                 animate={FIELD[step]}
                 transition={{ duration: 0.6, ease: EASE_OUT }}
               >
-                <SimulationField bend={bend} color={accent} className="size-full" />
+                <SimulationField bend={bend} color={accent} certainty={certainty} className="size-full" />
               </motion.div>
               <header className="relative flex h-11 shrink-0 items-center gap-3">
                 <IconButton
@@ -430,6 +456,29 @@ const STEP_VARIANTS = {
     transition: { duration: 0.16 },
   }),
 };
+
+/** Light behind the figure: wide and faint at first, then closer and brighter. */
+function Glow({ certainty }: { certainty: number }) {
+  return (
+    <motion.div
+      aria-hidden="true"
+      className="pointer-events-none absolute left-1/2 top-[42%] size-[min(150vw,64rem)] rounded-full"
+      style={{
+        x: "-50%",
+        y: "-50%",
+        background:
+          "radial-gradient(closest-side, color-mix(in oklab, var(--lab-color) 60%, transparent), color-mix(in oklab, var(--lab-color) 18%, transparent) 45%, transparent)",
+      }}
+      initial={false}
+      animate={{
+        scale: 1.7 - certainty * 0.9,
+        // One bright breath as it arrives, then it rests
+        opacity: certainty === 1 ? [0.36, 0.75, 0.42] : 0.1 + certainty * 0.28,
+      }}
+      transition={{ duration: certainty === 1 ? 1.4 : 0.7, ease: EASE_OUT }}
+    />
+  );
+}
 
 function IconButton({
   label,

@@ -6,7 +6,7 @@ import { decodeBudget, encodeBudget } from "@/lib/budget-serialization";
 import {
   addMonths, compareWithPayingUpfront, createScenario, fromSemiAnnualRate, getAmortization, monthsBetween, simulate, summarizeLoan,
 } from "@/lib/lab";
-import { COLOR_SLOTS, nextColorSlot, pickColorSlot } from "@/lib/lab-colors";
+import { avoidTints, getTint } from "@/lib/lab-colors";
 import { isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
 import type { CashScenario, PurchaseScenario, Scenario } from "@/types/budget";
 
@@ -221,23 +221,39 @@ describe("the plan’s own debts", () => {
   });
 });
 
-describe("colours", () => {
-  test("follow the name and amount, and avoid ones in use", () => {
-    expect(pickColorSlot(" Eight Sleep", 4500)).toBe(pickColorSlot("eight sleep", 4500));
-    const typed = Array.from("Eight Sleep", (_, end) => pickColorSlot("Eight Sleep".slice(0, end + 1), 0));
-    expect(new Set(typed).size).toBeGreaterThan(3);
-    for (let price = 0; price < 500; price += 1) {
-      const slot = pickColorSlot("Trip", price);
-      expect(slot >= 0 && slot < COLOR_SLOTS).toBe(true);
+describe("tints", () => {
+  const typed = (name: string) =>
+    Array.from({ length: name.length + 1 }, (_, end) => getTint(0.6, { name: name.slice(0, end) }));
+  const moves = (tints: number[]) => tints.slice(1).map((tint, index) => Math.abs(tint - tints[index]));
+
+  test("close in: each thing said moves them by less", () => {
+    for (const name of ["Eight Sleep", "Laptop", "Bigger apartment"]) {
+      const steps = moves(typed(name));
+      expect(Math.max(...steps.slice(0, 3))).toBeGreaterThan(0.1);
+      steps.forEach((step, index) => expect(step).toBeLessThanOrEqual(0.42 * 0.74 ** index + 1e-9));
     }
-    const slot = pickColorSlot("Trip", 3000);
-    expect(pickColorSlot("Trip", 3000, [slot])).not.toBe(slot);
-    const all = Array.from({ length: COLOR_SLOTS }, (_, index) => index);
-    expect(nextColorSlot(2, all)).toBe(2);
+    const priced = ["4", "45", "450", "4500"].map((amount) =>
+      getTint(0.6, { name: "Trip", amount: Number(amount) }),
+    );
+    for (const move of moves(priced)) expect(move).toBeLessThan(0.07);
+    const before = getTint(0.6, { name: "Trip", amount: 4500 });
+    const after = getTint(0.6, { name: "Trip", amount: 4500, details: ["financed"] });
+    expect(Math.abs(after - before)).toBeLessThanOrEqual(0.03);
+  });
+
+  test("are the same for the same words, stay on the ramp and avoid ones in use", () => {
+    expect(getTint(0.6, { name: " Eight Sleep" })).toBe(getTint(0.6, { name: "eight sleep" }));
+    const taken = [0.2, 0.4, 0.6, 0.95];
+    for (let amount = 1; amount < 500; amount += 1) {
+      const tint = getTint(0.6, { name: "Trip", amount }, taken);
+      expect(tint >= 0 && tint <= 1).toBe(true);
+      for (const used of taken) expect(Math.abs(tint - used)).toBeGreaterThan(0.069);
+    }
+    expect(avoidTints(0.5, Array.from({ length: 40 }, (_, index) => index / 39))).toBeLessThanOrEqual(1);
   });
 
   test("are kept when valid", () => {
-    const slots = [{ ...cash(), colorSlot: 3 }, { ...cash(), colorSlot: 99 }];
-    expect(normalizeScenarios(slots)?.map(({ colorSlot }) => colorSlot)).toEqual([3, undefined]);
+    const scenarios = [{ ...cash(), tint: 0.3 }, { ...cash(), tint: 9 }];
+    expect(normalizeScenarios(scenarios)?.map(({ tint }) => tint)).toEqual([0.3, undefined]);
   });
 });

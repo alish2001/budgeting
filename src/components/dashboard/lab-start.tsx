@@ -3,9 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowRight, Car, House, Repeat, ShoppingBag, TrendingDown } from "lucide-react";
-import { EASE_OUT, getScenarioColor, Verdict } from "@/components/dashboard/lab-visuals";
+import { EASE_OUT, getTintColor, Verdict } from "@/components/dashboard/lab-visuals";
 import { Money } from "@/components/dashboard/money";
 import { getBend, SimulationField } from "@/components/dashboard/simulation-field";
+import { getStartTint } from "@/lib/lab-colors";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { addMonths, createScenario, simulate, type ScenarioTemplate, type SimulationInput } from "@/lib/lab";
 import type { Scenario } from "@/types/budget";
@@ -54,7 +55,7 @@ export function LabStart({
   const [index, setIndex] = useState(0);
   const [hasChosen, setHasChosen] = useState(false);
   const ideasRef = useRef<HTMLDivElement>(null);
-  const color = getScenarioColor(index, designLanguage);
+  const color = getTintColor(getStartTint(index), designLanguage);
 
   // One pass through the ideas, then back to the first, where it rests.
   const [shown, setShown] = useState(0);
@@ -111,6 +112,7 @@ export function LabStart({
       <div className="relative flex-1 pb-[clamp(2rem,14svh,12rem)]">
         <SimulationField
           bend={bend}
+          certainty={0.7}
           color={color}
           className="absolute inset-y-0 left-1/2 h-full w-screen -translate-x-1/2 text-foreground"
         />

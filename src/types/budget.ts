@@ -142,8 +142,8 @@ interface ScenarioBase {
   startMonth: string;
   /** Kept in the list but left out of the result. */
   isOff?: boolean;
-  /** Which of Lab's colours it has, settled when it was made. */
-  colorSlot?: number;
+  /** Its colour, from 0 to 1 along Lab's ramp, settled when it was made. */
+  tint?: number;
 }
 
 /** Money that comes or goes: a pay cut, a bonus, a new monthly cost. */

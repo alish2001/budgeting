@@ -10,7 +10,7 @@ import type { Box, LabFlowProps } from "@/components/dashboard/lab-flow";
 import { LabStart, TEMPLATES } from "@/components/dashboard/lab-start";
 import {
   EASE_OUT,
-  getScenarioColor,
+  getTintColor,
   getScenarioIcon,
   MonthBar,
   OpportunityCost,
@@ -36,7 +36,7 @@ import { useBudget } from "@/lib/budget-context";
 import { createId, getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
 import { getDebtProjection, getDebts } from "@/lib/debt";
 import { isSamplePlan } from "@/lib/sample-plan";
-import { COLOR_SLOTS, nextColorSlot } from "@/lib/lab-colors";
+import { avoidTints, getStartTint } from "@/lib/lab-colors";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import {
   addMonths,
@@ -93,11 +93,11 @@ interface Editing {
 }
 
 /** Ones made before colours were kept go by their place in the list. */
-function slotOf(scenario: Scenario, index: number): number {
-  return scenario.colorSlot ?? index % COLOR_SLOTS;
+function tintOf(scenario: Scenario, index: number): number {
+  return scenario.tint ?? getStartTint(index);
 }
 
-type PendingFlow = Pick<LabFlowProps, "template" | "origin" | "takenSlots" | "initial">;
+type PendingFlow = Pick<LabFlowProps, "template" | "origin" | "takenTints" | "initial">;
 
 /** Scrolls so a new row can be seen, with as much of the result above it as fits. */
 function bringIntoView(id: string): Box | null {
@@ -178,7 +178,7 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
 
   const add = (template: ScenarioTemplate, origin: Box) => {
     setEditing(null);
-    const takenSlots = saved.map(slotOf);
+    const takenTints = saved.map(tintOf);
     const scenario = createScenario(template, {
       id: createId(),
       startMonth: addMonths(thisMonth, 1),
@@ -186,9 +186,9 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
       rent,
     });
     const idea = TEMPLATES.findIndex(({ id }) => id === template);
-    const initial = { ...scenario, colorSlot: nextColorSlot(idea, takenSlots) };
+    const initial = { ...scenario, tint: avoidTints(getStartTint(idea), takenTints) };
     // Now, while the tap still counts: a phone only opens its keyboard then
-    flushSync(() => setFlow({ template, origin, takenSlots, initial }));
+    flushSync(() => setFlow({ template, origin, takenTints, initial }));
   };
 
   const focusRow = (id: string | undefined) => {
@@ -265,7 +265,7 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
   const leftThen = leftNow + (hasOpened ? result.monthlyChange : 0);
   const colorOf = (id: string) => {
     const index = saved.findIndex((scenario) => scenario.id === id);
-    return getScenarioColor(slotOf(saved[index], index), designLanguage);
+    return getTintColor(tintOf(saved[index], index), designLanguage);
   };
   const shares = active
     .filter(({ id }) => result.monthlyShares[id])

@@ -17,7 +17,6 @@ import { createId, repairCategoryTree } from "@/lib/budget-plan";
 import { isRegionCode } from "@/lib/canada-tax";
 import { syncPay } from "@/lib/pay";
 import { MAX_ANNUAL_RATE } from "@/lib/projection";
-import { COLOR_SLOTS } from "@/lib/lab-colors";
 
 // ---------------------------------------------------------------------------
 // Normalization of untrusted data: storage, share codes, backup files
@@ -53,8 +52,8 @@ function normalizeScenario(raw: unknown): Scenario | null {
     label: normalizeLabel(raw.label) || "Untitled",
     startMonth: raw.startMonth,
     ...(raw.isOff === true ? { isOff: true } : {}),
-    ...(typeof raw.colorSlot === "number" && raw.colorSlot >= 0 && raw.colorSlot < COLOR_SLOTS
-      ? { colorSlot: Math.floor(raw.colorSlot) }
+    ...(typeof raw.tint === "number" && raw.tint >= 0 && raw.tint <= 1
+      ? { tint: raw.tint }
       : {}),
   };
 

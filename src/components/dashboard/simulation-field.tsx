@@ -40,23 +40,26 @@ function toRgb(hex: string): Rgb {
 export function SimulationField({
   bend: { gap, split },
   color,
+  certainty = 1,
   className,
 }: {
   bend: Bend;
   /** As #rrggbb, so it can blend into the next one. */
   color: string;
+  /** From 0, when anything could happen, to 1, when the paths have closed in. */
+  certainty?: number;
   className?: string;
 }) {
   const reduceMotion = useReducedMotion();
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const goal = useRef({ gap, split, color });
+  const goal = useRef({ gap, split, color, certainty });
   // Lets a still picture redraw when what it shows changes
   const redraw = useRef<() => void>(() => {});
 
   useEffect(() => {
-    goal.current = { gap, split, color };
+    goal.current = { gap, split, color, certainty };
     redraw.current();
-  }, [gap, split, color]);
+  }, [gap, split, color, certainty]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -68,14 +71,21 @@ export function SimulationField({
     let frame = 0;
     let isVisible = true;
     let last = performance.now();
-    const now = { gap: reduceMotion ? goal.current.gap : 0, split: goal.current.split, rgb: toRgb(goal.current.color) };
+    const now = {
+      gap: reduceMotion ? goal.current.gap : 0,
+      split: goal.current.split,
+      certainty: goal.current.certainty,
+      rgb: toRgb(goal.current.color),
+    };
 
     const planAt = (x: number) => height * (0.86 - 0.42 * x ** 1.7);
     const pathAt = (x: number, blend: number, time: number) => {
       const past = Math.max(0, (x - now.split) / (1 - now.split));
       const spread = 1 - Math.abs(blend * 2 - 1);
-      const sway = reduceMotion ? 0 : Math.sin(time / 1600 + x * 5 + blend * 9) * spread * past * 7;
-      return planAt(x) - blend * now.gap * height * REACH * past ** 1.35 + sway;
+      const sway = reduceMotion ? 0 : Math.sin(time / 1600 + x * 5 + blend * 9) * spread * past * (7 + (1 - now.certainty) * 12);
+      // Strays fan out to both sides while there is little to go on
+      const stray = Math.sin(blend * STRANDS * 2.4) * (1 - now.certainty) ** 1.4 * past ** 1.2;
+      return planAt(x) - blend * now.gap * height * REACH * past ** 1.35 + sway + (spread > 0 ? stray * height * 0.34 : 0);
     };
     const trace = (blend: number, time: number) => {
       context.beginPath();
@@ -109,10 +119,13 @@ export function SimulationField({
       context.setLineDash([]);
 
       context.strokeStyle = color;
-      context.globalAlpha = 0.18;
-      context.lineWidth = 12;
+      // The glow gathers around the line as it gets surer
       trace(1, time);
-      context.stroke();
+      for (const [lineWidth, alpha] of [[44, 0.07], [22, 0.12], [11, 0.2]]) {
+        context.lineWidth = lineWidth * (1.5 - now.certainty * 0.5);
+        context.globalAlpha = alpha * (0.35 + now.certainty * 0.65);
+        context.stroke();
+      }
       context.globalAlpha = 1;
       context.lineWidth = 3;
       context.stroke();
@@ -136,13 +149,14 @@ export function SimulationField({
       last = time;
       now.gap += (goal.current.gap - now.gap) * pull;
       now.split += (goal.current.split - now.split) * pull;
+      now.certainty += (goal.current.certainty - now.certainty) * pull * 0.6;
       const target = toRgb(goal.current.color);
       now.rgb = now.rgb.map((channel, index) => channel + (target[index] - channel) * pull) as Rgb;
       draw(time);
       frame = requestAnimationFrame(tick);
     };
     const still = () => {
-      Object.assign(now, { gap: goal.current.gap, split: goal.current.split, rgb: toRgb(goal.current.color) });
+      Object.assign(now, { gap: goal.current.gap, split: goal.current.split, certainty: goal.current.certainty, rgb: toRgb(goal.current.color) });
       draw(0);
     };
     const run = () => {
