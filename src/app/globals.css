@@ -312,6 +312,33 @@ html.dark[data-design-language="delight"] {
     line-height: 1;
   }
 
+  /* A letter of the Lab headline. While it scrambles, another is drawn over it. */
+  .decode-slot {
+    position: relative;
+    display: inline-block;
+    vertical-align: top;
+  }
+
+  .decode-slot[data-glyph] {
+    -webkit-text-fill-color: transparent;
+  }
+
+  .decode-slot[data-glyph]::after {
+    content: attr(data-glyph);
+    position: absolute;
+    top: 0;
+    left: 50%;
+    translate: -50% 0;
+    -webkit-text-fill-color: color-mix(in oklab, currentColor 55%, transparent);
+  }
+
+  .decode-slot[data-glyph=""]::after {
+    inset: 0.32em 0.05em 0.16em;
+    translate: none;
+    background: conic-gradient(currentColor 25%, transparent 0 50%, currentColor 0 75%, transparent 0) 0 0 / 0.11em 0.11em;
+    opacity: 0.6;
+  }
+
   .delight-grid-background {
     position: relative;
     isolation: isolate;
