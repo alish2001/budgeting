@@ -363,6 +363,7 @@ The application uses a dedicated context for UI design language selection:
 - **Imported ids are the source’s own**, prefixed (`lunchmoney:123`), so importing again updates and never duplicates. What was corrected here (names, kinds, rates, payments, sorting) wins over the import; balances, amounts and dates follow it.
 - **The Lunch Money key lives in the open dialog only.** Never store, log or put it in a URL. Lunch Money’s API allows calls from the browser (CORS), so it needs no server of ours. Only ever send GET requests.
 - **A debt without a payment** (`isBalanceOnly`) shows among Debts only: not in its category, and not in share links.
+- **One purchase, two sources**: `findTwins` pairs a bank file’s row with an app’s by amount, then shop name and date (up to 3 days apart), whichever came first. Prefixed ids are how it tells an app’s purchases from the rest.
 - Purchases with an imported `category` wait in “To sort” by category instead of by shop.
 - **Transactions never go into a share link.** `BudgetStoreState.spending` is stored apart from the plan (`oversight-spending-v1`) and in backups, not in links or saved plans. Change it only through `updateSpending`, so undo works. About 150 characters each in localStorage.
 - Purchases point at a plan item or category by id, with names kept beside them because opening a saved plan creates new ids. Read them through `createResolver`.

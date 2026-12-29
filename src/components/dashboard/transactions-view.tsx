@@ -2,13 +2,19 @@
 
 import { useId, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, FileUp, Trash2 } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Download, FileUp, Landmark, Trash2 } from "lucide-react";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { FIELD_CLASS } from "@/components/dashboard/form-fields";
 import { Reveal } from "@/components/dashboard/ledger-row";
 import { Money } from "@/components/dashboard/money";
 import { QuickEntry } from "@/components/dashboard/quick-entry";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { localToday } from "@/lib/bank-csv";
 import { useBudget } from "@/lib/budget-context";
 import {
@@ -82,7 +88,7 @@ export function SpendingSoFar() {
 export function TransactionsView() {
   const month = useTransactionsMonth();
   const { state, spending, updateSpending } = useBudget();
-  const { openBank } = useDetailDialogs();
+  const { openBank, openLunchMoney } = useDetailDialogs();
   const { designLanguage } = useDesignLanguage();
   const summary = useMemo(() => summarizeMonth(state, spending, month), [state, spending, month]);
   const { planned, spent, groups, unsorted, notSpending, byDay } = summary;
@@ -169,13 +175,13 @@ export function TransactionsView() {
         />
       )}
 
-      <AddPurchase month={month} onImport={openBank} />
+      <AddPurchase month={month} onImportBank={openBank} onImportLunchMoney={openLunchMoney} />
 
       {inMonth.length === 0 && (
         <p className="hatched mt-8 rounded-2xl border border-border px-6 py-14 text-center text-sm text-muted-foreground">
           <span className="rounded bg-background px-2 py-1 box-decoration-clone">
-            Nothing for {monthName(month)} yet. Download a CSV from your bank and import it, or type
-            a purchase above.
+            Nothing for {monthName(month)} yet. Import from your bank or Lunch Money, or type a
+            purchase above.
           </span>
         </p>
       )}
@@ -362,7 +368,13 @@ function SpentChart({
   );
 }
 
-function AddPurchase({ month, onImport }: { month: string; onImport: () => void }) {
+interface AddPurchaseProps {
+  month: string;
+  onImportBank: () => void;
+  onImportLunchMoney: () => void;
+}
+
+function AddPurchase({ month, onImportBank, onImportLunchMoney }: AddPurchaseProps) {
   const { state, spending, updateSpending } = useBudget();
   const today = localToday();
   const defaultDate = today.startsWith(month) ? today : `${month}-01`;
@@ -397,13 +409,21 @@ function AddPurchase({ month, onImport }: { month: string; onImport: () => void 
           className="h-10 w-34 shrink-0 rounded-lg bg-transparent px-2 text-base text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-sm pointer-coarse:h-12"
         />
       </div>
-      <Button
-        variant="outline"
-        className="h-12 rounded-xl bg-card px-4 pointer-coarse:h-14"
-        onClick={onImport}
-      >
-        <FileUp /> Import from your bank
-      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline" className="h-12 rounded-xl bg-card px-4 pointer-coarse:h-14">
+            <Download /> Import <ChevronDown className="text-muted-foreground" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-52">
+          <DropdownMenuItem className="pointer-coarse:h-11" onSelect={onImportBank}>
+            <FileUp className="size-4" /> Bank CSV file
+          </DropdownMenuItem>
+          <DropdownMenuItem className="pointer-coarse:h-11" onSelect={onImportLunchMoney}>
+            <Landmark className="size-4" /> Lunch Money
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }

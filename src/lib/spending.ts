@@ -244,6 +244,50 @@ export interface ImportResult {
   duplicates: number;
 }
 
+/** Imported from an app, whose ids carry a prefix. Rows from files and typed ones get a plain id. */
+const isFromApp = ({ id }: Transaction) => id.includes(":");
+
+/** Banks and apps can date the same purchase a few days apart. */
+const MAX_DAYS_APART = 3;
+const dayNumber = (date: string) => Date.parse(date) / 86_400_000;
+
+function isSameShop(a: string, b: string): boolean {
+  const words = new Set(merchantKey(a).split(" ").filter((word) => word.length > 2));
+  return merchantKey(b).split(" ").some((word) => words.has(word));
+}
+
+/**
+ * Pairs rows with the same purchases from another source, where the shop's name
+ * and the date may differ. Each purchase is used once, so two coffees stay two.
+ */
+function findTwins(rows: BankRow[], known: Transaction[]): Map<BankRow, Transaction> {
+  const byAmount = new Map<number, Transaction[]>();
+  for (const transaction of known) {
+    const cents = toCents(transaction.amount);
+    const list = byAmount.get(cents);
+    if (list) list.push(transaction);
+    else byAmount.set(cents, [transaction]);
+  }
+  const twins = new Map<BankRow, Transaction>();
+  const passes: ((row: BankRow, other: Transaction) => boolean)[] = [
+    (row, other) => row.date === other.date && isSameShop(row.label, other.label),
+    (row, other) => row.date === other.date,
+    (row, other) =>
+      Math.abs(dayNumber(row.date) - dayNumber(other.date)) <= MAX_DAYS_APART &&
+      isSameShop(row.label, other.label),
+  ];
+  // The surest matches first, for every row, so a loose one can't take their place.
+  for (const isTwin of passes) {
+    for (const row of rows) {
+      if (twins.has(row)) continue;
+      const list = byAmount.get(toCents(row.amount)) ?? [];
+      const index = list.findIndex((other) => isTwin(row, other));
+      if (index !== -1) twins.set(row, list.splice(index, 1)[0]);
+    }
+  }
+  return twins;
+}
+
 function chooseTarget(plan: BudgetPlan, log: SpendingLog, row: BankRow): string | undefined {
   const rule = log.rules[merchantKey(row.label)];
   if (rule) return rule;
@@ -262,14 +306,20 @@ export function addRows(
   const keyOf = (row: BankRow) => `${row.date}|${row.amount}|${row.label}`;
   const existing = new Map<string, number>();
   for (const transaction of log.transactions) {
-    existing.set(keyOf(transaction), (existing.get(keyOf(transaction)) ?? 0) + 1);
+    if (!isFromApp(transaction)) existing.set(keyOf(transaction), (existing.get(keyOf(transaction)) ?? 0) + 1);
   }
+
+  const twins = allowRepeats ? null : findTwins(rows, log.transactions.filter(isFromApp));
 
   let names = log.names;
   let duplicates = 0;
   const added: Transaction[] = [];
   for (const row of rows) {
     // Two coffees on one day are both real; only as many as are here already are repeats.
+    if (twins?.has(row)) {
+      duplicates += 1;
+      continue;
+    }
     const seen = existing.get(keyOf(row)) ?? 0;
     if (seen > 0 && !allowRepeats) {
       existing.set(keyOf(row), seen - 1);
@@ -309,19 +359,18 @@ export function syncTransactions(
   >,
 ): SpendingLog {
   const resolve = createResolver(plan, log);
-  const byId = new Map<string, Transaction>();
-  // The same purchase may be here already, from a bank file with another name for it.
-  const bySum = new Map<string, Transaction[]>();
-  const sumKey = ({ date, amount }: Pick<Transaction, "date" | "amount">) => `${date}|${toCents(amount)}`;
-  for (const transaction of log.transactions) {
-    if (transaction.id.startsWith(transactionPrefix)) byId.set(transaction.id, transaction);
-    else bySum.set(sumKey(transaction), [...(bySum.get(sumKey(transaction)) ?? []), transaction]);
-  }
+  const isOurs = ({ id }: Transaction) => id.startsWith(transactionPrefix);
+  const byId = new Map(log.transactions.filter(isOurs).map((entry) => [entry.id, entry]));
+  // The same purchase may be here already, from a bank file or typed in.
+  const twins = findTwins(
+    rows.filter(({ id }) => !byId.has(id)),
+    log.transactions.filter((entry) => !isOurs(entry)),
+  );
 
   let names = log.names;
   const replaced = new Set<string>();
   const synced = rows.map((row): Transaction => {
-    const known = byId.get(row.id) ?? bySum.get(sumKey(row))?.shift();
+    const known = byId.get(row.id) ?? twins.get(row);
     if (known) replaced.add(known.id);
     const category = row.category?.join(" › ");
     const isMoved = known?.category !== undefined && known.category !== category;

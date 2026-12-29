@@ -340,6 +340,30 @@ describe("importing it", () => {
     expect(mergeSpending(next, renamed).transactions).toHaveLength(9);
   });
 
+  test("a bank file after Lunch Money adds only what’s missing, even with later dates", async () => {
+    const data = await load();
+    const { log } = applyImport(plan, EMPTY_SPENDING, data, everything(data));
+    const rows = [
+      { date: "2026-12-05", label: "LOBLAWS #1029 TORONTO", amount: 80 },
+      { date: "2026-12-06", label: "VCA CANADA 114", amount: 200 },
+      // The same amount at another shop a day later is another purchase.
+      { date: "2026-12-07", label: "SOMETHING ELSE", amount: 200 },
+      // So is a second one like it, and one from long after.
+      { date: "2026-12-19", label: "NOODLES 12", amount: 30 },
+      { date: "2026-12-19", label: "NOODLES 12", amount: 30 },
+      { date: "2026-12-28", label: "PET VALU", amount: 45 },
+    ];
+    const result = addRows(log, plan, rows);
+    expect(result.duplicates).toBe(3);
+    expect(result.added.map(({ label }) => label)).toEqual(["SOMETHING ELSE", "NOODLES 12", "PET VALU"]);
+    expect(addRows(result.log, plan, rows).added).toHaveLength(0);
+    // Typed in by hand, it was meant.
+    expect(addRows(log, plan, [rows[0]], { allowRepeats: true }).added).toHaveLength(1);
+    // And the other way around, Lunch Money takes over the bank's rows.
+    const bankFirst = addRows(EMPTY_SPENDING, plan, rows.slice(0, 2)).log;
+    expect(applyImport(plan, bankFirst, data, everything(data)).log.transactions).toHaveLength(8);
+  });
+
   test("one undo takes back the accounts and the purchases", async () => {
     const data = await load();
     const start = createHistory({ currentPlan: plan, savedBudgets: [], revision: 0, spending: EMPTY_SPENDING });

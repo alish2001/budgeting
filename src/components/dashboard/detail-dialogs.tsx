@@ -12,6 +12,8 @@ export interface DetailDialogs {
   openDebt: (itemId?: string) => void;
   /** Bring in transactions from a bank's CSV file. */
   openBank: () => void;
+  /** Bring in accounts and transactions from Lunch Money. */
+  openLunchMoney: () => void;
   /** Add something you own. With an id, change it; with `UNLISTED`, sort out the rest. */
   openAsset: (assetId?: string) => void;
 }

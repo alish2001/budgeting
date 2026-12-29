@@ -142,6 +142,29 @@ test("a second import updates what’s there, and leaves out what was left out",
   await expect(page.getByRole("button", { name: /Edit debt Amex Cobalt/ })).toHaveCount(1);
 });
 
+test("from Transactions, a bank file doesn’t count the same purchases again", async ({ page }) => {
+  await serveLunchMoney(page);
+  await openOwnPlan(page);
+  await page.goto("/?view=transactions&month=2026-12");
+  const openMenu = () => page.getByRole("button", { name: "Import", exact: true }).click();
+  await openMenu();
+  await page.getByRole("menuitem", { name: "Lunch Money" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("API key").fill(KEY);
+  await page.keyboard.press("Enter");
+  await dialog.getByRole("button", { name: "Import" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await openMenu();
+  await page.getByRole("menuitem", { name: "Bank CSV file" }).click();
+  const csv = "12/14/2026,LOBLAWS #1029 TORONTO,62.40,,900.00\n12/16/2026,NEW SHOP,10.00,,890.00";
+  await page
+    .getByLabel("Bank CSV files")
+    .setInputFiles({ name: "bank.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+  await expect(dialog).toContainText("1 already here, so left out.");
+  await expect(dialog.getByRole("button", { name: "Import 1" })).toBeEnabled();
+});
+
 test("closing it part way stops it and forgets the key", async ({ page }) => {
   await serveLunchMoney(page, 400);
   await openOwnPlan(page);
