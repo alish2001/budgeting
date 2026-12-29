@@ -322,21 +322,6 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
             </div>
           </div>
 
-              {waits.map(({ scenario, wait }) => (
-                <div key={scenario.id} className="mt-6">
-                  <h3 className="mb-3 font-medium">{nameOf(scenario)}: now or later?</h3>
-                  <WaysToBuy
-                    now={scenario}
-                    wait={wait}
-                    isWaiting={false}
-                    leftNow={leftNow}
-                    shortBy={result.shortfall?.amount ?? 0}
-                    thisMonth={thisMonth}
-                    color={colorOf(scenario.id)}
-                    onChoose={saveScenario}
-                  />
-                </div>
-              ))}
           <p className="mt-8 text-sm tabular-nums text-muted-foreground">
             Net worth in {monthName(addMonths(thisMonth, index))}:{" "}
             <span className="font-medium text-foreground">{formatWholeMoney(values[index])}</span>
@@ -441,6 +426,21 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
             </DropdownMenu>
           </section>
 
+          {waits.map(({ scenario, wait }) => (
+            <section key={scenario.id}>
+              <h3 className="mb-3 font-medium">{nameOf(scenario)}: now or later?</h3>
+              <WaysToBuy
+                now={scenario}
+                wait={wait}
+                isWaiting={false}
+                leftNow={leftNow}
+                shortBy={result.shortfall?.amount ?? 0}
+                thisMonth={thisMonth}
+                color={colorOf(scenario.id)}
+                onChoose={saveScenario}
+              />
+            </section>
+          ))}
           <section className="border-t border-border pt-5 text-sm sm:text-base">
             <MonthBar
               income={income}
