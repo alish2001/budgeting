@@ -373,6 +373,7 @@ The application uses a dedicated context for UI design language selection:
 - **A lens** (`lib/lens.ts`, Explore spending) is a file an AI writes from the instructions in `lens-prompt.ts`. It describes each shop once, in a `path` from broad to narrow plus a tag per angle. Zooming and regrouping only re-add the same purchases, so every level has the same total; never ask an AI to re-sort on zoom. Change the prompt and `parseLens` together.
 - A lens is stored by itself (`oversight-lens-v1`), not in the plan, transactions, links or backups. Shop names must never reach the URL, because analytics sees it.
 - Bubbles are laid out once, all the way down, and looked at through a camera (`View` in `lens-layout.ts`): scrolling, pinching and dragging move it, and a bubble opens as it fills the view. Whatever fills the view is where you are, which `lens-view.tsx` keeps in `history.state`, so the browser’s back button works.
+- **Explore’s categories share Plan’s building blocks** (`COLUMNS_CLASS`, `Figures`, `IconTile`), so a change to Plan’s lines shows up there too. Clicking a line goes into it; it never folds.
 - `useMorph`, which moves the streams, writes to the DOM on every frame. Node ids leave out the angle, so a shop travels when it’s regrouped.
 - Private settings (`currentNetWorth`, `assets`, `annualReturn`, `annualInflation`, `keepUnplanned`, `showTargets`) are never serialized into links.
 

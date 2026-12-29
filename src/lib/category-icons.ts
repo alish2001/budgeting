@@ -24,7 +24,7 @@ const ICONS = {
   tech: ["Tech", /\b(tech|computer|laptop|software|electronics|gadget|ai\b)/],
   subscriptions: ["Subscriptions", /\b(subscri|membership|recurring)/],
   bills: ["Bills", /\b(bills?\b|tax(es)?\b|fees?\b|expenses?\b)/],
-  health: ["Health", /\b(health|medical|doctor|wellness|therapy)/],
+  health: ["Health", /\b(health|medical|doctor|dent(al|ist)|eyes?\b|physio|wellness|therapy)/],
   medicine: ["Medicine", /\b(medicine|medication|pharmacy|prescription|vitamin|supplement)/],
   fitness: ["Fitness", /\b(fitness|gym|sports?\b|workout|exercise)/],
   care: ["Personal care", /\b(personal care|self.?care|beauty|hair|skin|grooming|cosmetic)/],

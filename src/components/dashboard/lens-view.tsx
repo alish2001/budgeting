@@ -220,7 +220,8 @@ function LensLoader({ error, onText, onFile, onSample, onBack, onRestore }: Lens
           <h3 className="font-medium">1. Ask Claude to sort your purchases</h3>
           <p className="mt-1 text-sm text-muted-foreground">
             Paste these instructions into Claude Code, or any AI that can see your transactions. That
-            AI reads them; Oversight doesn’t send anything.
+            AI reads them; Oversight doesn’t send anything. What you import under Transactions stays
+            there and doesn’t show up here.
           </p>
           <Button variant="outline" className="mt-3 pointer-coarse:h-11" onClick={copyPrompt}>
             {copied === "yes" ? <CopyCheck /> : <Copy />}

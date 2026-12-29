@@ -1,36 +1,79 @@
 "use client";
 
+import { useMemo } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { CategoryGlyph, IconTile } from "@/components/dashboard/category-icon";
+import {
+  CARD_CLASS,
+  COLUMNS_CLASS,
+  Figures,
+  GUTTER_CLASS,
+  ICON_CLASS,
+} from "@/components/dashboard/plan-section";
+import { Reveal } from "@/components/dashboard/reveal";
+import { guessCategoryIcon } from "@/lib/category-icons";
 import { getCategoryPalette, getGradientEnd } from "@/lib/design-language";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { formatLensDate, type LensNode } from "@/lib/lens";
-import { cn, formatMoney } from "@/lib/utils";
+import { cn, formatMoney, formatPercent } from "@/lib/utils";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 const SPRING = { type: "spring", stiffness: 300, damping: 34 } as const;
 
+/** As in the plan: how far a box is set in, and the padding that keeps its figures in line. */
+const NESTED = [
+  { inset: 6, end: 13 },
+  { inset: 5, end: 7 },
+  { inset: 3, end: 3 },
+];
+
 interface SharedProps {
   /** Levels still to break into below this one. */
   detail: number;
+  /** What every share and bar on the page is measured against. */
+  scale: { whole: number; longest: number };
   onOpen: (node: LensNode) => void;
 }
 
 /**
- * Like the plan's sections: one column, largest first at every level. More
- * detail opens each category into the ones inside it.
+ * Looks like the plan: one column of cards, largest first at every level, the
+ * same columns on every line. More detail opens each category into its parts.
  */
-export function LensCategories({ focus, detail, onOpen }: SharedProps & { focus: LensNode }) {
+export function LensCategories({
+  focus,
+  detail,
+  onOpen,
+}: Pick<SharedProps, "detail" | "onOpen"> & { focus: LensNode }) {
+  const scale = useMemo(
+    () => ({
+      whole: focus.total,
+      longest: Math.max(...focus.children.map((node) => node.total), 1),
+    }),
+    [focus],
+  );
+  // Inside a single shop there's nothing left to give a card of its own.
+  const isList = !focus.children.some(isGroup);
   return (
-    <ul className="flex max-w-3xl flex-col gap-3">
+    <ul
+      className={cn(
+        "flex flex-col",
+        isList ? cn(CARD_CLASS, "divide-y divide-border/60") : "gap-3",
+      )}
+    >
       <AnimatePresence initial={false}>
         {focus.children.map((node) => (
-          <Fold key={node.id} className="overflow-hidden rounded-xl border border-border bg-card">
-            <Branch node={node} whole={focus.total} detail={detail - 1} level={0} onOpen={onOpen} />
+          <Fold key={node.id} className={isList ? undefined : CARD_CLASS}>
+            <Branch node={node} scale={scale} detail={detail - 1} depth={0} onOpen={onOpen} />
           </Fold>
         ))}
       </AnimatePresence>
     </ul>
   );
+}
+
+/** A kind of spending, rather than a shop or a single visit. */
+function isGroup({ id, children }: LensNode): boolean {
+  return children.length > 0 && !id.startsWith("m:");
 }
 
 function useColor(node: LensNode): string {
@@ -45,9 +88,9 @@ function Fold({ children, className }: { children: React.ReactNode; className?: 
   return (
     <motion.li
       initial={{ height: 0, opacity: 0, overflow: "hidden" }}
-      animate={{ height: "auto", opacity: 1 }}
+      animate={{ height: "auto", opacity: 1, transitionEnd: { overflow: "clip" } }}
       exit={{ height: 0, opacity: 0, overflow: "hidden" }}
-      transition={{ duration: reduceMotion ? 0 : 0.28, ease: EASE }}
+      transition={{ duration: reduceMotion ? 0 : 0.22, ease: EASE }}
       className={className}
     >
       {children}
@@ -55,87 +98,99 @@ function Fold({ children, className }: { children: React.ReactNode; className?: 
   );
 }
 
-function Branch({ node, whole, detail, level, onOpen }: SharedProps & { node: LensNode; whole: number; level: number }) {
+function Branch({ node, scale, detail, depth, onOpen }: SharedProps & { node: LensNode; depth: number }) {
   const color = useColor(node);
+  const isHeading = isGroup(node);
   const isOpen = detail > 0 && node.children.length > 0;
-  const isGroup = node.children.length > 0 && !node.id.startsWith("m:");
-  const share = Math.min(1, Math.max(0, node.total / (whole || 1)));
+  const nested = isHeading && depth > 0 ? NESTED[Math.min(depth, NESTED.length) - 1] : null;
 
-  return (
+  const content = (
     <>
       <button
         type="button"
         onClick={() => onOpen(node)}
         className={cn(
-          "flex w-full items-center gap-3 px-4 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          level === 0 ? "min-h-14" : "min-h-10 text-sm pointer-coarse:min-h-11",
+          "relative w-full text-left outline-none transition-[background-color] duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          GUTTER_CLASS,
+          COLUMNS_CLASS,
+          isHeading
+            ? "bg-[color-mix(in_oklab,var(--tint)_var(--band),transparent)] hover:bg-[color-mix(in_oklab,var(--tint)_22%,transparent)]"
+            : "min-h-10 text-sm hover:bg-muted/60 pointer-coarse:min-h-11",
+          isHeading && (depth === 0 ? "min-h-13" : "min-h-11"),
         )}
+        style={{ "--tint": color, "--band": depth === 0 ? "10%" : "7%" } as React.CSSProperties}
       >
-        {level === 0 && (
-          <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+        {isHeading && (
+          <IconTile color={color} className={ICON_CLASS}>
+            <CategoryGlyph id={guessCategoryIcon(node.label)} />
+          </IconTile>
         )}
-        <span
-          className={cn(
-            "min-w-0 truncate",
-            level === 0 ? "text-lg font-semibold tracking-tight" : isGroup ? "font-semibold" : "text-muted-foreground",
-          )}
-        >
-          {node.label}
-        </span>
-        {node.isGuess && !isGroup && <GuessMark />}
-        {!isGroup && (
-          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-            {describeVisits(node)}
+        <span className="flex min-w-0 items-center gap-2">
+          <span
+            className={cn(
+              "truncate",
+              isHeading && "font-semibold",
+              isHeading && (depth === 0 ? "text-base tracking-tight" : "text-sm"),
+            )}
+          >
+            {node.label}
           </span>
-        )}
-        <span aria-hidden="true" className="ml-auto h-1.5 w-28 shrink-0 overflow-hidden rounded-full bg-[var(--track)]/50 max-sm:hidden">
-          <motion.span
-            className="block h-full w-full rounded-full"
-            style={{
-              background: `linear-gradient(90deg, ${color}, ${getGradientEnd(color)})`,
-              originX: 0,
-              opacity: isGroup ? 1 : 0.55,
-            }}
-            initial={{ scaleX: 0 }}
-            animate={{ scaleX: share }}
-            transition={SPRING}
-          />
-        </span>
-        <span
-          className={cn(
-            "shrink-0 text-right tabular-nums sm:w-24",
-            "max-sm:ml-auto",
-            level === 0 ? "text-lg font-semibold tracking-tight" : isGroup && "font-semibold",
+          {!isHeading && node.isGuess && <GuessMark />}
+          {!isHeading && (
+            <span
+              className={cn(
+                "shrink-0 text-xs tabular-nums text-muted-foreground",
+                // On a phone the name needs the room more.
+                node.isGuess && "max-sm:hidden",
+              )}
+            >
+              {describeVisits(node)}
+            </span>
           )}
-        >
-          {formatMoney(node.total)}
         </span>
+        <Figures
+          isHeading={isHeading}
+          bar={node.total / scale.longest}
+          color={isHeading ? `linear-gradient(90deg, ${color}, ${getGradientEnd(color)})` : color}
+          percent={formatPercent((Math.max(node.total, 0) / (scale.whole || 1)) * 100)}
+        >
+          <span className={cn(isHeading && "font-semibold", isHeading && (depth === 0 ? "text-base tracking-tight" : "text-sm"))}>
+            {formatMoney(node.total)}
+          </span>
+        </Figures>
       </button>
       <AnimatePresence initial={false}>
         {isOpen && (
-          <motion.div
-            key="parts"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.28, ease: EASE }}
-            className="overflow-hidden"
-          >
-            {/* The line runs from a category down past everything in it. */}
+          <Reveal key="parts">
             <ul
-              className={cn("border-l", level === 0 ? "mb-3 ml-[1.28rem]" : "mb-1.5 ml-4")}
-              style={{ borderColor: `color-mix(in oklab, ${color} 55%, transparent)` }}
+              className={cn(
+                "divide-y divide-border/60",
+                // A shop's visits, set in from its name.
+                !isHeading && "border-t border-border/60 text-muted-foreground [--gutter:4.25rem] pointer-fine:[--gutter:5rem]",
+              )}
             >
               {node.children.map((child) => (
                 <li key={child.id}>
-                  <Branch node={child} whole={node.total} detail={detail - 1} level={level + 1} onOpen={onOpen} />
+                  <Branch node={child} scale={scale} detail={detail - 1} depth={depth + 1} onOpen={onOpen} />
                 </li>
               ))}
             </ul>
-          </motion.div>
+          </Reveal>
         )}
       </AnimatePresence>
     </>
+  );
+
+  if (!nested) return content;
+  return (
+    <div className="py-2">
+      <div
+        className="ml-3 overflow-clip rounded-xl border border-border bg-card sm:ml-(--gutter)"
+        style={{ marginRight: nested.inset, "--end": `${nested.end}px` } as React.CSSProperties}
+      >
+        {content}
+      </div>
+    </div>
   );
 }
 
