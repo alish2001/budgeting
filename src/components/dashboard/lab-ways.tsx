@@ -4,7 +4,7 @@ import { useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import NumberFlow from "@number-flow/react";
 import { EASE_OUT } from "@/components/dashboard/lab-visuals";
-import { Reveal } from "@/components/dashboard/ledger-row";
+import { Reveal } from "@/components/dashboard/reveal";
 import { Slider } from "@/components/ui/slider";
 import { getCost, getMonthsToSave, getSmallestShare, getStart, monthName, monthsBetween, saveUpFor, summarizeLoan, type Voice, type Wait, VOICES } from "@/lib/lab";
 import { cn, formatWholeMoney } from "@/lib/utils";

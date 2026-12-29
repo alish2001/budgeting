@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { AnimatePresence } from "framer-motion";
 import { ChevronDown, Trash2 } from "lucide-react";
 import { AmountSlider, MonthField, NumberField, SelectField, TextField } from "@/components/dashboard/lab-fields";
-import { Reveal } from "@/components/dashboard/ledger-row";
+import { Reveal } from "@/components/dashboard/reveal";
 import { Segmented } from "@/components/dashboard/segmented";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
