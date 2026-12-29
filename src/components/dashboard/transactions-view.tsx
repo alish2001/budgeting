@@ -2,11 +2,7 @@
 
 import { useId, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-<<<<<<< HEAD
-import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Download, FileUp, Landmark, Trash2 } from "lucide-react";
-=======
-import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, FileUp, Trash2, ZoomIn } from "lucide-react";
->>>>>>> origin/claude/project-thread-huss5a
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Download, FileUp, Landmark, Trash2, ZoomIn } from "lucide-react";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { FIELD_CLASS } from "@/components/dashboard/form-fields";
 import { Reveal } from "@/components/dashboard/reveal";
