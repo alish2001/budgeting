@@ -114,7 +114,7 @@ export function WorthChart({ points, moments, index, onIndex, onGrab }: WorthCha
         onGrab();
         onIndex(Math.round(Math.min(points.length - 1, Math.max(0, index + step))));
       }}
-      className="relative h-[42svh] min-h-52 w-full cursor-ew-resize touch-pan-y select-none outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="relative h-[42svh] min-h-52 [@media(max-height:500px)]:min-h-44 w-full cursor-ew-resize touch-pan-y select-none outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       {drawing && point && (
         <svg width={width} height={height} className="absolute inset-0" aria-hidden>

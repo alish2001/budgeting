@@ -139,15 +139,15 @@ export function Rewind({ source, today, isSample }: RewindProps) {
   return (
     <main className="pb-24">
       <section aria-label="Net worth over time">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-end justify-between gap-x-6 gap-y-3 px-5 pb-4 pt-6 sm:px-8 sm:pt-10">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-end justify-between gap-x-6 gap-y-3 px-5 pb-4 pt-6 sm:px-8 sm:pt-10 [@media(max-height:500px)]:pb-2 [@media(max-height:500px)]:pt-0">
           <div className="min-w-0">
             <h1 className="text-sm text-muted-foreground">
               Net worth, {point ? (isToday ? "today" : monthOf(point.on)) : "loading"}
             </h1>
-            <p className="mt-1 font-serif text-[clamp(2.5rem,9vw,5.5rem)] leading-none tracking-tight tabular-nums">
+            <p className="mt-1 font-serif text-[clamp(2.5rem,9vw,5.5rem)] [@media(max-height:500px)]:text-[2.75rem] leading-none tracking-tight tabular-nums">
               {point ? formatWholeMoney(point.total) : "\u00a0"}
             </p>
-            <p className="mt-3 min-h-5 text-sm text-muted-foreground tabular-nums">
+            <p className="mt-3 [@media(max-height:500px)]:mt-1 min-h-5 text-sm text-muted-foreground tabular-nums">
               {point && first && (index > 0
                 ? `${point.total >= first.total ? "Up" : "Down"} ${formatWholeMoney(Math.abs(point.total - first.total))} since ${monthOf(first.on)}`
                 : "Where it starts")}

@@ -124,6 +124,9 @@ export interface BudgetStoreState {
 // Actions
 // ---------------------------------------------------------------------------
 
+/** What a category looks like. An undefined icon goes back to following the name. */
+export type CategoryLook = Partial<Pick<BudgetCategory, "icon" | "colorToken">>;
+
 type BudgetAction =
   | { type: "HYDRATE"; storeState: BudgetStoreState }
   | { type: "ADD_INCOME_ITEM"; item: IncomeItem }
@@ -145,6 +148,7 @@ type BudgetAction =
   | { type: "UPDATE_CATEGORY_TARGET"; categoryId: string; targetPercentage: number }
   | { type: "SET_CATEGORY_TARGETS"; targets: Record<string, number>; coalesceKey?: string }
   | { type: "SET_CATEGORY_KIND"; categoryId: string; kind: CategoryKind }
+  | { type: "UPDATE_CATEGORY_LOOK"; categoryId: string; look: CategoryLook }
   | { type: "UPDATE_SETTINGS"; settings: Partial<BudgetPlanSettings>; coalesceKey?: string }
   | {
       type: "DELETE_CATEGORY";
@@ -617,6 +621,14 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
           category.id === action.categoryId
             ? { ...category, kind: action.kind }
             : category,
+        ),
+      }));
+
+    case "UPDATE_CATEGORY_LOOK":
+      return withPlan(state, (plan) => ({
+        ...plan,
+        categories: plan.categories.map((category) =>
+          category.id === action.categoryId ? { ...category, ...action.look } : category,
         ),
       }));
 
@@ -1197,6 +1209,7 @@ interface BudgetContextType {
   updateCategoryTarget: (categoryId: string, targetPercentage: number) => void;
   setCategoryTargets: (targets: Record<string, number>, coalesceKey?: string) => void;
   setCategoryKind: (categoryId: string, kind: CategoryKind) => void;
+  updateCategoryLook: (categoryId: string, look: CategoryLook) => void;
   updateSettings: (settings: Partial<BudgetPlanSettings>, coalesceKey?: string) => void;
 
   // budget items
@@ -1643,6 +1656,10 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     dispatch({ type: "SET_CATEGORY_KIND", categoryId, kind });
   }, []);
 
+  const updateCategoryLook = useCallback((categoryId: string, look: CategoryLook) => {
+    dispatch({ type: "UPDATE_CATEGORY_LOOK", categoryId, look });
+  }, []);
+
   const updateSettings = useCallback(
     (settings: Partial<BudgetPlanSettings>, coalesceKey?: string) => {
       dispatch({ type: "UPDATE_SETTINGS", settings, coalesceKey });
@@ -1880,6 +1897,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         updateCategoryTarget,
         setCategoryTargets,
         setCategoryKind,
+        updateCategoryLook,
         updateSettings,
         undo,
         redo,

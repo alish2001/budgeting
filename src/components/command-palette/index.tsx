@@ -6,6 +6,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as VisuallyHidden from "@radix-ui/react-visually-hidden";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "next-themes";
+import { useRouter } from "next/navigation";
 import {
   Plus,
   Pencil,
@@ -31,12 +32,14 @@ import {
   Inbox,
   Signpost,
   Landmark,
-  PiggyBank,
+  Gem,
   Receipt,
+  History,
 } from "lucide-react";
 import type { BudgetLineItem, IncomeItem } from "@/types/budget";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { useBudget } from "@/lib/budget-context";
+import { HAS_BACKEND } from "@/lib/has-backend";
 import {
   getCategoriesInTreeOrder,
   getCategoryPathLabel,
@@ -87,6 +90,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
   const [search, setSearch] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const { theme, setTheme } = useTheme();
+  const router = useRouter();
   const { designLanguage, setDesignLanguage } = useDesignLanguage();
   const {
     state,
@@ -274,6 +278,10 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           closePalette();
           openSamplePlan();
           break;
+        case "rewind":
+          closePalette();
+          router.push("/rewind");
+          break;
         case "toggle-theme":
           setTheme(theme === "dark" ? "light" : "dark");
           closePalette();
@@ -290,7 +298,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           break;
       }
     },
-    [theme, setTheme, closePalette, setDesignLanguage, onOpen, openPay, openDebt, openAsset, openBank, onStartTour, openSamplePlan],
+    [theme, setTheme, closePalette, setDesignLanguage, onOpen, openPay, openDebt, openAsset, openBank, onStartTour, openSamplePlan, router],
   );
 
   const handleClearConfirm = useCallback(() => {
@@ -566,7 +574,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                           <span className="flex-1">Add salary before tax…</span>
                         </Command.Item>
                         <Command.Item value="Add Asset" keywords={["net worth", "own", "tfsa", "rrsp", "investments", "savings", "house", "car"]} onSelect={() => handleSelect("add-asset")} className={itemClass}>
-                          <PiggyBank className="size-4" />
+                          <Gem className="size-4" />
                           <span className="flex-1">Add asset…</span>
                         </Command.Item>
                         <Command.Item value="Add Debt" keywords={["loan", "mortgage", "credit card", "owe"]} onSelect={() => handleSelect("add-debt")} className={itemClass}>
@@ -701,6 +709,10 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                         <Command.Item value="Open a Sample Plan" keywords={["demo", "example"]} onSelect={() => handleSelect("sample")} className={itemClass}>
                           <Sparkles className="size-4" />
                           <span className="flex-1">Open a Sample Plan</span>
+                        </Command.Item>
+                        <Command.Item value="Rewind Net Worth" keywords={["history", "past", "database"]} onSelect={() => handleSelect("rewind")} className={itemClass}>
+                          <History className="size-4" />
+                          <span className="flex-1">{HAS_BACKEND ? "Rewind Net Worth" : "Rewind Made-up Net Worth"}</span>
                         </Command.Item>
                       </Command.Group>
 
