@@ -798,7 +798,11 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
     case "CLEAR_ALL":
       return {
         ...state,
-        currentPlan: createDefaultPlan(),
+        currentPlan: {
+          ...createDefaultPlan(),
+          // Net worth assumptions outlive the plan; target display belongs to its categories.
+          settings: { ...state.currentPlan.settings, showTargets: undefined },
+        },
         revision: state.revision + 1,
       };
 

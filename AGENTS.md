@@ -616,6 +616,7 @@ import { Money } from "./money";  // ❌ Don't use relative imports
 ## 🔍 Testing Strategy
 
 - **Unit**: `bun test src`
+- **On GitHub**: `.github/workflows/tests.yml` runs lint, unit, build and E2E on every pull request and on `main`
 - **E2E**: `bun run build && bun run test:e2e` (Playwright, `tests/e2e/`). Screenshot specs rewrite `tests/e2e/__screenshots__`.
 
 ## 📚 Additional Resources

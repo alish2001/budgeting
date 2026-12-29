@@ -103,6 +103,23 @@ test.describe("trust", () => {
     await expect(headline(page)).toHaveText("$2,000");
   });
 
+  test("clearing the plan keeps net worth settings", async ({ page }) => {
+    const openFuture = () => page.getByRole("radio", { name: "Future", exact: true }).first().click();
+    await openFuture();
+    const netWorth = page.getByLabel(/net worth today/i);
+    await netWorth.fill("40000");
+    await netWorth.press("Enter");
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: /clear plan/i }).click();
+    // An empty plan has no forecast, so start the next one.
+    await page.getByRole("radio", { name: "Plan", exact: true }).first().click();
+    const savings = page.getByLabel("Add to Savings");
+    await savings.fill("Fund 500");
+    await savings.press("Enter");
+    await openFuture();
+    await expect(netWorth).toHaveValue(/40,?000/);
+  });
+
   test("a downloaded backup restores the plan", async ({ page }) => {
     await page.getByRole("button", { name: "More", exact: true }).click();
     const download = page.waitForEvent("download");
