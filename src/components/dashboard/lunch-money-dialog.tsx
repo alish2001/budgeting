@@ -5,6 +5,7 @@ import NumberFlow from "@number-flow/react";
 import { Check, ExternalLink, LoaderCircle } from "lucide-react";
 import { SelectField, SHEET_CLASS, TextField } from "@/components/dashboard/form-fields";
 import { Money } from "@/components/dashboard/money";
+import { Segmented } from "@/components/dashboard/segmented";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -23,14 +24,26 @@ import {
 import { ASSET_KINDS, getUnlisted } from "@/lib/assets";
 import { localToday } from "@/lib/bank-csv";
 import { useBudget } from "@/lib/budget-context";
+import { useDesignLanguage } from "@/lib/design-language-context";
 import {
   LunchMoneyError,
   readLunchMoney,
   type LunchMoneyFailure,
   type LunchMoneyProgress,
 } from "@/lib/lunch-money";
+import { parseAmount } from "@/lib/money-input";
+import {
+  draftPlan,
+  getUsualArrangement,
+  headingFor,
+  INCOME_HEADING,
+  type Arrangement,
+  type DraftRow,
+  type PlanDraft,
+} from "@/lib/plan-draft";
 import { openTransactions, setDashboardView } from "@/lib/url-state";
 import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
+import type { BudgetPlan } from "@/types/budget";
 
 const KEYS_PAGE = "https://my.lunchmoney.app/developers";
 
@@ -124,9 +137,9 @@ function LunchMoneyImport({ onClose }: { onClose: () => void }) {
       <DialogHeader className="text-left">
         <DialogTitle>Import from Lunch Money</DialogTitle>
         <DialogDescription className="group-data-[keyboard=open]/dialog:sr-only">
-          {stage.name === "key" && "Your balances become assets and debts, and your transactions come along."}
+          {stage.name === "key" && "Brings in your balances, your transactions, and a plan made from what you usually spend."}
           {stage.name === "reading" && "Reading only. Nothing changes in Lunch Money."}
-          {stage.name === "review" && "Untick anything you’d rather leave out."}
+          {stage.name === "review" && "Untick anything you’d rather leave out. Nothing changes until you import."}
         </DialogDescription>
       </DialogHeader>
       {stage.name === "key" && (
@@ -232,7 +245,11 @@ const plural = (count: number, noun: string) =>
 
 function Review({ data, onClose }: { data: ImportedData; onClose: () => void }) {
   const { state, spending, updateSpending } = useBudget();
-  const base = getImportBase(state);
+  const { designLanguage } = useDesignLanguage();
+  const [step, setStep] = useState<"accounts" | "plan">("accounts");
+  // A blank plan standing in for the sample has to stay the same one between renders.
+  const [base] = useState(() => getImportBase(state));
+
   const accounts = useMemo(
     () =>
       data.accounts
@@ -249,38 +266,140 @@ function Review({ data, onClose }: { data: ImportedData; onClose: () => void }) 
   const [withTransactions, setWithTransactions] = useState(data.transactions.length > 0);
   const [replacesUnlisted, setReplacesUnlisted] = useState(true);
 
-  const unlisted = getUnlisted(base);
-  const picked = accounts.filter(({ id }) => chosen.has(id));
-  const owned = picked.filter(({ side }) => side === "own");
-  const owed = picked.filter(({ side }) => side === "owe");
-  const isNothing = picked.length === 0 && !withTransactions;
+  const draft = useMemo(() => draftPlan(base, data), [base, data]);
+  const [arrangement, setArrangement] = useState(() => getUsualArrangement(draft));
+  const [planned, setPlanned] = useState<ReadonlySet<string>>(() => {
+    // Once most of it is in the plan, the rest was probably left out on purpose.
+    if (draft.planned >= draft.rows.length) return new Set();
+    const hasIncome = base.incomeItems.some(({ amount }) => amount > 0);
+    return new Set(draft.rows.filter(({ isIncome }) => !(isIncome && hasIncome)).map(({ key }) => key));
+  });
+  const [amounts, setAmounts] = useState<Record<string, string>>({});
 
-  const toggle = (id: string) =>
-    setChosen((current) => {
-      const next = new Set(current);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
+  const picked = accounts.filter(({ id }) => chosen.has(id));
+  const items = draft.rows
+    .filter(({ key }) => planned.has(key))
+    .map((row) => ({ ...row, amount: parseAmount(amounts[row.key] ?? String(row.amount)) }));
+  const readable = items.filter((row): row is DraftRow => row.amount !== null);
+  const isNothing = picked.length === 0 && !withTransactions && items.length === 0;
 
   const submit = () => {
-    const { plan, log } = applyImport(state, spending, data, {
+    const { plan, log } = applyImport(base, spending, data, {
       accountIds: chosen,
       withTransactions,
       replacesUnlisted,
+      draft: { rows: readable, arrangement, designLanguage },
     });
     const parts = [
       picked.length > 0 && plural(picked.length, "account"),
       withTransactions && plural(data.transactions.length, "transaction"),
-    ].filter(Boolean);
-    updateSpending(log, `Imported ${parts.join(" and ")}`, { announce: true, plan });
+      readable.length > 0 && plural(readable.length, "plan item"),
+    ].filter((part) => part !== false);
+    updateSpending(log, `Imported ${new Intl.ListFormat("en-US").format(parts)}`, { announce: true, plan });
     onClose();
     const latest = data.transactions.reduce((last, { date }) => (date > last ? date : last), "");
-    if (withTransactions && latest) openTransactions(latest.slice(0, 7));
+    if (withTransactions && latest && readable.length === 0) openTransactions(latest.slice(0, 7));
     else setDashboardView("plan");
   };
 
+  const hasPlanStep = draft.rows.length > 0;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+      {step === "accounts" ? (
+        <AccountsStep
+          data={data}
+          base={base}
+          isSampleReplaced={base !== state}
+          accounts={accounts}
+          chosen={chosen}
+          onToggle={(id) => setChosen((current) => toggled(current, id))}
+          withTransactions={withTransactions}
+          onWithTransactionsChange={setWithTransactions}
+          replacesUnlisted={replacesUnlisted}
+          onReplacesUnlistedChange={setReplacesUnlisted}
+        />
+      ) : (
+        <PlanStep
+          draft={draft}
+          arrangement={arrangement}
+          onArrangementChange={setArrangement}
+          planned={planned}
+          onToggle={(key) => setPlanned((current) => toggled(current, key))}
+          amounts={amounts}
+          onAmountChange={(key, amount) => setAmounts((current) => ({ ...current, [key]: amount }))}
+          items={readable}
+        />
+      )}
+      <div className="flex justify-end gap-2">
+        {step === "plan" ? (
+          <Button variant="ghost" className="pointer-coarse:h-11" onClick={() => setStep("accounts")}>
+            Back
+          </Button>
+        ) : (
+          <Button variant="ghost" className="pointer-coarse:h-11" onClick={onClose}>
+            Cancel
+          </Button>
+        )}
+        {step === "accounts" && hasPlanStep ? (
+          <Button className="pointer-coarse:h-11" onClick={() => setStep("plan")}>
+            Next: your plan
+          </Button>
+        ) : (
+          <Button
+            className="pointer-coarse:h-11"
+            disabled={isNothing || readable.length < items.length}
+            onClick={submit}
+          >
+            Import
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function toggled(current: ReadonlySet<string>, id: string): ReadonlySet<string> {
+  const next = new Set(current);
+  if (!next.delete(id)) next.add(id);
+  return next;
+}
+
+const LIST_CLASS = "-mx-2 max-h-[min(20rem,40dvh)] overflow-y-auto overscroll-contain px-2";
+const LIST_HEADING_CLASS =
+  "flex justify-between gap-4 border-b border-border pb-2 text-sm font-semibold";
+
+interface AccountsStepProps {
+  data: ImportedData;
+  base: BudgetPlan;
+  isSampleReplaced: boolean;
+  accounts: ImportedAccount[];
+  chosen: ReadonlySet<string>;
+  onToggle: (id: string) => void;
+  withTransactions: boolean;
+  onWithTransactionsChange: (isOn: boolean) => void;
+  replacesUnlisted: boolean;
+  onReplacesUnlistedChange: (isOn: boolean) => void;
+}
+
+function AccountsStep({
+  data,
+  base,
+  isSampleReplaced,
+  accounts,
+  chosen,
+  onToggle,
+  withTransactions,
+  onWithTransactionsChange,
+  replacesUnlisted,
+  onReplacesUnlistedChange,
+}: AccountsStepProps) {
+  const unlisted = getUnlisted(base);
+  const picked = accounts.filter(({ id }) => chosen.has(id));
+  const owned = picked.filter(({ side }) => side === "own");
+  const owed = picked.filter(({ side }) => side === "owe");
+
+  return (
+    <>
       <div>
         <p className="text-sm text-muted-foreground">
           Net worth of these accounts{data.currency && `, in ${data.currency}`}
@@ -298,13 +417,13 @@ function Review({ data, onClose }: { data: ImportedData; onClose: () => void }) 
         )}
       </div>
 
-      <div className="-mx-2 max-h-[min(20rem,40dvh)] overflow-y-auto overscroll-contain px-2">
+      <div className={LIST_CLASS}>
         {(["own", "owe"] as const).map((side) => {
           const list = accounts.filter((account) => account.side === side);
           if (list.length === 0) return null;
           return (
             <section key={side} aria-label={side === "own" ? "What you own" : "What you owe"} className="mb-3">
-              <h3 className="flex justify-between gap-4 border-b border-border pb-2 text-sm font-semibold">
+              <h3 className={LIST_HEADING_CLASS}>
                 {side === "own" ? "Assets" : "Debts"}
                 <span className="tabular-nums">{formatWholeMoney(sumOf(side === "own" ? owned : owed))}</span>
               </h3>
@@ -313,7 +432,7 @@ function Review({ data, onClose }: { data: ImportedData; onClose: () => void }) 
                   <li key={account.id}>
                     <CheckRow
                       isChecked={chosen.has(account.id)}
-                      onChange={() => toggle(account.id)}
+                      onChange={() => onToggle(account.id)}
                       label={account.label}
                       detail={side === "own" ? ASSET_KINDS[account.kind].label : undefined}
                       value={formatMoney(account.value)}
@@ -333,14 +452,14 @@ function Review({ data, onClose }: { data: ImportedData; onClose: () => void }) 
         <CheckRow
           isChecked={withTransactions}
           isDisabled={data.transactions.length === 0}
-          onChange={() => setWithTransactions(!withTransactions)}
+          onChange={() => onWithTransactionsChange(!withTransactions)}
           label={plural(data.transactions.length, "transaction")}
           detail={`Since ${formatDay(data.since)}`}
         />
         {unlisted > 0 && picked.length > 0 && (
           <CheckRow
             isChecked={replacesUnlisted}
-            onChange={() => setReplacesUnlisted(!replacesUnlisted)}
+            onChange={() => onReplacesUnlistedChange(!replacesUnlisted)}
             label={`Part of the ${formatWholeMoney(unlisted)} you entered`}
             detail="So your net worth doesn’t count it twice"
           />
@@ -348,22 +467,137 @@ function Review({ data, onClose }: { data: ImportedData; onClose: () => void }) 
       </div>
 
       <ul className="grid gap-1 text-xs text-muted-foreground empty:hidden">
-        {base !== state && <li>This starts your own plan in place of the sample.</li>}
+        {isSampleReplaced && <li>This starts your own plan in place of the sample.</li>}
         {owed.some((account) => !isInPlan(base, account)) && (
           <li>Lunch Money doesn’t share interest or payments. Open a debt to add them.</li>
         )}
         {data.unpriced.length > 0 && <li>No price for some of {data.unpriced.join(", ")}, so that’s left out.</li>}
       </ul>
+    </>
+  );
+}
 
-      <div className="flex justify-end gap-2">
-        <Button variant="ghost" className="pointer-coarse:h-11" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button className="pointer-coarse:h-11" disabled={isNothing} onClick={submit}>
-          Import
-        </Button>
+const ARRANGEMENTS: { value: Arrangement; label: string }[] = [
+  { value: "groups", label: "Lunch Money groups" },
+  { value: "starters", label: "Needs and wants" },
+];
+
+interface PlanStepProps {
+  draft: PlanDraft;
+  arrangement: Arrangement;
+  onArrangementChange: (arrangement: Arrangement) => void;
+  planned: ReadonlySet<string>;
+  onToggle: (key: string) => void;
+  amounts: Record<string, string>;
+  onAmountChange: (key: string, amount: string) => void;
+  /** The ticked rows, as they'll be added. */
+  items: DraftRow[];
+}
+
+/** What a normal month looks like, ready to become the plan. */
+function PlanStep({
+  draft,
+  arrangement,
+  onArrangementChange,
+  planned,
+  onToggle,
+  amounts,
+  onAmountChange,
+  items,
+}: PlanStepProps) {
+  const total = (rows: DraftRow[]) => rows.reduce((sum, { amount }) => sum + amount, 0);
+  const income = total(items.filter(({ isIncome }) => isIncome));
+  const hasGroups = draft.rows.some(({ path, isIncome }) => !isIncome && path.length > 1);
+
+  const headings = new Map<string, DraftRow[]>();
+  for (const heading of [INCOME_HEADING, ...(arrangement === "starters" ? ["Needs", "Wants", "Savings"] : [])]) {
+    headings.set(heading, []);
+  }
+  for (const row of draft.rows) {
+    const heading = headingFor(row, arrangement);
+    headings.set(heading, [...(headings.get(heading) ?? []), row]);
+  }
+
+  return (
+    <>
+      <div>
+        <p className="text-sm text-muted-foreground">A typical month, to add to your plan</p>
+        <Money
+          whole
+          value={total(items) - income}
+          className="display-number mt-1 block text-5xl font-semibold"
+        />
+        <p className="mt-1 text-sm tabular-nums text-muted-foreground">
+          {income > 0 && `${formatWholeMoney(income)} coming in. `}
+          Averages over {plural(draft.months, "month")}.
+        </p>
       </div>
-    </div>
+
+      {hasGroups && (
+        <Segmented
+          label="Arrange by"
+          options={ARRANGEMENTS}
+          value={arrangement}
+          onChange={onArrangementChange}
+        />
+      )}
+
+      <div className={LIST_CLASS}>
+        {[...headings].map(([heading, rows]) =>
+          rows.length === 0 ? null : (
+            <section key={heading} aria-label={heading} className="mb-3">
+              <h3 className={LIST_HEADING_CLASS}>
+                <span className="min-w-0 truncate">{heading}</span>
+                <span className="pr-3 tabular-nums">
+                  {formatWholeMoney(total(items.filter((item) => headingFor(item, arrangement) === heading)))}
+                </span>
+              </h3>
+              <ul>
+                {rows.map((row) => {
+                  const amount = amounts[row.key] ?? String(row.amount);
+                  return (
+                    <li key={row.key} className="flex items-center gap-3">
+                      <div className="min-w-0 flex-1">
+                        <CheckRow
+                          isChecked={planned.has(row.key)}
+                          onChange={() => onToggle(row.key)}
+                          label={row.label}
+                        />
+                      </div>
+                      <input
+                        aria-label={`${row.label} a month`}
+                        value={amount}
+                        onChange={(event) => onAmountChange(row.key, event.target.value)}
+                        inputMode="decimal"
+                        autoComplete="off"
+                        disabled={!planned.has(row.key)}
+                        aria-invalid={planned.has(row.key) && parseAmount(amount) === null}
+                        className="h-9 w-24 shrink-0 rounded-md border border-transparent bg-transparent px-3 text-right text-base tabular-nums outline-none transition-colors hover:border-input focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-55 aria-invalid:border-negative md:text-sm pointer-coarse:h-11 pointer-coarse:border-input"
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ),
+        )}
+      </div>
+
+      <ul className="grid gap-1 text-xs text-muted-foreground empty:hidden">
+        {draft.planned > 0 && (
+          <li>
+            {draft.planned === 1 ? "1 category is" : `${draft.planned} categories are`} in your plan already and
+            won’t change.
+          </li>
+        )}
+        {draft.uncategorized > 0 && (
+          <li>
+            Another {formatWholeMoney(draft.uncategorized)} a month has no category in Lunch Money, so it isn’t
+            here.
+          </li>
+        )}
+      </ul>
+    </>
   );
 }
 

@@ -17,7 +17,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Pay before tax** (Canada): enter a salary, province and RRSP match; the plan gets take-home pay and counts both RRSP contributions as saving
 - **Debts** (optional): balance, interest and payment give a payoff date and count against net worth
 - **Transactions** (`?view=transactions&month=YYYY-MM`), optional and off the main tabs: import bank CSVs or type purchases, and compare a month with the plan. Never shared
-- **Lunch Money import** (`Cmd/Ctrl+K`): paste an API key to bring in balances as assets and debts, and transactions with their categories. The key is never stored
+- **Lunch Money import** (`Cmd/Ctrl+K`): paste an API key to bring in balances as assets and debts, transactions, and a plan with the same categories and typical amounts. The key is never stored
 - **Assets** (optional): what you own, by type, each growing or losing value at its own rate; with debts they make up net worth
 - **Undo/redo** for every change to the current plan, plus downloadable backups
 - **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server. A Lab simulation can be shared by itself, and opens as a Lab to look around in
@@ -132,6 +132,7 @@ budgeting/
 │   │   ├── spending.ts, bank-csv.ts # Purchases against the plan; reading bank files
 │   │   ├── lunch-money.ts         # Reads Lunch Money’s v2 API into `ImportedData`; knows nothing about plans
 │   │   ├── account-import.ts      # `ImportedData`, what every source produces, and applying it to a plan
+│   │   ├── plan-draft.ts          # A typical month by category, and adding it to the plan
 │   │   ├── assets.ts              # What you own, usual rates by type, and the net worth outlook
 │   │   ├── lab.ts                 # Lab simulation: scenarios on a timeline, what they cost, when to wait, how much to set aside
 │   │   ├── lab-share.ts, share-code.ts # Links to a simulation; packing anything into a link
@@ -360,6 +361,7 @@ The application uses a dedicated context for UI design language selection:
 - `pay`, `debt` and `fromPay` stay on the device: `serializePlan` leaves them out unless `includePrivate` is set, which only saved plans use.
 - **Transactions are secondary.** The app has to make sense without them, so they get a button, not a tab, and Plan mentions them only once there are some.
 - **Imports are decoupled.** A source (`lib/lunch-money.ts`) only produces `ImportedData`; `applyImport` puts that into a plan. A new source or a database slots in there and shouldn’t touch the plan itself.
+- **An import drafts the plan too** (`lib/plan-draft.ts`): the source’s groups become categories and its categories become items, at their average over full months, with every purchase pointed at its own item. It only adds what the plan lacks and never changes an amount already there. Unused starter categories go when the source’s groups are used.
 - **Imported ids are the source’s own**, prefixed (`lunchmoney:123`), so importing again updates and never duplicates. What was corrected here (names, kinds, rates, payments, sorting) wins over the import; balances, amounts and dates follow it.
 - **The Lunch Money key lives in the open dialog only.** Never store, log or put it in a URL. Lunch Money’s API allows calls from the browser (CORS), so it needs no server of ours. Only ever send GET requests.
 - **A debt without a payment** (`isBalanceOnly`) shows among Debts only: not in its category, and not in share links.

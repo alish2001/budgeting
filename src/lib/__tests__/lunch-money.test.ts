@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { applyImport, type ImportedData } from "@/lib/account-import";
 import { getNetWorth } from "@/lib/assets";
+import { draftPlan, getUsualArrangement, headingFor } from "@/lib/plan-draft";
 import { createHistory, historyReducer } from "@/lib/budget-context";
 import { createDefaultPlan, planFromSerialized, serializePlan } from "@/lib/budget-plan";
 import { getDebts } from "@/lib/debt";
@@ -362,6 +363,80 @@ describe("importing it", () => {
     // And the other way around, Lunch Money takes over the bank's rows.
     const bankFirst = addRows(EMPTY_SPENDING, plan, rows.slice(0, 2)).log;
     expect(applyImport(plan, bankFirst, data, everything(data)).log.transactions).toHaveLength(8);
+  });
+
+  describe("a plan from what’s usually spent", () => {
+    const HISTORY = [
+      // Starts part way through September, so averages start in October.
+      purchase(1, "2026-09-20", "Loblaws", 999, { category_id: 11 }),
+      purchase(2, "2026-10-04", "Loblaws", 500, { category_id: 11 }),
+      purchase(3, "2026-11-04", "Loblaws", 700, { category_id: 11 }),
+      // Once in two months still costs something every month.
+      purchase(4, "2026-10-09", "Vet", 240, { category_id: 13 }),
+      purchase(5, "2026-10-15", "Acme", -5000, { category_id: 14 }),
+      purchase(6, "2026-11-15", "Acme", -5000, { category_id: 14 }),
+      purchase(7, "2026-11-16", "To savings", 500, { category_id: 15 }),
+      purchase(8, "2026-11-20", "Mystery", 30),
+      // This month isn’t over. It’s sorted, but not averaged.
+      purchase(9, "2026-12-02", "Noodles", 80, { category_id: 12 }),
+    ];
+    const loadHistory = async () => {
+      serveAccount(HISTORY);
+      return readLunchMoney({
+        key: "secret-key", since: "2026-08-01", until: "2026-12-29",
+        signal: new AbortController().signal, onProgress: () => {},
+      });
+    };
+
+    test("averages whole months, by category", async () => {
+      const draft = draftPlan(createDefaultPlan(), await loadHistory());
+      expect(draft.months).toBe(2);
+      expect(draft.uncategorized).toBe(15);
+      expect(draft.rows.map(({ label, amount, isIncome }) => [label, amount, isIncome])).toEqual([
+        ["Pay", 5000, true],
+        ["Groceries", 600, false],
+        ["Pets", 120, false],
+        ["Restaurants", 0, false],
+      ]);
+      expect(draft.rows.map((row) => headingFor(row, "starters"))).toEqual(["Income", "Needs", "Needs", "Wants"]);
+    });
+
+    test("categories arrive as they were, with every purchase in its own", async () => {
+      const data = await loadHistory();
+      const blank = createDefaultPlan();
+      const draft = draftPlan(blank, data);
+      expect(getUsualArrangement(draft)).toBe("groups");
+      const choices = { ...everything(data), draft: { rows: draft.rows, arrangement: "groups" as const } };
+      const { plan: made, log } = applyImport(blank, EMPTY_SPENDING, data, choices);
+      expect(made.categories.map(({ name }) => name)).toEqual(["Food", "Everything else"]);
+      expect(made.incomeItems.map(({ label, amount }) => [label, amount])).toEqual([["Pay", 5000]]);
+      const labelOf = (target?: string) => made.budgetItems.find(({ id }) => id === target)?.label ?? target;
+      expect(log.transactions.map(({ target }) => labelOf(target))).toEqual([
+        "Groceries", "Groceries", "Groceries", "Pets", NOT_SPENDING, NOT_SPENDING, NOT_SPENDING, undefined, "Restaurants",
+      ]);
+
+      // Again changes nothing and offers nothing.
+      const again = draftPlan(made, data);
+      expect(again.rows).toHaveLength(0);
+      expect(again.planned).toBe(4);
+      expect(applyImport(made, log, data, everything(data)).log.transactions).toEqual(log.transactions);
+    });
+
+    test("fixes an import made before there were categories, and leaves typed amounts alone", async () => {
+      const data = await loadHistory();
+      const first = applyImport(plan, EMPTY_SPENDING, data, everything(data)).log;
+      const log = sortTransaction(first, plan, "lunchmoney:4", idOf("Hobbies"), "category");
+      const draft = draftPlan(plan, data);
+      expect(draft.rows.map(({ label }) => label)).toEqual(["Pay", "Pets"]);
+      const result = applyImport(plan, log, data, {
+        ...everything(data), draft: { rows: draft.rows, arrangement: "starters" },
+      });
+      const pets = result.plan.budgetItems.find(({ label }) => label === "Pets")!;
+      expect(pets.amount).toBe(120);
+      expect(result.log.transactions.find(({ id }) => id === "lunchmoney:4")?.target).toBe(pets.id);
+      expect(result.plan.budgetItems.find(({ label }) => label === "Groceries")?.amount).toBe(520);
+      expect(result.plan.categories.map(({ name }) => name)).toEqual(plan.categories.map(({ name }) => name));
+    });
   });
 
   test("one undo takes back the accounts and the purchases", async () => {

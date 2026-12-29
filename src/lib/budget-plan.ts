@@ -240,7 +240,7 @@ const SAVINGS_NAME =
 const EMERGENCY_SAVINGS_NAME =
   /^\W*emergency\W*$|\bemergency\s+(?:funds?|money|cash|reserves?|cushion|buffer)(?!\w)/i;
 
-function isSavingsName(name: string): boolean {
+export function isSavingsName(name: string): boolean {
   return SAVINGS_NAME.test(name) || EMERGENCY_SAVINGS_NAME.test(name);
 }
 

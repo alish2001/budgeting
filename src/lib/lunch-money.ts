@@ -167,7 +167,7 @@ function readCrypto(manual: Record<string, unknown>[], synced: Record<string, un
 
 interface Category {
   path: string[];
-  isSpending: boolean;
+  kind: ImportedTransaction["kind"];
 }
 
 function readCategories(list: Record<string, unknown>[]): Map<number, Category> {
@@ -176,7 +176,8 @@ function readCategories(list: Record<string, unknown>[]): Map<number, Category> 
     const path = [...parents, text(raw.name)].filter(Boolean);
     known.set(Number(raw.id), {
       path,
-      isSpending: raw.is_income !== true && raw.exclude_from_totals !== true,
+      kind:
+        raw.exclude_from_totals === true ? "excluded" : raw.is_income === true ? "income" : "spending",
     });
     if (Array.isArray(raw.children)) raw.children.filter(isRecord).forEach((child) => add(child, path));
   };
@@ -201,7 +202,7 @@ function readTransaction(
     label: (text(raw.payee) || text(raw.original_name) || "No name").slice(0, MAX_LABEL),
     amount,
     ...(category?.path.length ? { category: category.path } : {}),
-    isSpending: category?.isSpending ?? true,
+    kind: category?.kind ?? "spending",
   };
 }
 

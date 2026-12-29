@@ -1,6 +1,8 @@
 import type { Asset, AssetKind, BudgetLineItem, BudgetPlan } from "@/types/budget";
 import { getUnlisted } from "@/lib/assets";
 import { createDefaultPlan, hasPlanData, nextItemSortOrder } from "@/lib/budget-plan";
+import type { DesignLanguage } from "@/lib/design-language";
+import { applyDraft, type Arrangement, type DraftRow } from "@/lib/plan-draft";
 import { isSamplePlan } from "@/lib/sample-plan";
 import { syncTransactions, type SpendingLog } from "@/lib/spending";
 
@@ -41,8 +43,8 @@ export interface ImportedTransaction {
   amount: number;
   /** The source's own category, outermost first. */
   category?: string[];
-  /** False for pay, transfers and whatever else the source leaves out of totals. */
-  isSpending: boolean;
+  /** Excluded is for transfers and whatever else the source leaves out of totals. */
+  kind: "spending" | "income" | "excluded";
 }
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -78,13 +80,15 @@ export interface ImportChoices {
   withTransactions: boolean;
   /** The accounts are what a net worth typed in earlier was made of. */
   replacesUnlisted: boolean;
+  /** What to add to the plan, from `draftPlan`. */
+  draft?: { rows: DraftRow[]; arrangement: Arrangement; designLanguage?: DesignLanguage };
 }
 
 export function applyImport(
   current: BudgetPlan,
   log: SpendingLog,
   data: ImportedData,
-  { accountIds, withTransactions, replacesUnlisted }: ImportChoices,
+  { accountIds, withTransactions, replacesUnlisted, draft }: ImportChoices,
 ): { plan: BudgetPlan; log: SpendingLog } {
   let plan = getImportBase(current);
   let added = 0;
@@ -97,7 +101,12 @@ export function applyImport(
     const currentNetWorth = Math.max(0, getUnlisted(plan) - Math.max(0, added));
     plan = { ...plan, settings: { ...plan.settings, currentNetWorth } };
   }
-  return { plan, log: withTransactions ? syncTransactions(log, plan, data) : log };
+  let nextLog = log;
+  if (draft) {
+    ({ plan, log: nextLog } = applyDraft(plan, log, draft.rows, draft.arrangement, draft.designLanguage));
+  }
+  // Last, so purchases find the items that were just added.
+  return { plan, log: withTransactions ? syncTransactions(nextLog, plan, data) : nextLog };
 }
 
 function setAccount(plan: BudgetPlan, account: ImportedAccount): BudgetPlan {

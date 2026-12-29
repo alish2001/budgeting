@@ -138,7 +138,7 @@ export function guessTarget(plan: BudgetPlan, label: string): string | undefined
   return undefined;
 }
 
-const plainName = (name: string) =>
+export const plainName = (name: string) =>
   name.toLowerCase().replace(/&/g, " and ").split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ");
 
 /** The place in the plan that goes by the same name as an imported category, or a similar one. */
@@ -163,6 +163,36 @@ export function matchCategory(plan: BudgetPlan, path: string[]): string | undefi
   return undefined;
 }
 
+/**
+ * Purchases in an imported category go to this target from now on, and so do
+ * the ones already here, unless they were given an item of their own.
+ */
+export function sendCategoryTo(
+  log: SpendingLog,
+  plan: BudgetPlan,
+  path: string[],
+  target: string,
+): SpendingLog {
+  const category = path.join(CATEGORY_SEPARATOR);
+  const before = log.rules[categoryKey(category)];
+  const resolve = createResolver(plan, log);
+  const isWaiting = (transaction: Transaction) => {
+    if (transaction.target !== undefined && transaction.target === before) return true;
+    const place = resolve(transaction.target);
+    return place === null || (place !== NOT_SPENDING && place.itemId === null);
+  };
+  return {
+    transactions: log.transactions.map((transaction) =>
+      transaction.category === category && isWaiting(transaction)
+        ? { ...transaction, target }
+        : transaction,
+    ),
+    rules: { ...log.rules, [categoryKey(category)]: target },
+    names: withName(log, plan, target),
+  };
+}
+
+const CATEGORY_SEPARATOR = " › ";
 /** Can't clash with a merchant key, which has no colon after a word. */
 const categoryKey = (category: string) => `category:${category.toLowerCase()}`;
 
@@ -341,7 +371,7 @@ function chooseImportedTarget(
 ): string | undefined {
   const rule = log.rules[merchantKey(row.label)];
   if (rule) return rule;
-  if (!row.isSpending) return NOT_SPENDING;
+  if (row.kind !== "spending") return NOT_SPENDING;
   if (!row.category || !category) return chooseTarget(plan, log, row);
   return log.rules[categoryKey(category)] ?? matchCategory(plan, row.category);
 }
@@ -372,7 +402,7 @@ export function syncTransactions(
   const synced = rows.map((row): Transaction => {
     const known = byId.get(row.id) ?? twins.get(row);
     if (known) replaced.add(known.id);
-    const category = row.category?.join(" › ");
+    const category = row.category?.join(CATEGORY_SEPARATOR);
     const isMoved = known?.category !== undefined && known.category !== category;
     const kept = !isMoved && known && resolve(known.target) !== null ? known.target : undefined;
     const target = kept ?? chooseImportedTarget(plan, log, row, category);

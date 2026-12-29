@@ -94,14 +94,27 @@ test("import accounts and transactions, then undo it all at once", async ({ page
   await expect(dialog).toContainText("in CAD");
   await expect(dialog.getByText("Unused card")).toHaveCount(0);
   await dialog.getByText("Civic").click();
+  await dialog.getByRole("button", { name: "Next: your plan" }).click();
+
+  // Every category as it was, each amount open to change.
+  await expect(dialog.getByRole("region", { name: "Food" })).toContainText("Restaurants");
+  await expect(dialog.getByRole("region", { name: "Income" })).toContainText("Paycheque");
+  await dialog.getByLabel("Pets a month").fill("abc");
+  await expect(dialog.getByRole("button", { name: "Import" })).toBeDisabled();
+  await dialog.getByLabel("Pets a month").fill("100+20");
   await dialog.getByRole("button", { name: "Import" }).click();
 
-  await expect(page).toHaveURL(/view=transactions&month=2026-12/);
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByText("Imported 8 accounts and 1,200 transactions")).toBeVisible();
-  const unsorted = page.getByRole("region", { name: "To sort" });
-  await expect(unsorted).toContainText("Pets");
-  await expect(unsorted.getByLabel("Where Pets belongs")).toBeVisible();
+  await expect(page.getByText("Imported 8 accounts, 1,200 transactions, and 4 plan items")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Edit Groceries/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Edit Pets/ })).toContainText("$120");
+  await expect(page.getByRole("button", { name: /^Edit Paycheque/ })).toBeVisible();
+
+  // Nothing is left to sort by hand.
+  await page.getByRole("button", { name: /Actually spent in December/ }).click();
+  const groups = page.getByRole("region", { name: "Planned and actual" });
+  await expect(groups.getByRole("button", { name: /^Food/ })).toBeVisible();
+  await expect(page.getByRole("region", { name: "To sort" })).toHaveCount(0);
 
   await page.keyboard.press("1");
   const debts = page.getByRole("region", { name: "Debts" });
@@ -134,6 +147,7 @@ test("a second import updates what’s there, and leaves out what was left out",
     const civic = dialog.getByRole("checkbox", { name: /Civic/ });
     if (round === 1) await civic.uncheck();
     else await expect(civic).not.toBeChecked();
+    if (round === 1) await dialog.getByRole("button", { name: "Next: your plan" }).click();
     await dialog.getByRole("button", { name: "Import" }).click();
     await expect(dialog).toHaveCount(0);
   }
@@ -152,9 +166,11 @@ test("from Transactions, a bank file doesn’t count the same purchases again", 
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("API key").fill(KEY);
   await page.keyboard.press("Enter");
+  await dialog.getByRole("button", { name: "Next: your plan" }).click();
   await dialog.getByRole("button", { name: "Import" }).click();
   await expect(dialog).toHaveCount(0);
 
+  await page.goto("/?view=transactions&month=2026-12");
   await openMenu();
   await page.getByRole("menuitem", { name: "Bank CSV file" }).click();
   const csv = "12/14/2026,LOBLAWS #1029 TORONTO,62.40,,900.00\n12/16/2026,NEW SHOP,10.00,,890.00";
@@ -187,6 +203,7 @@ for (const [name, width, height] of [["narrow phone", 360, 740], ["small tablet"
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("API key").fill(KEY);
     await page.keyboard.press("Enter");
+    await dialog.getByRole("button", { name: "Next: your plan" }).click();
     const submit = dialog.getByRole("button", { name: "Import" });
     await submit.scrollIntoViewIfNeeded();
     await expect(submit).toBeInViewport();
