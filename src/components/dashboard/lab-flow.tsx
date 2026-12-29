@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowLeft, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { BigAmount, BigText, Chips, Dial, widthInEms } from "@/components/dashboard/lab-flow-inputs";
 import { PayPaths } from "@/components/dashboard/lab-paths";
-import { roomyMax } from "@/components/dashboard/lab-fields";
+import { MonthSelect, roomyMax, YearSelect } from "@/components/dashboard/lab-fields";
 import { EASE_OUT, getTintColor } from "@/components/dashboard/lab-visuals";
 import { WaysToBuy } from "@/components/dashboard/lab-ways";
 import { Money } from "@/components/dashboard/money";
@@ -277,7 +277,7 @@ export function LabFlow({
           }}
           onInteractOutside={(event) => event.preventDefault()}
           onKeyDown={(event) => {
-            const isButton = (event.target as HTMLElement).closest("button, [role=slider]");
+            const isButton = (event.target as HTMLElement).closest("button, select, [role=slider]");
             if (event.key !== "Enter" || isButton || event.nativeEvent.isComposing) return;
             event.preventDefault();
             next();
@@ -719,6 +719,34 @@ const WHEN_OPTIONS = [
   { value: 60, label: "5 years" },
 ];
 
+/** Laid over the date, so a tap on it opens the device's own picker. */
+const PICKER = "absolute inset-0 size-full cursor-pointer touch-manipulation appearance-none text-base opacity-0";
+
+function DatePart({ text, className, children }: { text: string; className?: string; children: React.ReactNode }) {
+  return (
+    <div
+      className={cn(
+        "relative flex min-h-11 items-center gap-[0.1em] rounded-[0.35em] bg-foreground/[0.06] px-[0.18em] pb-[0.12em] pt-[0.06em] backdrop-blur-sm transition-colors duration-150 hover:bg-foreground/[0.1] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring",
+        className,
+      )}
+    >
+      <span aria-live="polite">
+        <motion.span
+          key={text}
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, ease: EASE_OUT }}
+          className="block"
+        >
+          {text}
+        </motion.span>
+      </span>
+      <ChevronDown aria-hidden="true" className="size-[max(1rem,0.35em)] shrink-0 translate-y-[0.06em] text-muted-foreground" />
+      {children}
+    </div>
+  );
+}
+
 function WhenStep({
   draft,
   assumptions,
@@ -730,8 +758,13 @@ function WhenStep({
 }) {
   const { thisMonth } = assumptions;
   const since = Math.max(1, monthsBetween(thisMonth, draft.startMonth));
-  const [year, month] = draft.startMonth.split("-").map(Number);
+  const [year, month] = addMonths(thisMonth, since).split("-").map(Number);
   const monthLabel = new Intl.DateTimeFormat("en-US", { month: "long" }).format(new Date(year, month - 1, 1));
+  const part = {
+    value: addMonths(thisMonth, since),
+    earliest: addMonths(thisMonth, 1),
+    onChange: (startMonth: string) => onChange({ ...draft, startMonth }),
+  };
   const setSince = (next: number) => onChange({ ...draft, startMonth: addMonths(thisMonth, next) });
 
   const worth = useMemo(
@@ -747,17 +780,13 @@ function WhenStep({
         <IconButton label="A month earlier" disabled={since <= 1} className="disabled:opacity-25" onClick={() => setSince(since - 1)}>
           <ChevronLeft className="size-7" />
         </IconButton>
-        <div className="min-w-0 flex-1" aria-live="polite">
-          <motion.p
-            key={draft.startMonth}
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, ease: EASE_OUT }}
-            className="text-[clamp(2.5rem,min(13.5vw,18svh),11rem)] font-semibold leading-none tracking-tight"
-          >
-            {monthLabel}
-            <span className="mt-2 block text-[0.5em] tabular-nums text-muted-foreground">{year}</span>
-          </motion.p>
+        <div className="flex min-w-0 flex-1 flex-col items-center gap-2 squat:gap-0.5 text-[clamp(2.25rem,min(10.8vw,17svh),10rem)] font-semibold leading-none tracking-tight">
+          <DatePart text={monthLabel}>
+            <MonthSelect {...part} aria-label="Month" className={PICKER} />
+          </DatePart>
+          <DatePart text={String(year)} className="text-[0.5em] tabular-nums text-muted-foreground">
+            <YearSelect {...part} aria-label="Year" className={PICKER} />
+          </DatePart>
         </div>
         <IconButton label="A month later" onClick={() => setSince(since + 1)}>
           <ChevronRight className="size-7" />

@@ -156,6 +156,53 @@ export function SelectField<T extends string | number>({
 const YEARS_AHEAD = 30;
 
 /** Two native selects: month inputs still don't work in every browser. */
+export function MonthSelect({
+  value,
+  earliest,
+  onChange,
+  ...props
+}: MonthPartProps) {
+  const [year, month] = value.split("-");
+  return (
+    <select {...props} value={month} onChange={(event) => onChange(noSooner(`${year}-${event.target.value}`, earliest))}>
+      {Array.from({ length: 12 }, (_, index) => {
+        const key = addMonths(`${year}-01`, index);
+        return (
+          <option key={index} value={key.slice(5)} disabled={monthsBetween(earliest, key) < 0}>
+            {new Intl.DateTimeFormat("en-US", { month: "short" }).format(new Date(2000, index, 1))}
+          </option>
+        );
+      })}
+    </select>
+  );
+}
+
+export function YearSelect({ value, earliest, onChange, ...props }: MonthPartProps) {
+  const [year, month] = value.split("-");
+  const firstYear = Number(earliest.slice(0, 4));
+  const lastYear = Math.max(firstYear + YEARS_AHEAD, Number(year));
+  return (
+    <select {...props} value={year} onChange={(event) => onChange(noSooner(`${event.target.value}-${month}`, earliest))}>
+      {Array.from({ length: lastYear - firstYear + 1 }, (_, index) => (
+        <option key={index} value={firstYear + index}>
+          {firstYear + index}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+type MonthPartProps = Omit<React.ComponentProps<"select">, "value" | "onChange"> & {
+  /** "YYYY-MM", as are the others. */
+  value: string;
+  earliest: string;
+  onChange: (value: string) => void;
+};
+
+function noSooner(key: string, earliest: string): string {
+  return monthsBetween(earliest, key) < 0 ? earliest : key;
+}
+
 export function MonthField({
   label,
   value,
@@ -168,43 +215,12 @@ export function MonthField({
   onChange: (value: string) => void;
 }) {
   const id = useId();
-  const shown = monthsBetween(thisMonth, value) < 0 ? thisMonth : value;
-  const [year, month] = shown.split("-");
-  const thisYear = Number(thisMonth.slice(0, 4));
-  const lastYear = Math.max(thisYear + YEARS_AHEAD, Number(year));
-  const commit = (next: string) =>
-    onChange(monthsBetween(thisMonth, next) < 0 ? thisMonth : next);
-
+  const part = { value: noSooner(value, thisMonth), earliest: thisMonth, onChange };
   return (
     <Field label={label} htmlFor={id}>
       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
-        <select
-          id={id}
-          value={month}
-          onChange={(event) => commit(`${year}-${event.target.value}`)}
-          className={cn(FIELD_CLASS, "px-2")}
-        >
-          {Array.from({ length: 12 }, (_, index) => {
-            const key = addMonths(`${year}-01`, index);
-            return (
-              <option key={index} value={key.slice(5)} disabled={monthsBetween(thisMonth, key) < 0}>
-                {new Intl.DateTimeFormat("en-US", { month: "short" }).format(new Date(2000, index, 1))}
-              </option>
-            );
-          })}
-        </select>
-        <select
-          aria-label={`${label}, year`}
-          value={year}
-          onChange={(event) => commit(`${event.target.value}-${month}`)}
-          className={cn(FIELD_CLASS, "px-2 tabular-nums")}
-        >
-          {Array.from({ length: lastYear - thisYear + 1 }, (_, index) => (
-            <option key={index} value={thisYear + index}>
-              {thisYear + index}
-            </option>
-          ))}
-        </select>
+        <MonthSelect {...part} id={id} className={cn(FIELD_CLASS, "px-2")} />
+        <YearSelect {...part} aria-label={`${label}, year`} className={cn(FIELD_CLASS, "px-2 tabular-nums")} />
       </div>
     </Field>
   );
