@@ -6,8 +6,8 @@ import {
   getLabCodeFromUrl,
 } from "@/lib/budget-serialization";
 
-/** Transactions are optional, so they have a view of their own but no tab. */
-export type DashboardView = "plan" | "flow" | "future" | "lab" | "transactions";
+/** Transactions and exploring them are optional, so they have views of their own but no tabs. */
+export type DashboardView = "plan" | "flow" | "future" | "lab" | "transactions" | "explore";
 export const DASHBOARD_VIEWS: DashboardView[] = ["plan", "flow", "future", "lab"];
 
 const CHANGE_EVENT = "oversight:urlchange";
@@ -20,7 +20,7 @@ function subscribe(onChange: () => void) {
 
 function readView(): DashboardView {
   const view = new URLSearchParams(window.location.search).get("view");
-  if (view === "transactions") return view;
+  if (view === "transactions" || view === "explore") return view;
   return DASHBOARD_VIEWS.find((candidate) => candidate === view) ?? "plan";
 }
 
