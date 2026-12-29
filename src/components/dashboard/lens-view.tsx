@@ -14,6 +14,7 @@ import {
   buildLensTree,
   findLensNode,
   formatLensDate,
+  formatLensSpan,
   getLensFocus,
   getLensSpan,
   getLensTrail,
@@ -440,8 +441,7 @@ function LensExplorer({ lens }: { lens: Lens }) {
         )}
       </div>
       <p className="mt-2 text-sm tabular-nums text-muted-foreground">
-        {count.toLocaleString("en-US")} {count === 1 ? "purchase" : "purchases"}, {formatLensDate(span.from)} to{" "}
-        {formatLensDate(span.to)}
+        {count.toLocaleString("en-US")} {count === 1 ? "purchase" : "purchases"}, {formatLensSpan(span.from, span.to)}
         {count > 1 && `. About ${formatMoney(Math.round(focus.total / count))} each`}
         {perWeek >= 1.5 && `, ${Math.round(perWeek)} a week`}
       </p>

@@ -9,6 +9,7 @@ import {
   serializeLens,
   type Lens,
   type LensNode,
+  formatLensSpan,
 } from "@/lib/lens";
 import {
   fitBubble,
@@ -157,6 +158,11 @@ describe("layouts", () => {
     expect(half.width).toBeLessThan(HOME.width);
     expect(half.width).toBeGreaterThan(fitBubble(food).width);
     expect(moveView(HOME, fitBubble(food), 1)).toEqual(fitBubble(food));
+  });
+
+  test("dates show the year only when a file spans two", () => {
+    expect(formatLensSpan("2026-10-29", "2026-12-28")).toBe("Oct 29 to Dec 28");
+    expect(formatLensSpan("2025-12-29", "2026-12-28")).toBe("Dec 29, 2025 to Dec 28, 2026");
   });
 
   test("a stream leaves its parent in order, and small parts fold together", () => {

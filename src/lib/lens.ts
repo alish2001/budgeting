@@ -265,10 +265,19 @@ export function buildLensTree(lens: Lens, angle: string | null = null): LensNode
   return root;
 }
 
-export function formatLensDate(date: string): string {
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(
-    new Date(`${date}T00:00:00Z`),
-  );
+export function formatLensDate(date: string, withYear = false): string {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: withYear ? "numeric" : undefined,
+    timeZone: "UTC",
+  }).format(new Date(`${date}T00:00:00Z`));
+}
+
+/** "Oct 29 to Dec 28", with the years only when they differ. */
+export function formatLensSpan(from: string, to: string): string {
+  const withYear = from.slice(0, 4) !== to.slice(0, 4);
+  return `${formatLensDate(from, withYear)} to ${formatLensDate(to, withYear)}`;
 }
 
 export function findLensNode(root: LensNode, id: string): LensNode | null {
