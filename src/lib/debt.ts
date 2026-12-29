@@ -45,10 +45,13 @@ export function getDebtOutlook(
   months: number,
   annualInflation = 0,
 ): DebtOutlook {
+  return getLoansOutlook(getDebts(plan).map(toLoan), months, annualInflation);
+}
+
+function getLoansOutlook(loans: Loan[], months: number, annualInflation: number): DebtOutlook {
   const owed = new Array<number>(months + 1).fill(0);
   const freed = new Array<number>(months + 1).fill(0);
-  for (const item of getDebts(plan)) {
-    const loan = toLoan(item);
+  for (const loan of loans) {
     const balances = loanBalances(loan, months);
     const rate = loan.annualRate / 100 / 12;
     balances.forEach((balance, month) => {
@@ -68,12 +71,29 @@ export function getDebtProjection(
   months: number,
   annualInflation = 0,
 ): Required<Pick<ProjectionInput, "owedAt" | "extraIn">> {
-  const { owedAt, freedAt } = getDebtOutlook(plan, months, annualInflation);
-  const { unplanned } = getMonthlyContribution(plan);
+  return projectLoans(getDebts(plan).map(toLoan), {
+    months,
+    annualInflation,
+    unplanned: getMonthlyContribution(plan).unplanned,
+    keepsUnplanned: plan.settings.keepUnplanned !== false,
+  });
+}
+
+/** The same without the plan, which a shared simulation leaves out. */
+export function projectLoans(
+  loans: Loan[],
+  {
+    months,
+    annualInflation,
+    unplanned,
+    keepsUnplanned,
+  }: { months: number; annualInflation: number; unplanned: number; keepsUnplanned: boolean },
+): Required<Pick<ProjectionInput, "owedAt" | "extraIn">> {
+  const { owedAt, freedAt } = getLoansOutlook(loans, months, annualInflation);
   // A finished payment is money left over, so it's kept only if the rest is.
   // It always makes up for overspending first.
   const extraIn = (month: number) =>
-    plan.settings.keepUnplanned !== false
+    keepsUnplanned
       ? freedAt(month)
       : Math.min(0, unplanned + freedAt(month)) - Math.min(0, unplanned);
   return { owedAt, extraIn };

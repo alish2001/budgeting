@@ -1,4 +1,3 @@
-import { deflate, inflate } from "pako";
 import {
   BudgetPlan,
   SerializedBudget,
@@ -12,6 +11,7 @@ import {
   type BudgetPreview,
 } from "@/lib/budget-plan";
 import { normalizeSerializedBudget } from "@/lib/budget-normalize";
+import { fromShareCode, toShareCode, toShareUrl } from "@/lib/share-code";
 
 /**
  * Serialize a plan to the compact v4 share format.
@@ -25,17 +25,7 @@ export function serializeBudget(plan: BudgetPlan): SerializedBudgetV4 {
  * Encode a plan to a URL-safe string (gzip + base64url).
  */
 export function encodeBudget(plan: BudgetPlan): string {
-  const serialized = serializeBudget(plan);
-  const json = JSON.stringify(serialized);
-
-  const compressed = deflate(json);
-
-  const base64 = btoa(String.fromCharCode(...compressed))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-
-  return base64;
+  return toShareCode(serializeBudget(plan));
 }
 
 function looksLikeV2(value: unknown): value is SerializedBudget {
@@ -53,19 +43,10 @@ function looksLikeV2(value: unknown): value is SerializedBudget {
  */
 export function decodeBudget(code: string): SerializedBudgetV4 | null {
   try {
-    let base64 = extractBudgetCode(code).replace(/-/g, "+").replace(/_/g, "/");
-    while (base64.length % 4 !== 0) {
-      base64 += "=";
-    }
-
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-
-    const decompressed = inflate(bytes, { toText: true });
-    const parsed = JSON.parse(decompressed);
+    const parsed = fromShareCode(extractBudgetCode(code)) as {
+      version?: number;
+      categories?: unknown;
+    } | null;
 
     if (parsed && parsed.version === 4 && Array.isArray(parsed.categories)) {
       return normalizeSerializedBudget(parsed);
@@ -77,7 +58,7 @@ export function decodeBudget(code: string): SerializedBudgetV4 | null {
 
     if (looksLikeV2(parsed)) {
       return normalizeSerializedBudget(
-        serializedV3ToV4(serializedV2ToV3(parsed as SerializedBudget)),
+        serializedV3ToV4(serializedV2ToV3(parsed)),
       );
     }
 
@@ -93,13 +74,7 @@ export function decodeBudget(code: string): SerializedBudgetV4 | null {
  * never send to a server, so sharing a budget doesn't put it in any log.
  */
 export function generateShareUrl(plan: BudgetPlan): string {
-  const code = encodeBudget(plan);
-  const baseUrl =
-    typeof window !== "undefined"
-      ? `${window.location.origin}/`
-      : "https://oversight.finance/";
-
-  return `${baseUrl}#budget=${code}`;
+  return toShareUrl("budget", encodeBudget(plan));
 }
 
 /** Accept a bare code or any share link, old (?budget=) or new (#budget=). */
@@ -117,8 +92,16 @@ export function getBudgetCodeFromUrl(): string | null {
   );
 }
 
-export function clearBudgetFromUrl(): void {
-  if (typeof window === "undefined" || getBudgetCodeFromUrl() === null) return;
+/** The code of a shared Lab simulation. */
+export function getLabCodeFromUrl(): string | null {
+  if (typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.hash.replace(/^#/, "")).get("lab");
+}
+
+/** Take whatever was shared out of the URL. */
+export function clearSharedFromUrl(): void {
+  if (typeof window === "undefined") return;
+  if (getBudgetCodeFromUrl() === null && getLabCodeFromUrl() === null) return;
   const url = new URL(window.location.href);
   url.searchParams.delete("budget");
   url.hash = "";

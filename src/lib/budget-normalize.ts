@@ -47,7 +47,7 @@ export function normalizeLabel(label: unknown): string {
   return typeof label === "string" ? label.trim() : "";
 }
 
-function isMonthKey(value: unknown): value is string {
+export function isMonthKey(value: unknown): value is string {
   return typeof value === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
 }
 

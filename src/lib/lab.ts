@@ -16,6 +16,17 @@ export function addMonths(key: string, count: number): string {
   return toMonthKey(new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1 + count, 1));
 }
 
+/** "June 2027", or "Jun 2027". */
+export function monthName(key: string, month: "long" | "short" = "long"): string {
+  return new Intl.DateTimeFormat("en-US", { month, year: "numeric" }).format(
+    new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, 1),
+  );
+}
+
+export function nameOf(scenario: Scenario): string {
+  return scenario.label.trim() || (scenario.kind === "cash" ? "Untitled change" : "Untitled purchase");
+}
+
 /** Whole months from one "YYYY-MM" to another; negative when it's earlier. */
 export function monthsBetween(from: string, to: string): number {
   const count = (key: string) => Number(key.slice(0, 4)) * 12 + Number(key.slice(5, 7));
@@ -303,17 +314,27 @@ export function getMonthsToSave(amount: number, left: number): number | null {
   return left > 0 && amount > 0 ? Math.max(1, Math.ceil(amount / left - 1e-9)) : null;
 }
 
+/** Whose money it is: yours, someone else's in a shared simulation, or mine in a message. */
+export type Voice = "you" | "they" | "I";
+
+export const VOICES: Record<Voice, { have: string; would: string; bring: string; theirs: string }> = {
+  you: { have: "you have", would: "you’d", bring: "you bring", theirs: "Yours" },
+  they: { have: "they have", would: "they’d", bring: "they bring", theirs: "Theirs" },
+  I: { have: "I have", would: "I’d", bring: "I bring", theirs: "Mine" },
+};
+
 /** "About 4 months of what you have left over": a price in terms of your own month. */
-export function describeInLeftover(amount: number, left: number): string {
+export function describeInLeftover(amount: number, left: number, voice: Voice = "you"): string {
   if (amount <= 0 || left <= 0) return "";
+  const { have } = VOICES[voice];
   const months = amount / left;
-  if (months < 1) return "Less than you have left over in a month";
+  if (months < 1) return `Less than ${have} left over in a month`;
   if (months < 23.5) {
     const rounded = Math.round(months);
-    return `About ${rounded} ${rounded === 1 ? "month" : "months"} of what you have left over`;
+    return `About ${rounded} ${rounded === 1 ? "month" : "months"} of what ${have} left over`;
   }
   const years = months / 12;
-  return `About ${Number(years.toFixed(years < 10 ? 1 : 0))} years of what you have left over`;
+  return `About ${Number(years.toFixed(years < 10 ? 1 : 0))} years of what ${have} left over`;
 }
 
 /** Longer than this and saving up first isn't much of a suggestion. */
@@ -399,7 +420,12 @@ export interface Answer {
   isShort: boolean;
 }
 
-export function getAnswer(scenarios: Scenario[], left: number, monthlyChange: number): Answer {
+export function getAnswer(
+  scenarios: Scenario[],
+  left: number,
+  monthlyChange: number,
+  voice: Voice = "you",
+): Answer {
   const active = scenarios.filter((scenario) => !scenario.isOff);
   const bought = active.flatMap((scenario) => (scenario.kind === "purchase" ? [getCost(scenario)] : []));
   const once = active.reduce(
@@ -423,14 +449,15 @@ export function getAnswer(scenarios: Scenario[], left: number, monthlyChange: nu
           ? `${formatWholeMoney(interest)} more than buying outright`
           : avoided > 0.5
             ? `${formatWholeMoney(avoided)} less than financing it`
-            : describeInLeftover(total, left) || "Nothing added for interest",
+            : describeInLeftover(total, left, voice) || "Nothing added for interest",
       isShort: false,
     };
   }
   const then = left + monthlyChange;
   const isShort = then < -0.5;
+  const would = VOICES[voice].would.replace(/^./, (first) => first.toUpperCase());
   return {
-    label: isShort ? "You’d be short each month" : "You’d have left each month",
+    label: `${would} ${isShort ? "be short" : "have left"} each month`,
     amount: Math.abs(then),
     detail:
       Math.abs(monthlyChange) < 0.5

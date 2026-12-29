@@ -394,7 +394,8 @@ html[data-boot="flow"] .boot-shell [data-boot-in]:not([data-boot-in~="flow"]),
 html[data-boot="future"] .boot-shell [data-boot-in]:not([data-boot-in~="future"]),
 html[data-boot="lab"] .boot-shell [data-boot-in]:not([data-boot-in~="lab"]),
 html[data-boot="bare"] .boot-shell [data-boot-in]:not([data-boot-in~="bare"]),
-html[data-boot="shared"] .boot-shell [data-boot-in]:not([data-boot-in~="shared"]) {
+html[data-boot="shared"] .boot-shell [data-boot-in]:not([data-boot-in~="shared"]),
+html[data-boot="shared-lab"] .boot-shell [data-boot-in]:not([data-boot-in~="shared-lab"]) {
   display: none;
 }
 
@@ -407,7 +408,7 @@ html:not([data-returning]) .boot-shell {
 
 html:not([data-sample]) .boot-sample,
 html[data-view="lab"] .boot-sample,
-html[data-boot="shared"] .boot-sample {
+html:is([data-boot="shared"], [data-boot="shared-lab"]) .boot-sample {
   display: none;
 }
 

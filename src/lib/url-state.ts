@@ -1,6 +1,10 @@
 import { useSyncExternalStore } from "react";
 import { localToday } from "@/lib/bank-csv";
-import { clearBudgetFromUrl, getBudgetCodeFromUrl } from "@/lib/budget-serialization";
+import {
+  clearSharedFromUrl,
+  getBudgetCodeFromUrl,
+  getLabCodeFromUrl,
+} from "@/lib/budget-serialization";
 
 /** Transactions are optional, so they have a view of their own but no tab. */
 export type DashboardView = "plan" | "flow" | "future" | "lab" | "transactions";
@@ -77,7 +81,12 @@ export function useSharedCode(): string | null {
   return useSyncExternalStore(subscribe, getBudgetCodeFromUrl, () => null);
 }
 
+/** The shared Lab simulation in the URL, if any. */
+export function useSharedLabCode(): string | null {
+  return useSyncExternalStore(subscribe, getLabCodeFromUrl, () => null);
+}
+
 export function dismissSharedCode(): void {
-  clearBudgetFromUrl();
+  clearSharedFromUrl();
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }

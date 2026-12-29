@@ -19,7 +19,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Transactions** (`?view=transactions&month=YYYY-MM`), optional and off the main tabs: import bank CSVs or type purchases, and compare a month with the plan. Never shared
 - **Assets** (optional): what you own, by type, each growing or losing value at its own rate; with debts they make up net worth
 - **Undo/redo** for every change to the current plan, plus downloadable backups
-- **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server
+- **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server. A Lab simulation can be shared by itself, and opens as a Lab to look around in
 - **Keyboard first**: `Cmd/Ctrl+K` palette (also a calculator and quick add), arrow keys between rows, single-key shortcuts (`?` lists them)
 - **Custom categories** with nested subcategories, optional targets, drag and drop, and an Unassigned lane
 - **Saved plans** and a **sample plan** to explore, two design languages (Delight / Cyberpunk) in light and dark
@@ -105,10 +105,10 @@ budgeting/
 │   │   │   ├── transactions-view.tsx, bank-dialog.tsx  # Actual spending and its CSV import
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
 │   │   │   ├── future-view.tsx, value-chart.tsx, net-worth-breakdown.tsx
-│   │   │   ├── lab-view.tsx, lab-start.tsx, lab-visuals.tsx, scenario-editor.tsx, lab-fields.tsx
+│   │   │   ├── lab-view.tsx, lab-board.tsx, lab-start.tsx, lab-visuals.tsx, scenario-editor.tsx, lab-fields.tsx
 │   │   │   ├── lab-flow.tsx, lab-flow-inputs.tsx, lab-paths.tsx  # Full-screen first run of a scenario
 │   │   │   ├── dissolve-text.tsx, simulation-field.tsx  # Lab’s headline and animated backdrop (canvas; a still frame with reduced motion)
-│   │   │   ├── shared-plan-view.tsx  # What a share link opens
+│   │   │   ├── shared-plan-view.tsx, shared-lab-view.tsx  # What a share link opens
 │   │   │   ├── *-dialog.tsx       # add, share, import, plans, targets, shortcuts, delete-category
 │   │   │   ├── pay-dialog.tsx, debt-dialog.tsx, debt-section.tsx, asset-dialog.tsx, asset-section.tsx  # Opened through `useDetailDialogs()`
 │   │   │   ├── tour.tsx           # First-visit tips, anchored by `data-tour` attributes
@@ -130,6 +130,7 @@ budgeting/
 │   │   ├── spending.ts, bank-csv.ts # Purchases against the plan; reading bank files
 │   │   ├── assets.ts              # What you own, usual rates by type, and the net worth outlook
 │   │   ├── lab.ts                 # Lab simulation: scenarios on a timeline, what they cost, when to wait, how much to set aside
+│   │   ├── lab-share.ts, share-code.ts # Links to a simulation; packing anything into a link
 │   │   ├── lab-colors.ts          # A scenario’s colour, closing in as it’s described
 │   │   ├── plan-summary.ts        # Headline figures and the shareable text
 │   │   ├── flow-layout.ts         # Geometry for the flow diagram
@@ -341,7 +342,9 @@ The application uses a dedicated context for UI design language selection:
 - **Rows ease their height** (`Reveal`). This is the one deliberate exception to transform/opacity-only animation: neighbours have to move with the panel.
 - **Savings** are categories with `kind: "save"`, or named like savings when unset; use `isSavingsCategory()`.
 - **A new Lab scenario goes through `LabFlow`**, full screen with one question at a time. It keeps its own draft and saves once, then shrinks into the scenario’s card. Editing afterwards happens in the card (`ScenarioEditor`), never in the flow. Steps that open with a text field must mount it synchronously (`flushSync`) from the tap, or iOS won’t open its keyboard. Results say what something costs, what financing adds and when saving up would cover it, never that spending puts someone “behind” (`getAnswer`, `getWait`). Nothing is filled in for people: the ideas on the start screen are only inspiration. Naming a home or a car (`guessTemplate`) swaps in its questions. Each answer moves the scenario’s colour by less than the last (`lib/lab-colors.ts`), and the glow and stray paths close in with it. The result is stored as `tint` on save, so later edits don’t change it. `SimulationField` bends are drawn larger than life; charts are to scale.
-- **Lab scenarios** (`plan.scenarios`) are what-ifs: they never change the plan’s own figures and are never serialized into links. Saved plans keep theirs beside `data` (`SavedBudget.scenarios`), because `data` is also the share format.
+- **Lab scenarios** (`plan.scenarios`) are what-ifs: they never change the plan’s own figures and are never serialized into a plan’s link. They have a link of their own (`#lab=`, `lib/lab-share.ts`): the scenarios that are on, plus monthly totals. Net worth goes in only when the sender ticks it, with nothing named. Anything new that Lab’s results depend on has to go through `LabBasis`, so a shared simulation keeps matching the sender’s.
+- **`LabBoard`** shows Lab’s results for your own plan (`LabView`) and for a shared simulation (`SharedLabView`, which works on a copy). Text about whose money it is takes a `voice`.
+- Saved plans keep their scenarios beside `data` (`SavedBudget.scenarios`), because `data` is also the share format.
 - **Lab spends reachable money only.** `simulate` takes its plan from `getNetWorthOutlook()`: a shortfall ignores RRSPs, homes and cars, and opportunity cost is what the money would have grown to where it was, so cash misses less than investments.
 - **Mortgages compound twice a year** (Canada). Convert with `fromSemiAnnualRate` before calling `loan.ts`, which compounds monthly.
 - **Projections are in today’s dollars.** `projectNetWorth` removes inflation from returns and assumes monthly amounts rise with prices. Convert anything fixed in ordinary dollars, such as a loan payment, before adding it.
@@ -370,7 +373,7 @@ The sharing system uses compression and URL-safe encoding:
 - `extractBudgetCode(text)` - Accept a bare code, or an old (`?budget=`) or new link
 - `getBudgetCodeFromUrl()` - Extract code from the current URL
 - `redactBudgetFromUrl(url)` - Strip a plan before reporting a URL
-- `clearBudgetFromUrl()` - Remove param without page reload
+- `clearSharedFromUrl()` - Remove a shared plan or simulation without a page reload
 - `getBudgetPreview(data)` - Get summary of serialized budget
 
 ### Multi-Budget Storage

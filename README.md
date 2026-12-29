@@ -14,6 +14,7 @@ A modern budgeting web application that helps you track expenses using the **50/
 - **Lab** to try a decision first: buy a car or a home, finance something, take a pay cut
 - Undo anything, download backups
 - Share a link that never sends your numbers to the server
+- Share a Lab simulation as a link others can look around in, with your net worth left out unless you add it
 - Try it with a sample plan; a short tour points out the rest
 - `⌘K` for everything, `?` for the shortcuts
 - Light and dark, phone and desktop

@@ -6,15 +6,9 @@ import NumberFlow from "@number-flow/react";
 import { EASE_OUT } from "@/components/dashboard/lab-visuals";
 import { Reveal } from "@/components/dashboard/ledger-row";
 import { Slider } from "@/components/ui/slider";
-import { getCost, getMonthsToSave, getSmallestShare, getStart, monthsBetween, saveUpFor, summarizeLoan, type Wait } from "@/lib/lab";
+import { getCost, getMonthsToSave, getSmallestShare, getStart, monthName, monthsBetween, saveUpFor, summarizeLoan, type Voice, type Wait, VOICES } from "@/lib/lab";
 import { cn, formatWholeMoney } from "@/lib/utils";
 import type { PurchaseScenario } from "@/types/budget";
-
-function monthName(key: string): string {
-  return new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(
-    new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, 1),
-  );
-}
 
 function countMonths(months: number): string {
   return `${months} ${months === 1 ? "month" : "months"}`;
@@ -28,15 +22,18 @@ export function WaysToBuy({
   leftNow,
   thisMonth,
   color,
+  voice = "you",
   onChoose,
 }: Wait & {
   scenario: PurchaseScenario;
   leftNow: number;
   thisMonth: string;
   color: string;
+  voice?: Voice;
   onChoose: (scenario: PurchaseScenario) => void;
 }) {
   const { loan } = now;
+  const { have, would, theirs } = VOICES[voice];
   const isWaiting = scenario.savingUp !== undefined;
   // Kept while financing is chosen, to go back and forth between the two
   const [lastShare, setLastShare] = useState(scenario.savingUp?.share ?? 100);
@@ -58,10 +55,10 @@ export function WaysToBuy({
         total={getCost(now).total}
         detail={
           loan
-            ? `Yours in ${monthName(now.startMonth)}, then ${formatWholeMoney(Math.abs(leaves))} ${leaves < 0 ? "short" : "left over"} each month until it’s paid off`
+            ? `${theirs} in ${monthName(now.startMonth)}, then ${formatWholeMoney(Math.abs(leaves))} ${leaves < 0 ? "short" : "left over"} each month until it’s paid off`
             : shortBy > 0
-              ? `${formatWholeMoney(shortBy)} more than you’d have by then`
-              : "From money you already have"
+              ? `${formatWholeMoney(shortBy)} more than ${would} have by then`
+              : `From money ${have.replace(" ", " already ")}`
         }
         isBad={loan ? leaves < 0 : shortBy > 0}
         isChosen={!isWaiting}
@@ -71,14 +68,14 @@ export function WaysToBuy({
       />
       <Way
         title={isWaiting ? "Save up for" : `Save up for ${countMonths(waitMonths)}`}
-        label={isWaiting ? `Save up for ${countMonths(waitMonths)}, ${formatWholeMoney(now.price)}, yours in ${monthName(later.startMonth)}` : undefined}
+        label={isWaiting ? `Save up for ${countMonths(waitMonths)}, ${formatWholeMoney(now.price)}, ${theirs.toLowerCase()} in ${monthName(later.startMonth)}` : undefined}
         total={now.price}
         detail={
           isWaiting
             ? longer > 0
               ? `${countMonths(longer)} longer than putting it all in`
               : "The soonest you could, putting it all in"
-            : `Yours in ${monthName(later.startMonth)}, with ${share === 100 ? "all" : `${formatWholeMoney(setAside)} of`} the ${formatWholeMoney(leftNow)} left over each month`
+            : `${theirs} in ${monthName(later.startMonth)}, with ${share === 100 ? "all" : `${formatWholeMoney(setAside)} of`} the ${formatWholeMoney(leftNow)} left over each month`
         }
         // What the slider is for, so it's the largest thing here
         figure={
@@ -105,7 +102,7 @@ export function WaysToBuy({
                     <span className="font-medium">{formatWholeMoney(setAside)}</span> a month toward it
                   </span>
                   <span className="text-muted-foreground">
-                    <span className="font-medium text-foreground">{formatWholeMoney(Math.round(leftNow) - Math.round(setAside))}</span> still yours
+                    <span className="font-medium text-foreground">{formatWholeMoney(Math.round(leftNow) - Math.round(setAside))}</span> still {theirs.toLowerCase()}
                   </span>
                 </p>
                 <Slider
@@ -117,7 +114,7 @@ export function WaysToBuy({
                     setLastShare(next);
                     onChoose(saveUpFor(now, leftNow, thisMonth, next));
                   }}
-                  aria-label="Percent of your leftover money to put toward it"
+                  aria-label="Percent of the leftover money to put toward it"
                   style={{ "--slider-color": color } as React.CSSProperties}
                 />
               </div>
