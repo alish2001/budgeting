@@ -27,6 +27,10 @@ import {
   usePeriod,
 } from "@/lib/url-state";
 
+const LensView = loadLater(() =>
+  import("@/components/dashboard/lens-view").then((module) => module.LensView),
+);
+
 const DashboardOverlays = loadLater(() =>
   import("@/components/dashboard/dashboard-overlays").then((module) => module.DashboardOverlays),
 );
@@ -156,8 +160,8 @@ export function Dashboard() {
         Skip to content
       </a>
       <TopBar
-        // Lab keeps its own result in view, and the plan’s figures don’t describe a month of transactions
-        showSummary={!isHeroVisible && view !== "lab" && view !== "transactions"}
+        // Lab keeps its own result in view, and the plan’s figures don’t describe real purchases
+        showSummary={!isHeroVisible && !["lab", "transactions", "explore"].includes(view)}
         isRenaming={isRenaming}
         onRenamingChange={setIsRenaming}
         onOpen={setDialog}
@@ -169,7 +173,7 @@ export function Dashboard() {
         <h1 className="sr-only">{state.name ?? "Your plan"}</h1>
         <AnimatePresence initial={false}>
           {/* Lab names the sample plan itself */}
-          {isSamplePlan(state) && hasData && view !== "lab" && (
+          {isSamplePlan(state) && hasData && view !== "lab" && view !== "explore" && (
             <Reveal key="sample">
               <div className="mb-8 flex items-center gap-4 rounded-xl bg-muted py-2 pl-4 pr-2 text-sm">
                 <p className="min-w-0 flex-1 text-muted-foreground">
@@ -192,6 +196,7 @@ export function Dashboard() {
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           >
             {view === "transactions" && <TransactionsView />}
+            {view === "explore" && <LensView />}
             {view === "plan" && (
               <PlanView
                 heroRef={heroRef}

@@ -33,6 +33,7 @@ import {
   Landmark,
   PiggyBank,
   Receipt,
+  ZoomIn,
 } from "lucide-react";
 import type { BudgetLineItem, IncomeItem } from "@/types/budget";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
@@ -235,6 +236,10 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
         case "transactions":
           closePalette();
           openTransactions();
+          break;
+        case "explore":
+          closePalette();
+          setDashboardView("explore");
           break;
         case "import-bank":
           closePalette();
@@ -647,6 +652,10 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                         <Command.Item value="Transactions" keywords={["actual", "month", "purchases", "spent"]} onSelect={() => handleSelect("transactions")} className={itemClass}>
                           <Receipt className="size-4 text-muted-foreground" />
                           <span className="flex-1">Transactions</span>
+                        </Command.Item>
+                        <Command.Item value="Explore spending" keywords={["zoom", "bubbles", "ai", "claude", "breakdown", "tagged", "wrapped"]} onSelect={() => handleSelect("explore")} className={itemClass}>
+                          <ZoomIn className="size-4 text-muted-foreground" />
+                          <span className="flex-1">Explore Spending</span>
                         </Command.Item>
                         <Command.Item value="Import bank transactions" keywords={["csv", "statement", "purchases"]} onSelect={() => handleSelect("import-bank")} className={itemClass}>
                           <Download className="size-4 text-muted-foreground" />

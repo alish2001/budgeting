@@ -9,6 +9,7 @@ A modern budgeting web application that helps you track expenses using the **50/
 - Enter a Canadian salary before tax, with an RRSP match, and get your take-home pay
 - Track debts and see when they’re paid off
 - See what you actually spent: import a bank CSV or type purchases in. Never part of a share link
+- Explore spending at any level of detail, from a file your own AI tags (`⌘K`, “Explore spending”)
 - List what you own, from a TFSA to a car, and see your net worth and where it’s heading
 - **Plan**, **Flow** and **Future** views of the same numbers
 - **Lab** to try a decision first: buy a car or a home, finance something, take a pay cut
