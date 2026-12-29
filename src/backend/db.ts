@@ -20,9 +20,12 @@ export interface Database {
   close(): Promise<void>;
 }
 
-/** Local to the transaction, so a pooled connection never carries it to someone else. */
+/**
+ * Local to the transaction, so a pooled connection never carries it to someone else.
+ * Compiling queries first (`jit`) is for huge ones: it doubled the time net worth takes.
+ */
 export const BECOME_USER =
-  "select set_config('app.user_id', $1, true), set_config('role', 'oversight_app', true)";
+  "select set_config('app.user_id', $1, true), set_config('role', 'oversight_app', true), set_config('jit', 'off', true)";
 
 /** Dates stay "YYYY-MM-DD": a Date would move them a day in some time zones. */
 export const DATE_TYPE = 1082;
