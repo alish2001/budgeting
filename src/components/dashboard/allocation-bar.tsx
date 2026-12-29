@@ -2,7 +2,7 @@
 
 import { useId, useMemo } from "react";
 import { motion } from "framer-motion";
-import type { BudgetPlan } from "@/types/budget";
+import type { BudgetCategory, BudgetPlan } from "@/types/budget";
 import { Money } from "@/components/dashboard/money";
 import {
   areTargetsShown,
@@ -35,13 +35,15 @@ interface Part {
 
 interface AllocationBarProps {
   plan: BudgetPlan;
+  /** The categories in the order to show them. Defaults to the plan’s own. */
+  order?: BudgetCategory[];
   activeId?: string | null;
   onHover?: (id: string | null) => void;
   onSelect?: (id: string) => void;
 }
 
 /** All income as one bar, split by category, with a legend that carries the figures. */
-export function AllocationBar({ plan, activeId, onHover, onSelect }: AllocationBarProps) {
+export function AllocationBar({ plan, order, activeId, onHover, onSelect }: AllocationBarProps) {
   const { designLanguage } = useDesignLanguage();
   const multiplier = usePeriod() === "year" ? 12 : 1;
   const gradientId = useId().replace(/\W/g, "");
@@ -54,7 +56,7 @@ export function AllocationBar({ plan, activeId, onHover, onSelect }: AllocationB
   const parts = useMemo<Part[]>(
     () =>
       [
-        ...getTopLevelCategories(plan).map((category) => ({
+        ...(order ?? getTopLevelCategories(plan)).map((category) => ({
           id: category.id,
           name: category.name,
           color: resolveCategoryColor(category.colorToken, category.sortOrder, designLanguage),
@@ -70,7 +72,7 @@ export function AllocationBar({ plan, activeId, onHover, onSelect }: AllocationB
         },
         { id: LEFTOVER, name: "Left over", color: null, amount: income - budgeted, target: 0 },
       ].filter((part) => part.amount > 0),
-    [plan, designLanguage, income, budgeted],
+    [plan, order, designLanguage, income, budgeted],
   );
 
   const target = useMemo(() => {

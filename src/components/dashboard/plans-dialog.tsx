@@ -4,7 +4,7 @@ import { useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { Pencil, Trash2 } from "lucide-react";
 import { InlineField } from "@/components/dashboard/category-section";
-import { Reveal } from "@/components/dashboard/ledger-row";
+import { Reveal } from "@/components/dashboard/reveal";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
