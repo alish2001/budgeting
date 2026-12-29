@@ -458,3 +458,29 @@ html[data-period="year"] [data-boot-option="period-year"] {
 html.dark .boot-shell {
   --boot-thumb: var(--accent);
 }
+
+/* Wrapped: words settle in while the squares travel, and what's written on the squares
+   waits for them to arrive. */
+@keyframes wrapped-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+.wrapped-in {
+  animation: wrapped-in 0.5s 0.12s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.wrapped-late {
+  animation: wrapped-late 0.45s 0.95s ease-out backwards;
+}
+@keyframes wrapped-late {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wrapped-in,
+  .wrapped-late {
+    animation: none;
+  }
+}

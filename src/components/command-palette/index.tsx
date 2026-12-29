@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
+import { useRouter } from "next/navigation";
 import { Command } from "cmdk";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as VisuallyHidden from "@radix-ui/react-visually-hidden";
@@ -32,6 +33,7 @@ import {
   Signpost,
   Landmark,
   Gem,
+  Play,
   Receipt,
   ZoomIn,
 } from "lucide-react";
@@ -82,6 +84,7 @@ interface CommandPaletteProps {
 
 export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
   const { openPay, openDebt, openAsset, openBank } = useDetailDialogs();
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [mode, setMode] = useState<PaletteMode>({ type: "default" });
@@ -242,6 +245,10 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           closePalette();
           setDashboardView("explore");
           break;
+        case "wrapped":
+          closePalette();
+          router.push("/wrapped");
+          break;
         case "import-bank":
           closePalette();
           setTimeout(openBank, 170);
@@ -296,7 +303,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           break;
       }
     },
-    [theme, setTheme, closePalette, setDesignLanguage, onOpen, openPay, openDebt, openAsset, openBank, onStartTour, openSamplePlan],
+    [theme, setTheme, closePalette, setDesignLanguage, onOpen, openPay, openDebt, openAsset, openBank, onStartTour, openSamplePlan, router],
   );
 
   const handleClearConfirm = useCallback(() => {
@@ -658,9 +665,13 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                           <Receipt className="size-4 text-muted-foreground" />
                           <span className="flex-1">Transactions</span>
                         </Command.Item>
-                        <Command.Item value="Explore spending" keywords={["zoom", "bubbles", "ai", "claude", "breakdown", "tagged", "wrapped"]} onSelect={() => handleSelect("explore")} className={itemClass}>
+                        <Command.Item value="Explore spending" keywords={["zoom", "bubbles", "ai", "claude", "breakdown", "tagged"]} onSelect={() => handleSelect("explore")} className={itemClass}>
                           <ZoomIn className="size-4 text-muted-foreground" />
                           <span className="flex-1">Explore Spending</span>
+                        </Command.Item>
+                        <Command.Item value="Play your year" keywords={["wrapped", "recap", "story", "2026"]} onSelect={() => handleSelect("wrapped")} className={itemClass}>
+                          <Play className="size-4 text-muted-foreground" />
+                          <span className="flex-1">Play Your Year</span>
                         </Command.Item>
                         <Command.Item value="Import bank transactions" keywords={["csv", "statement", "purchases"]} onSelect={() => handleSelect("import-bank")} className={itemClass}>
                           <Download className="size-4 text-muted-foreground" />
