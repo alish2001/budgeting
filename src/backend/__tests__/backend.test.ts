@@ -6,7 +6,7 @@ import { readLunchMoneyData, type LunchMoneyData } from "@/backend/imports/lunch
 import { findAssets, saveRecords, writeBatch } from "@/backend/imports/write";
 import { migrate } from "@/backend/migrations";
 import { addPerson } from "@/backend/people";
-import { loadState, RevisionConflict, saveState, toUuid, type AppState } from "@/backend/plan-store";
+import { hasMovedOn, loadState, RevisionConflict, saveState, toUuid, type AppState } from "@/backend/plan-store";
 import { bankOfCanada, refreshMarketPrices } from "@/backend/prices/market";
 import { loanBalancesSince, pricesBetween, refreshEstimates } from "@/backend/prices/estimates";
 import { addPastPurchase, getHoldings, getSpendingByTag, getWorthHistory } from "@/backend/queries";
@@ -543,6 +543,39 @@ describe("the app's state", () => {
       await refreshEstimates(db, today);
     });
     expect(await worth()).toBeCloseTo(before + added, 1);
+  });
+
+  test("a device that sends an old value back doesn't make it today's", async () => {
+    const me = await person();
+    await addSample(database, TODAY, me);
+    const { currentPlan } = state();
+    currentPlan.budgetItems = currentPlan.budgetItems.filter(({ debt }) => !debt);
+    currentPlan.settings.assets = [];
+    await database.asUser(me, (db, space) => saveState(db, space, { currentPlan }, { revision: 0, today }));
+    const seen = await read(me);
+    const save = (plan: typeof currentPlan, revision: number) => database.asUser(me, async (db, space) => {
+      const saved = await saveState(db, space, { currentPlan: plan }, { revision, today });
+      await refreshEstimates(db, today);
+      return { revision: saved, hasMoved: await hasMovedOn(db, space, plan) };
+    });
+    const first = await save(seen.currentPlan, seen.revision);
+    expect(first.hasMoved).toBe(false);
+    const recorded = () => database.asUser(me, (db) =>
+      db.query("select on_date from prices where source = 'person' union all select on_date from balances where source = 'person'"));
+    // The car is worth less by now, as it would be after a while; the device still has the old figure.
+    await database.asUser(me, async (db) => {
+      await db.query("update prices set price = 25000 where price = 31800");
+      await refreshEstimates(db, today);
+    });
+    const second = await save(seen.currentPlan, first.revision);
+    expect(await recorded()).toEqual([]);
+    expect(second.hasMoved).toBe(true);
+    // Someone typing a new figure still counts.
+    const car = seen.currentPlan.settings.assets!.find(({ label }) => label === "Hatchback")!;
+    car.value = 9000;
+    await save(seen.currentPlan, second.revision);
+    expect(await recorded()).toHaveLength(1);
+    expect((await read(me)).currentPlan.settings.assets!.find(({ label }) => label === "Hatchback")!.value).toBe(9000);
   });
 
   test("saving after an import the app hasn't seen is refused, so nothing is lost", async () => {

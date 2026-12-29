@@ -1,4 +1,4 @@
-import { loadState, RevisionConflict, saveState, type AppChanges } from "@/backend/plan-store";
+import { hasMovedOn, loadState, RevisionConflict, saveState, type AppChanges } from "@/backend/plan-store";
 import { refreshEstimates } from "@/backend/prices/estimates";
 import { today, withUser } from "@/backend/server";
 import { isRecord, normalizePlan, normalizeSavedBudget } from "@/lib/budget-normalize";
@@ -25,8 +25,10 @@ export const PUT = withUser(async ({ request, database, userId }) => {
     return await database.asUser(userId, async (db, spaceId) => {
       const saved = await saveState(db, spaceId, changes, { revision: body.revision as number, today: today() });
       if (changes.currentPlan) await refreshEstimates(db, today());
-      // The first save meets anything imported before it, so send back the two together.
-      return { revision: saved, state: body.revision === 0 ? await loadState(db, spaceId) : undefined };
+      // The first save meets anything imported before it, and a loan or a car moves on by
+      // itself: then the app needs to hear how things stand.
+      const isNews = body.revision === 0 || (changes.currentPlan && (await hasMovedOn(db, spaceId, changes.currentPlan)));
+      return { revision: saved, state: isNews ? await loadState(db, spaceId) : undefined };
     });
   } catch (error) {
     if (error instanceof RevisionConflict) return Response.json({ error: error.message }, { status: 409 });
