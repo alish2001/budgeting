@@ -35,11 +35,15 @@ export function IncomeSection() {
   const edited = items.find((item) => item.id === editingId);
 
   return (
-    <section aria-label="Income" id="income" className="border-y border-border py-2">
+    <section
+      aria-label="Income"
+      id="income"
+      className="rounded-2xl border border-border bg-card py-1 pl-9 pr-5"
+    >
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
-        <h2 className="flex min-h-11 items-center gap-2.5 text-lg font-semibold tracking-tight">
+        <h2 className="relative flex min-h-11 items-center text-base font-semibold tracking-tight">
           <span
-            className="size-2.5 shrink-0 rounded-full"
+            className="absolute -left-4.5 size-2.5 -translate-x-1/2 rounded-full"
             style={{ backgroundColor: color }}
             aria-hidden="true"
           />
@@ -47,10 +51,10 @@ export function IncomeSection() {
         </h2>
         <Money
           value={getTotalIncome() * multiplier}
-          className="flex min-h-11 items-center text-lg font-semibold tabular-nums tracking-tight sm:order-last"
+          className="flex min-h-11 items-center text-base font-semibold tabular-nums tracking-tight sm:order-last"
         />
 
-        <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 max-sm:col-span-2">
+        <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 max-sm:col-span-2 max-sm:-ml-5">
           <AnimatePresence initial={false} mode="popLayout">
             {items.map((item) => (
               <motion.div
@@ -77,7 +81,7 @@ export function IncomeSection() {
               label="Add to Income"
               data-tour="income"
               className="min-w-0 flex-1 rounded-lg"
-              placeholder={items.length === 0 ? "Try “Salary 5200”" : "Add income…"}
+              placeholder={items.length === 0 ? "Try “Salary 5200”" : "Add…"}
               onAdd={addIncomeItem}
             />
             <button
@@ -96,7 +100,7 @@ export function IncomeSection() {
       <AnimatePresence initial={false}>
         {edited && (
           <Reveal key={edited.id}>
-            <div className="max-w-xl">
+            <div className="-ml-7 max-w-2xl">
               <RowEditor item={edited} color={color} />
             </div>
           </Reveal>

@@ -194,7 +194,10 @@ test.describe("category management", () => {
 
   test("reorder categories via Move earlier/later in dropdown menu", async ({ page }) => {
     // The initial order is Needs (0), Wants (1), Savings (2)
-    // Move Wants earlier → should become first
+    // Move Wants earlier → should become first. Only in one's own order; by
+    // default the largest comes first.
+    await page.getByRole("button", { name: "Sort: Largest first" }).click();
+    await page.getByRole("menuitemradio", { name: "My order" }).click();
     const wantsMenu = page.getByRole("button", { name: /wants options/i });
     await expect(wantsMenu).toBeVisible({ timeout: 5000 });
     await wantsMenu.click();

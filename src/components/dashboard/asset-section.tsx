@@ -13,15 +13,21 @@ import {
   getUnlisted,
   getUsualRate,
 } from "@/lib/assets";
-import { PlanSection, ROWS_CLASS } from "@/components/dashboard/plan-section";
+import {
+  COLUMNS_CLASS,
+  Figures,
+  GUTTER_CLASS,
+  PlanSection,
+} from "@/components/dashboard/plan-section";
 import { useBudget } from "@/lib/budget-context";
 import { getDebts } from "@/lib/debt";
 import { setDashboardView } from "@/lib/url-state";
-import { formatWholeMoney } from "@/lib/utils";
+import { cn, formatWholeMoney, formatPercent } from "@/lib/utils";
 
 /** What you own, and with debts taken off, what you're worth. */
 export function AssetSection() {
   const { state } = useBudget();
+  const total = getTotalOwned(state);
   const { openAsset } = useDetailDialogs();
   const unlisted = getUnlisted(state);
   const hasDebts = getDebts(state).length > 0;
@@ -47,14 +53,8 @@ export function AssetSection() {
   }
 
   return (
-    <PlanSection
-      isOutlined
-      id="assets"
-      name="Assets"
-      color="var(--positive)"
-      total={getTotalOwned(state)}
-    >
-      <div className={ROWS_CLASS}>
+    <PlanSection isOutlined id="assets" name="Assets" color="var(--positive)" total={total}>
+      <div className="divide-y divide-border/60">
         <AnimatePresence initial={false}>
           {rows.map((row) => (
             <Reveal key={row.id}>
@@ -63,16 +63,23 @@ export function AssetSection() {
                 data-row=""
                 onClick={() => openAsset(row.id)}
                 aria-label={`Edit asset ${row.label}: ${formatWholeMoney(row.value)}. ${row.detail}`}
-                className="relative flex min-h-14 w-full items-center justify-between gap-4 rounded-lg px-2.5 py-1.5 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                className={cn(
+                  "min-h-13 w-full py-1.5 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  GUTTER_CLASS,
+                  COLUMNS_CLASS,
+                )}
               >
                 <span className="min-w-0">
                   <span className="block truncate">{row.label}</span>
                   <span className="block truncate text-xs text-muted-foreground">{row.detail}</span>
                 </span>
-                <span className="shrink-0 font-medium tabular-nums">
+                <Figures
+                  bar={total > 0 ? row.value / total : 0}
+                  color="var(--positive)"
+                  percent={total > 0 ? formatPercent((Math.max(row.value, 0) / total) * 100) : ""}
+                >
                   {formatWholeMoney(row.value)}
-                </span>
-                <span aria-hidden="true" className="absolute inset-x-2.5 bottom-0 h-px bg-border" />
+                </Figures>
               </button>
             </Reveal>
           ))}
@@ -80,17 +87,17 @@ export function AssetSection() {
         <button
           type="button"
           onClick={() => openAsset()}
-          className="flex h-11 items-center gap-2.5 rounded-lg px-2.5 text-sm text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-12"
+          className="flex h-11 w-full items-center gap-2.5 px-2.5 text-sm text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-12"
         >
           <Plus className="size-4" aria-hidden="true" />
           Add asset
         </button>
       </div>
-      <div className="pt-1">
+      <div>
         <button
           type="button"
           onClick={() => setDashboardView("future")}
-          className="flex min-h-12 w-full items-center gap-2 rounded-lg px-2.5 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="flex min-h-12 w-full items-center gap-2 border-t border-border pl-9 pr-5 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <span className="flex-1">
             Net worth{hasDebts && <span className="text-muted-foreground"> after debts</span>}

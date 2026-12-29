@@ -102,7 +102,7 @@ budgeting/
 │   │   │   ├── plan-hero.tsx, allocation-bar.tsx
 │   │   │   ├── plan-grid.tsx      # The stack of sections, drag and drop
 │   │   │   ├── income-section.tsx # Income on one line
-│   │   │   ├── plan-section.tsx, reveal.tsx  # Shared headings, two-column rows, folding
+│   │   │   ├── plan-section.tsx, plan-order.tsx, reveal.tsx  # Columns, headings and folding; what comes first
 │   │   │   ├── category-section.tsx, ledger-row.tsx, quick-entry.tsx
 │   │   │   ├── transactions-view.tsx, bank-dialog.tsx  # Actual spending and its CSV import
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
@@ -341,9 +341,11 @@ The application uses a dedicated context for UI design language selection:
 - **Adding a tour step**: put `data-tour="name"` on the element and add an entry to `STEPS` in `tour.tsx`.
 - **Only one row is open at a time**, tracked by `EditingProvider` in `ledger-row.tsx`.
 - **Amounts are always stored monthly.** Year view multiplies for display only.
-- **Plan is a stack, not a grid of cards.** Sections sit straight on the page, one below the other, so a long category never leaves a hole beside a short one. Rows run in two columns from `sm` (`ROWS_CLASS`). The rule under a row or heading doubles as its chart (`ShareRule`): a row’s share of its section, a category’s share of income.
+- **Plan is one sheet in one column.** Every line, whatever its level, has the same columns: name, bar, share of income, amount (`COLUMNS_CLASS`, `Figures`). They line up down the page because a nested box makes up for its inset with `--end`. All bars share one scale. Headings have a band in the category’s colour; what’s under them starts where the heading’s name does.
+- **The gutter before a name** holds the dot, the plus or the drag handle, never anything outside the line.
+- **Largest first** is the default order (`plan-order.tsx`, `lib/plan-sort.ts`); “My order” is `sortOrder` and the only one that can be rearranged by hand. The order holds still while a row is open. It’s for display only and never changes the plan.
 - **Any section folds**; `lib/collapsed-sections.ts` remembers which on this device, outside the plan. Clicking a heading folds it; renaming is in the ⋯ menu. Open a section (`setCollapsed([id], false)`) before pointing someone into it.
-- **Subcategories come after a category’s own items**, each in an inset box with a light tint that adds up with depth, so it’s plain what belongs to what.
+- **Subcategories** sit among their parent’s items, each in an inset box.
 - **Rows ease their height** (`Reveal`). This is the one deliberate exception to transform/opacity-only animation: neighbours have to move with the panel.
 - **Savings** are categories with `kind: "save"`, or named like savings when unset; use `isSavingsCategory()`.
 - **A new Lab scenario goes through `LabFlow`**, full screen with one question at a time. It keeps its own draft and saves once, then shrinks into the scenario’s card. Editing afterwards happens in the card (`ScenarioEditor`), never in the flow. Steps that open with a text field must mount it synchronously (`flushSync`) from the tap, or iOS won’t open its keyboard. Results say what something costs, what financing adds and when saving up would cover it, never that spending puts someone “behind” (`getAnswer`, `getWait`). Nothing is filled in for people: the ideas on the start screen are only inspiration. Naming a home or a car (`guessTemplate`) swaps in its questions. Each answer moves the scenario’s colour by less than the last (`lib/lab-colors.ts`), and the glow and stray paths close in with it. The result is stored as `tint` on save, so later edits don’t change it. `SimulationField` bends are drawn larger than life; charts are to scale.

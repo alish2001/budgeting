@@ -18,11 +18,12 @@ test("income stays on one line however long the spending gets", async ({ page })
   expect((await income.boundingBox())!.height).toBe(before);
   expect(before).toBeLessThan(80);
 
-  // Rows pair up side by side
-  const rent = (await page.getByRole("button", { name: /^Edit Rent/ }).boundingBox())!;
-  const hydro = (await page.getByRole("button", { name: /^Edit Hydro/ }).boundingBox())!;
-  expect(Math.abs(rent.y - hydro.y)).toBeLessThan(1);
-  expect(hydro.x).toBeGreaterThan(rent.x + rent.width);
+  // One column, amounts in line at every level
+  const right = async (name: RegExp) => {
+    const box = (await page.getByRole("button", { name }).boundingBox())!;
+    return box.x + box.width;
+  };
+  expect(await right(/^Edit Hydro/)).toBe(await right(/^Edit Rent/));
 });
 
 test("an income source opens for editing and closes again", async ({ page }) => {
@@ -51,4 +52,57 @@ test("sections fold, say what's inside, and stay folded after a reload", async (
   await expect(page.getByLabel("Add to Wants")).toHaveCount(0);
   await page.getByRole("button", { name: "Expand all" }).click();
   await expect(page.getByLabel("Add to Wants")).toBeVisible();
+});
+
+test("the largest come first, once a change is done", async ({ page }) => {
+  const rows = page.getByRole("region", { name: "Needs" }).getByRole("button", { name: /^Edit / });
+  const labels = () =>
+    rows.evaluateAll((all) => all.map((row) => row.querySelector("span")!.textContent));
+  for (const entry of ["Hydro 50", "Groceries 500"]) {
+    await page.getByLabel("Add to Needs").fill(entry);
+    await page.getByLabel("Add to Needs").press("Enter");
+  }
+  await expect.poll(labels).toEqual(["Rent", "Groceries", "Hydro"]);
+
+  // Nothing trades places while an amount is being typed
+  await page.getByRole("button", { name: /^Edit Hydro/ }).click();
+  await page.getByLabel("Per month").fill("3000");
+  await expect.poll(labels).toEqual(["Rent", "Groceries"]);
+  const editor = page.getByLabel("Per month");
+  const groceries = page.getByRole("button", { name: /^Edit Groceries/ });
+  expect((await editor.boundingBox())!.y).toBeGreaterThan((await groceries.boundingBox())!.y);
+  await editor.press("Enter");
+  await expect.poll(labels).toEqual(["Hydro", "Rent", "Groceries"]);
+
+  await page.getByRole("button", { name: "Sort: Largest first" }).click();
+  await page.getByRole("menuitemradio", { name: "My order" }).click();
+  await expect.poll(labels).toEqual(["Rent", "Hydro", "Groceries"]);
+  await page.reload();
+  await expect.poll(labels).toEqual(["Rent", "Hydro", "Groceries"]);
+});
+
+test("every drag handle is inside the line it moves", async ({ page }) => {
+  await page.getByRole("button", { name: "Needs options" }).click();
+  await page.getByRole("menuitem", { name: /add subcategory/i }).click();
+  await page.getByLabel("New subcategory name").fill("Housing");
+  await page.getByLabel("New subcategory name").press("Enter");
+  await page.getByLabel("Add to Housing").fill("Hydro 50");
+  await page.getByLabel("Add to Housing").press("Enter");
+
+  const lines = [
+    [page.getByRole("button", { name: /^Edit Rent/ }), "Drag Rent"],
+    [page.getByRole("button", { name: /^Edit Hydro/ }), "Drag Hydro"],
+    [page.locator("header").filter({ hasText: "Housing" }), "Drag Housing subcategory"],
+    [page.locator("header").filter({ hasText: "Wants" }), "Drag Wants category"],
+  ] as const;
+  for (const [line, name] of lines) {
+    await line.hover();
+    const handle = page.getByRole("button", { name });
+    await expect(handle).toHaveCSS("opacity", "1");
+    const inner = (await handle.boundingBox())!;
+    const outer = (await line.boundingBox())!;
+    expect(inner.x).toBeGreaterThanOrEqual(outer.x);
+    expect(inner.y).toBeGreaterThanOrEqual(outer.y);
+    expect(inner.y + inner.height).toBeLessThanOrEqual(outer.y + outer.height);
+  }
 });

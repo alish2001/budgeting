@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   DndContext,
@@ -19,29 +19,33 @@ import {
 } from "@dnd-kit/core";
 import {
   SortableContext,
-  rectSortingStrategy,
   sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import { Landmark, PiggyBank, Shapes, type LucideIcon } from "lucide-react";
+import { ArrowUpDown, Landmark, PiggyBank, Shapes, type LucideIcon } from "lucide-react";
 import { AssetSection } from "@/components/dashboard/asset-section";
 import { CategorySection, InlineField } from "@/components/dashboard/category-section";
 import { DebtSection } from "@/components/dashboard/debt-section";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { IncomeSection } from "@/components/dashboard/income-section";
-import { EditingProvider, LedgerRow, moveRowFocus } from "@/components/dashboard/ledger-row";
+import { LedgerRow, moveRowFocus } from "@/components/dashboard/ledger-row";
 import { Reveal } from "@/components/dashboard/reveal";
-import { PlanSection, ROWS_CLASS } from "@/components/dashboard/plan-section";
+import { usePlanOrder } from "@/components/dashboard/plan-order";
+import { PlanSection, SHEET_CLASS } from "@/components/dashboard/plan-section";
 import { Button } from "@/components/ui/button";
-import { useBudget } from "@/lib/budget-context";
 import {
-  createCategory,
-  getCategoryById,
-  getTopLevelCategories,
-  getUnassignedItems,
-} from "@/lib/budget-plan";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { useBudget } from "@/lib/budget-context";
+import { createCategory, getCategoryById } from "@/lib/budget-plan";
 import { setCollapsed, useCollapsedSections } from "@/lib/collapsed-sections";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { getUnassignedColor, resolveCategoryColor } from "@/lib/design-language";
+import { setPlanSort } from "@/lib/plan-sort";
 import { usePeriod } from "@/lib/url-state";
 import { cn, formatMoney } from "@/lib/utils";
 
@@ -80,18 +84,15 @@ const collideWithInnermostZone: CollisionDetection = (args) => {
   });
 };
 
-/** The editable plan: income on one line, then every category stacked below it. */
+/** The editable plan: income on one line, then every category in one sheet. */
 export function PlanGrid({ highlightedId }: { highlightedId: string | null }) {
   const { state, moveBudgetItem, moveCategory, getSubtreeTotalForCategory } = useBudget();
   const { designLanguage } = useDesignLanguage();
   const period = usePeriod();
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const editing = useMemo(() => ({ editingId, setEditingId }), [editingId]);
   const multiplier = period === "year" ? 12 : 1;
 
-  const categories = useMemo(() => getTopLevelCategories(state), [state]);
-  const unassigned = useMemo(() => getUnassignedItems(state), [state]);
+  const { isRanked, topLevel: categories, unassigned } = usePlanOrder();
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -165,6 +166,12 @@ export function PlanGrid({ highlightedId }: { highlightedId: string | null }) {
       .sort((a, b) => a.sortOrder - b.sortOrder);
     const targetIndex = siblings.findIndex((item) => item.id === overId);
 
+    // Ranked rows have a set place, so a drop only ever changes the category.
+    if (isRanked) {
+      const item = state.budgetItems.find((candidate) => candidate.id === activeId);
+      if (item?.categoryId !== overItem.categoryId) moveBudgetItem(activeId, overItem.categoryId);
+      return;
+    }
     moveBudgetItem(activeId, overItem.categoryId, targetIndex);
   };
 
@@ -176,45 +183,48 @@ export function PlanGrid({ highlightedId }: { highlightedId: string | null }) {
   const isAllCollapsed = categories.every((category) => collapsed.includes(category.id));
 
   return (
-    <EditingProvider value={editing}>
-      <DndContext
-        sensors={sensors}
-        collisionDetection={collideWithInnermostZone}
-        // Re-measure during the drag: autoscroll otherwise leaves every rect
-        // stale, so drops resolve against positions from before the scroll.
-        measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
-        onDragStart={handleDragStart}
-        onDragEnd={handleDragEnd}
-        onDragCancel={() => setActiveDragId(null)}
+    <DndContext
+      sensors={sensors}
+      collisionDetection={collideWithInnermostZone}
+      // Re-measure during the drag: autoscroll otherwise leaves every rect
+      // stale, so drops resolve against positions from before the scroll.
+      measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
+      onDragStart={handleDragStart}
+      onDragEnd={handleDragEnd}
+      onDragCancel={() => setActiveDragId(null)}
+    >
+      <div
+        onKeyDown={(event) => {
+          const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+          if (step === 0 || !(event.target instanceof HTMLElement)) return;
+          if (!event.target.matches("[data-row]")) return;
+          if (moveRowFocus(event.target, step)) event.preventDefault();
+        }}
       >
-        <div
-          onKeyDown={(event) => {
-            const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-            if (step === 0 || !(event.target instanceof HTMLElement)) return;
-            if (!event.target.matches("[data-row]")) return;
-            if (moveRowFocus(event.target, step)) event.preventDefault();
-          }}
-        >
-          <IncomeSection />
-          <div className="-mx-2.5 mt-8 space-y-7">
+        <IncomeSection />
+        <div className="mt-8 space-y-4">
+          <div className="mb-2 flex flex-wrap items-center gap-x-1">
+            <p className="mr-auto text-sm text-muted-foreground">
+              Where it goes<span className="max-sm:hidden">, as a share of income</span>
+            </p>
+            <SortMenu />
             {categories.length > 1 && (
-              <div className="mb-2 flex items-center justify-between pl-2.5">
-                <p className="text-sm text-muted-foreground">Where it goes</p>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="px-2.5 font-normal text-muted-foreground pointer-coarse:h-11"
-                  onClick={() =>
-                    setCollapsed(
-                      categories.map((category) => category.id),
-                      !isAllCollapsed,
-                    )
-                  }
-                >
-                  {isAllCollapsed ? "Expand all" : "Collapse all"}
-                </Button>
-              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="-mr-2.5 px-2.5 font-normal text-muted-foreground pointer-coarse:h-11"
+                onClick={() =>
+                  setCollapsed(
+                    categories.map((category) => category.id),
+                    !isAllCollapsed,
+                  )
+                }
+              >
+                {isAllCollapsed ? "Expand all" : "Collapse all"}
+              </Button>
             )}
+          </div>
+          <div className={cn(SHEET_CLASS, "divide-y divide-border")}>
             {categories.map((category) => (
               <motion.div
                 key={category.id}
@@ -229,30 +239,38 @@ export function PlanGrid({ highlightedId }: { highlightedId: string | null }) {
               </motion.div>
             ))}
             {showUnassigned && <UnassignedSection />}
-            {hasAssets && <AssetSection />}
-            {hasDebts && <DebtSection />}
-            {showPromoteZone && <PromoteZone />}
-            <AddCategory offersAsset={!hasAssets} offersDebt={!hasDebts} />
           </div>
+          {showPromoteZone && <PromoteZone />}
+          {hasAssets && (
+            <div className={SHEET_CLASS}>
+              <AssetSection />
+            </div>
+          )}
+          {hasDebts && (
+            <div className={SHEET_CLASS}>
+              <DebtSection />
+            </div>
+          )}
+          <AddCategory offersAsset={!hasAssets} offersDebt={!hasDebts} />
         </div>
+      </div>
 
-        <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }}>
-          {activeItem ? (
-            <DragChip label={activeItem.label} amount={activeItem.amount * multiplier} />
-          ) : activeCategory ? (
-            <DragChip
-              label={activeCategory.name}
-              amount={getSubtreeTotalForCategory(activeCategory.id) * multiplier}
-              color={resolveCategoryColor(
-                activeCategory.colorToken,
-                activeCategory.sortOrder,
-                designLanguage,
-              )}
-            />
-          ) : null}
-        </DragOverlay>
-      </DndContext>
-    </EditingProvider>
+      <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }}>
+        {activeItem ? (
+          <DragChip label={activeItem.label} amount={activeItem.amount * multiplier} />
+        ) : activeCategory ? (
+          <DragChip
+            label={activeCategory.name}
+            amount={getSubtreeTotalForCategory(activeCategory.id) * multiplier}
+            color={resolveCategoryColor(
+              activeCategory.colorToken,
+              activeCategory.sortOrder,
+              designLanguage,
+            )}
+          />
+        ) : null}
+      </DragOverlay>
+    </DndContext>
   );
 }
 
@@ -275,11 +293,40 @@ function DragChip({ label, amount, color }: { label: string; amount: number; col
   );
 }
 
+function SortMenu() {
+  const { isRanked } = usePlanOrder();
+  const label = isRanked ? "Largest first" : "My order";
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={`Sort: ${label}`}
+          className="px-2.5 font-normal text-muted-foreground pointer-coarse:h-11"
+        >
+          <ArrowUpDown /> {label}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuRadioGroup
+          value={isRanked ? "largest" : "manual"}
+          onValueChange={(value) => setPlanSort(value === "manual" ? "manual" : "largest")}
+        >
+          <DropdownMenuRadioItem value="largest">Largest first</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="manual">My order</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function UnassignedSection() {
-  const { state, getTotalForCategory } = useBudget();
+  const { getTotalForCategory } = useBudget();
   const { designLanguage } = useDesignLanguage();
   const period = usePeriod();
-  const items = getUnassignedItems(state);
+  const { isRanked, unassigned: items } = usePlanOrder();
   const color = getUnassignedColor(designLanguage);
   const total = getTotalForCategory(null);
   const { setNodeRef, isOver } = useDroppable({
@@ -294,7 +341,6 @@ function UnassignedSection() {
       animate={{ opacity: 1 }}
       transition={{ duration: 0.15 }}
       style={{ boxShadow: isOver ? `inset 0 0 0 2px ${color}` : undefined }}
-      className="rounded-xl"
     >
       <PlanSection
         id="unassigned"
@@ -302,19 +348,22 @@ function UnassignedSection() {
         color={color}
         total={total * (period === "year" ? 12 : 1)}
       >
-        <SortableContext items={items.map((item) => item.id)} strategy={rectSortingStrategy}>
-          <div className={ROWS_CLASS}>
+        <SortableContext
+          items={items.map((item) => item.id)}
+          strategy={isRanked ? () => null : verticalListSortingStrategy}
+        >
+          <div className="divide-y divide-border/60">
             <AnimatePresence initial={false}>
               {items.map((item) => (
                 <Reveal key={item.id}>
-                  <LedgerRow item={item} color={color} weight={total > 0 ? item.amount / total : 0} />
+                  <LedgerRow item={item} color={color} />
                 </Reveal>
               ))}
             </AnimatePresence>
           </div>
         </SortableContext>
         {items.length === 0 && (
-          <p className="px-2.5 py-2 text-sm text-muted-foreground">
+          <p className="px-9 py-3 text-sm text-muted-foreground">
             Drop here to take it out of a category
           </p>
         )}
@@ -372,7 +421,7 @@ function AddCategory({ offersAsset, offersDebt }: { offersAsset: boolean; offers
   }
 
   return (
-    <div className="flex min-h-16 items-center sm:gap-2">
+    <div className="flex min-h-16 items-center sm:-ml-2.5 sm:gap-2">
       <AddButton
         Icon={Shapes}
         // The colour it's about to get

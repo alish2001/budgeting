@@ -7,41 +7,88 @@ import { Money } from "@/components/dashboard/money";
 import { setCollapsed, useCollapsedSections } from "@/lib/collapsed-sections";
 import { cn } from "@/lib/utils";
 
-/** Sections sit on the page itself. Rows reach past its margin, so their text lines up with it. */
-export const SECTION_CLASS = "min-w-0 rounded-xl";
+/** One sheet holds a stack of sections, told apart by their headings. */
+export const SHEET_CLASS = "overflow-clip rounded-2xl border border-border bg-card";
 
-/** Rows run side by side once there's room, so a long list stays short. */
-export const ROWS_CLASS =
-  "grid grid-cols-[minmax(0,1fr)] gap-x-8 sm:grid-cols-[repeat(2,minmax(0,1fr))] lg:gap-x-12";
+/** Where a line's own text starts. The space before it holds the dot, the handle or the plus. */
+export const GUTTER_CLASS = "pl-9";
+
+/**
+ * The same columns on every line, whatever its level: name, bar, share, amount.
+ * All but the name have a set width and `--end` makes up for how far a box is
+ * set in, so they line up down the whole sheet.
+ */
+export const COLUMNS_CLASS =
+  "grid grid-cols-[minmax(0,1fr)_2rem_5.75rem] items-center gap-x-2 pr-[var(--end,1.25rem)] sm:grid-cols-[minmax(0,1fr)_8rem_3rem_7rem] sm:gap-x-3 lg:grid-cols-[minmax(0,1fr)_22rem_3rem_7.5rem]";
 
 const SPRING = { type: "spring", stiffness: 300, damping: 34 } as const;
 
-/** A hairline that doubles as a chart: the lit part is the share. */
-export function ShareRule({
-  share,
+/** The last three columns. */
+export function Figures({
+  bar,
   color,
-  isQuiet,
+  percent,
+  isHeading,
+  target,
+  children,
+}: {
+  /** 0–1 of the column. */
+  bar: number;
+  color: string;
+  percent: string;
+  isHeading?: boolean;
+  /** 0–1 of the column. */
+  target?: number;
+  children: React.ReactNode;
+}) {
+  return (
+    <>
+      <span aria-hidden="true" className="relative max-sm:hidden">
+        <motion.span
+          className={cn("block w-full rounded-full", isHeading ? "h-1.5" : "h-1 opacity-60")}
+          style={{ background: color, originX: 0 }}
+          initial={{ scaleX: 0 }}
+          animate={{ scaleX: Math.min(Math.max(bar, 0), 1) }}
+          transition={SPRING}
+        />
+        {target !== undefined && target > 0 && (
+          <span
+            className="absolute -inset-y-1 w-0.5 rounded-full bg-foreground"
+            style={{ left: `calc(${Math.min(target, 1) * 100}% - 1px)` }}
+          />
+        )}
+      </span>
+      <span className="text-right text-xs tabular-nums text-muted-foreground">{percent}</span>
+      <span className="justify-self-end whitespace-nowrap tabular-nums">{children}</span>
+    </>
+  );
+}
+
+/** The heading's dot. Where the section can be dragged, it makes way for the handle. */
+export function SectionDot({
+  color,
+  isOutlined,
   className,
 }: {
-  /** 0–1 */
-  share: number;
   color: string;
-  /** For rows, so they stay behind their heading. */
-  isQuiet?: boolean;
+  isOutlined?: boolean;
   className?: string;
 }) {
   return (
-    <span aria-hidden="true" className={cn("block h-px bg-border", className)}>
-      <motion.span
-        className={cn("-mt-px block h-0.5 w-full", isQuiet && "opacity-55")}
-        style={{ background: color, originX: 0 }}
-        initial={{ scaleX: 0 }}
-        animate={{ scaleX: Math.min(Math.max(share, 0), 1) }}
-        transition={SPRING}
-      />
-    </span>
+    <span
+      aria-hidden="true"
+      className={cn(
+        "absolute left-4.5 top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full",
+        className,
+      )}
+      style={isOutlined ? { border: `2px solid ${color}` } : { backgroundColor: color }}
+    />
   );
 }
+
+/** Always in the gutter of the line it moves, inside the part that lights up. */
+export const HANDLE_CLASS =
+  "absolute left-4.5 top-1/2 z-10 flex h-8 w-6 -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none items-center justify-center rounded text-muted-foreground opacity-0 outline-none transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing pointer-coarse:hidden";
 
 /** A name that folds its section away. */
 export function SectionToggle({
@@ -97,23 +144,21 @@ export function PlanSection({ id, name, color, isOutlined, total, children }: Pl
   const toggle = () => setCollapsed([id], isExpanded);
 
   return (
-    <section aria-label={name} className={SECTION_CLASS}>
+    <section aria-label={name} className="min-w-0">
       <header
-        className="cursor-pointer px-2.5"
+        className="cursor-pointer bg-muted/60"
         onClick={(event) => toggleFromHeader(event, toggle)}
       >
-        <div className="flex min-h-11 items-center gap-2.5">
-          <span
-            className="size-2.5 shrink-0 rounded-full"
-            style={isOutlined ? { border: `2px solid ${color}` } : { backgroundColor: color }}
-            aria-hidden="true"
-          />
-          <h2 className="min-w-0 flex-1 text-lg font-semibold tracking-tight">
+        <div className={cn("relative min-h-13", GUTTER_CLASS, COLUMNS_CLASS)}>
+          <SectionDot color={color} isOutlined={isOutlined} />
+          <h2 className="min-w-0 text-base font-semibold tracking-tight">
             <SectionToggle name={name} isExpanded={isExpanded} onToggle={toggle} />
           </h2>
-          <Money value={total} className="text-lg font-semibold tabular-nums tracking-tight" />
+          <Money
+            value={total}
+            className="col-start-3 justify-self-end text-base font-semibold tabular-nums tracking-tight sm:col-start-4"
+          />
         </div>
-        <span aria-hidden="true" className="block h-px bg-border" />
       </header>
       <AnimatePresence initial={false}>
         {isExpanded && <Reveal key="body">{children}</Reveal>}

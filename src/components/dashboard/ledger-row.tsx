@@ -6,7 +6,13 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { GripVertical, Trash2 } from "lucide-react";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
-import { ShareRule } from "@/components/dashboard/plan-section";
+import {
+  COLUMNS_CLASS,
+  Figures,
+  GUTTER_CLASS,
+  HANDLE_CLASS,
+} from "@/components/dashboard/plan-section";
+import { usePlanOrder } from "@/components/dashboard/plan-order";
 import { Reveal } from "@/components/dashboard/reveal";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
@@ -16,7 +22,7 @@ import { getCategoriesInTreeOrder, getCategoryPathLabel } from "@/lib/budget-pla
 import { getMonthlyPay } from "@/lib/pay";
 import { isCalculation, parseAmount } from "@/lib/money-input";
 import { usePeriod } from "@/lib/url-state";
-import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
+import { cn, formatMoney, formatPercent, formatWholeMoney } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
 // Which row is open. One at a time, across the whole plan.
@@ -53,11 +59,9 @@ export interface LedgerItem {
 interface LedgerRowProps {
   item: LedgerItem;
   color: string;
-  /** Share of the section’s total, 0–1. Lights up the rule below. */
-  weight: number;
 }
 
-export function LedgerRow({ item, color, weight }: LedgerRowProps) {
+export function LedgerRow({ item, color }: LedgerRowProps) {
   const { editingId } = useEditing();
   const isEditing = editingId === item.id;
 
@@ -67,15 +71,13 @@ export function LedgerRow({ item, color, weight }: LedgerRowProps) {
     <AnimatePresence initial={false}>
       {isEditing ? (
         <Reveal key="editor">
-          <RowEditor item={item} color={color} />
+          <div className="max-w-2xl px-2 sm:pl-7">
+            <RowEditor item={item} color={color} />
+          </div>
         </Reveal>
       ) : (
         <Reveal key="summary">
-          {item.categoryId === undefined ? (
-            <RowSummary item={item} color={color} weight={weight} />
-          ) : (
-            <SortableRow item={item} color={color} weight={weight} />
-          )}
+          <SortableRow item={item} color={color} />
         </Reveal>
       )}
     </AnimatePresence>
@@ -102,7 +104,7 @@ function SortableRow(props: LedgerRowProps) {
           <button
             type="button"
             aria-label={`Drag ${item.label}`}
-            className="absolute -left-5 top-1/2 flex h-8 w-5 -translate-y-1/2 cursor-grab touch-none items-center justify-center rounded text-muted-foreground opacity-0 outline-none transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover/row:opacity-100 active:cursor-grabbing pointer-coarse:hidden"
+            className={cn(HANDLE_CLASS, "group-hover/row:opacity-100")}
             {...attributes}
             {...listeners}
           >
@@ -117,24 +119,16 @@ function SortableRow(props: LedgerRowProps) {
 function RowSummary({
   item,
   color,
-  weight,
   handle,
 }: LedgerRowProps & { handle?: React.ReactNode }) {
   const { setEditingId } = useEditing();
-  const { removeBudgetItem, removeIncomeItem } = useBudget();
+  const { removeBudgetItem } = useBudget();
+  const { barFor, percentOf } = usePlanOrder();
   const period = usePeriod();
   const { openPay } = useDetailDialogs();
-  // Salaries and what comes out of them are worked out, so they open as a form.
-  const salaryId = item.pay ? item.id : item.fromPay?.incomeId;
-  const multiplier = period === "year" ? 12 : 1;
+  // What comes out of a salary is worked out, so it opens the salary's form.
+  const salaryId = item.fromPay?.incomeId;
   const shown = item.amount * (period === "year" ? 12 : 1);
-
-  const payDetail = item.pay && describePay(item.pay, multiplier);
-
-  const remove = () => {
-    if (item.categoryId === undefined) removeIncomeItem(item.id);
-    else removeBudgetItem(item.id);
-  };
 
   return (
     <div className="group/row relative">
@@ -149,20 +143,20 @@ function RowSummary({
           if (event.key === "Backspace" || event.key === "Delete") {
             event.preventDefault();
             moveRowFocus(event.currentTarget, 1);
-            remove();
+            removeBudgetItem(item.id);
           }
         }}
         aria-label={`Edit ${item.label}: ${formatMoney(shown)} a ${period}`}
-        className="relative flex min-h-11 w-full items-center justify-between gap-4 rounded-lg px-2.5 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-12"
+        className={cn(
+          "min-h-10 w-full text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-12",
+          GUTTER_CLASS,
+          COLUMNS_CLASS,
+        )}
       >
-        <ShareRule share={weight} color={color} className="absolute inset-x-2.5 bottom-0" isQuiet />
-        <span className={cn("relative min-w-0", payDetail && "py-2")}>
-          <span className="block truncate">{item.label}</span>
-          {payDetail && (
-            <span className="block truncate text-xs text-muted-foreground">{payDetail}</span>
-          )}
-        </span>
-        <span className="relative shrink-0 font-medium tabular-nums">{formatMoney(shown)}</span>
+        <span className="truncate">{item.label}</span>
+        <Figures bar={barFor(item.amount)} color={color} percent={formatPercent(percentOf(item.amount))}>
+          {formatMoney(shown)}
+        </Figures>
       </button>
     </div>
   );
