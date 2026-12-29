@@ -72,7 +72,7 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
 
   const milestones = [
     { label: "3 months of expenses", detail: "A basic emergency fund", amount: spending * 3, from: reachable },
-    { label: "$100,000", detail: "Returns start to pull their weight", amount: 100_000, from: money },
+    { label: "$100,000", detail: "In savings and investments, after debts", amount: 100_000, from: money },
     { label: "A year off", detail: "12 months of expenses", amount: spending * 12, from: reachable },
     { label: "$1 million", detail: "In today’s dollars", amount: 1_000_000, from: netWorth },
     {
@@ -247,19 +247,19 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
             />
             <div className="flex min-h-12 items-center justify-between gap-4">
               <div className="text-muted-foreground">Planned savings</div>
-              <div className="font-medium tabular-nums">{formatMoney(contribution.saved)}/mo</div>
+              <div className="font-medium tabular-nums">{formatWholeMoney(contribution.saved)}/mo</div>
             </div>
             {contribution.unplanned < 0 ? (
               <div className="flex min-h-12 items-center justify-between gap-4">
                 <div className="text-muted-foreground">Overspending</div>
                 <div className="font-medium tabular-nums text-negative">
-                  {formatMoney(contribution.unplanned)}/mo
+                  {formatWholeMoney(contribution.unplanned)}/mo
                 </div>
               </div>
             ) : (
               <label className="flex min-h-12 cursor-pointer items-center justify-between gap-4">
                 <span className="text-muted-foreground">
-                  Keep what’s left over ({formatMoney(contribution.unplanned)}/mo)
+                  Keep what’s left over ({formatWholeMoney(contribution.unplanned)}/mo)
                 </span>
                 <input
                   type="checkbox"
