@@ -15,12 +15,12 @@ import { useBudget } from "@/lib/budget-context";
 import {
   getCategoriesInTreeOrder,
   getCategoryPathLabel,
-  isSavingsCategory,
 } from "@/lib/budget-plan";
 import {
   getInterestPlusExtra,
   guessRepayment,
   needsRepayment,
+  suggestDebtCategory,
   toLoan,
 } from "@/lib/debt";
 import { addMonths, monthName, toMonthKey } from "@/lib/lab";
@@ -55,7 +55,6 @@ export function DebtDialog({ open, onOpenChange, itemId }: DebtDialogProps) {
 }
 
 const ADD_NEW = "new";
-const LOOKS_LIKE_DEBT = /debt|loan|credit/i;
 
 type Kind = Repayment["kind"] | "monthly";
 
@@ -84,7 +83,6 @@ function DebtForm({ itemId, onClose }: { itemId: string | null; onClose: () => v
   const { state, setDebt, removeDebt } = useBudget();
   const editing = state.budgetItems.find((item) => item.id === itemId);
   const categories = getCategoriesInTreeOrder(state).map(({ category }) => category);
-  const spending = categories.filter((category) => !isSavingsCategory(state, category.id));
   // A payment that's already in the plan shouldn't be counted twice.
   const payments = editing
     ? []
@@ -113,12 +111,11 @@ function DebtForm({ itemId, onClose }: { itemId: string | null; onClose: () => v
   const [month, setMonth] = useState(() =>
     saved?.kind === "once" && saved.month >= thisMonth ? saved.month : addMonths(thisMonth, 3),
   );
-  const [categoryId, setCategoryId] = useState(
-    () =>
-      editing?.categoryId ??
-      (spending.find((category) => LOOKS_LIKE_DEBT.test(category.name)) ?? spending[0] ?? categories[0])
-        ?.id ?? "",
+  // One that's already paid from somewhere stays there, Unassigned ("") included.
+  const [chosenCategoryId, setChosenCategoryId] = useState<string | null>(() =>
+    editing && editing.amount > 0 ? (editing.categoryId ?? "") : null,
   );
+  const categoryId = chosenCategoryId ?? suggestDebtCategory(state, label) ?? "";
 
   const balance = parseAmount(balanceText);
   const annualRate = rateText.trim() ? parseAmount(rateText.replace(/%\s*$/, "")) : 0;
@@ -278,7 +275,7 @@ function DebtForm({ itemId, onClose }: { itemId: string | null; onClose: () => v
         <SelectField
           label={kind === "statement" ? "Count it in" : "Count the payment in"}
           value={categoryId}
-          onChange={setCategoryId}
+          onChange={setChosenCategoryId}
         >
           {categories.map((category) => (
             <option key={category.id} value={category.id}>
