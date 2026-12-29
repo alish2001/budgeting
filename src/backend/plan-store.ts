@@ -292,12 +292,13 @@ async function saveMoney(db: Db, spaceId: string, ids: Ids, plan: BudgetPlan, se
     ...(plan.settings.assets ?? []).map((asset) => ({
       id: ids.toRow(asset.id), name: asset.label, value: asset.value, rate: asset.annualRate ?? null,
       kind: ACCOUNT_KIND[asset.kind], isThing: THINGS.has(asset.kind), appKind: asset.kind as AssetKind | "debt",
+      usualRate: getUsualRate(asset.kind, plan.settings) as number | null,
     })),
     ...plan.budgetItems.flatMap((item) =>
       item.debt
         ? [{
             id: ids.toRow(item.id), name: item.label, value: -item.debt.balance, rate: item.debt.annualRate,
-            kind: debtKind(item.label, item.debt), isThing: false, appKind: "debt" as const,
+            kind: debtKind(item.label, item.debt), isThing: false, appKind: "debt" as const, usualRate: null,
           }]
         : [],
     ),
@@ -339,21 +340,18 @@ async function saveMoney(db: Db, spaceId: string, ids: Ids, plan: BudgetPlan, se
         balances.push({ ...row, asset_id: assetId, units: 1 });
       }
       if (isChanged) prices.push({ asset_id: assetId, on_date: today, price: Math.max(0, account.value), source: "person" });
-      if (account.rate !== null && account.rate !== known?.rule_rate) {
-        rules.push({ asset_id: assetId, method: "growth", annual_rate: account.rate });
-      } else if (account.rate === null && known && known.rule_rate !== null) {
-        await db.query("delete from price_rules where asset_id = $1", [assetId]);
-      }
+      // The app leaves out a rate that is the usual one, so a missing one isn't "none".
+      const rate = account.rate ?? (known && known.rule_rate !== null ? account.usualRate : null);
+      if (rate !== null && rate !== known?.rule_rate) rules.push({ asset_id: assetId, method: "growth", annual_rate: rate });
       continue;
     }
     // An account holding shares or coins is worth what they're worth; one figure can't say which changed.
     if (isChanged && (!known || known.holdings === 0 || (known.holdings === 1 && known.is_currency))) {
       balances.push({ ...row, asset_id: known?.asset_id ?? money.id, units: account.value });
     }
-    if (account.rate !== null && account.rate !== known?.rate) {
-      rates.push({ space_id: spaceId, account_id: account.id, starts_on: today, annual_rate: account.rate });
-    } else if (account.rate === null && known && known.rate !== null) {
-      await db.query("delete from account_rates where account_id = $1", [account.id]);
+    const rate = account.rate ?? (known && known.rate !== null ? account.usualRate : null);
+    if (rate !== null && rate !== known?.rate) {
+      rates.push({ space_id: spaceId, account_id: account.id, starts_on: today, annual_rate: rate });
     }
   }
   await insertRows(db, "assets", { id: "uuid", owner_id: "uuid", kind: "text", name: "text", quote: "text" }, things,

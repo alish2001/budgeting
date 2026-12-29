@@ -530,6 +530,21 @@ describe("the app's state", () => {
     expect(await worth()).toBe(680);
   });
 
+  test("opening and saving leaves the worth of a home and a car alone", async () => {
+    const me = await person();
+    await addSample(database, TODAY, me);
+    const worth = async () => (await database.asUser(me, (db) => getHoldings(db, TODAY))).reduce((sum, { value }) => sum + value, 0);
+    const before = await worth();
+    await database.asUser(me, (db, space) => saveState(db, space, { currentPlan: state().currentPlan }, { revision: 0, today }));
+    const added = (await worth()) - before;
+    const seen = await read(me);
+    await database.asUser(me, async (db, space) => {
+      await saveState(db, space, { currentPlan: seen.currentPlan }, { revision: seen.revision, today });
+      await refreshEstimates(db, today);
+    });
+    expect(await worth()).toBeCloseTo(before + added, 1);
+  });
+
   test("saving after an import the app hasn't seen is refused, so nothing is lost", async () => {
     const me = await person();
     const { currentPlan, spending } = state();
