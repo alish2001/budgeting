@@ -3,11 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AnimatePresence, motion, useInView } from "framer-motion";
-import { ChevronDown, Plus } from "lucide-react";
+import { Car, ChevronDown, House, Plus, Repeat, ShoppingBag, TrendingDown } from "lucide-react";
 import { EmptyView } from "@/components/dashboard/flow-view";
 import { NumberField } from "@/components/dashboard/lab-fields";
 import type { Box, LabFlowProps } from "@/components/dashboard/lab-flow";
-import { LabStart, TemplateMenu, TEMPLATES } from "@/components/dashboard/lab-start";
+import { LabStart } from "@/components/dashboard/lab-start";
 import {
   EASE_OUT,
   getTintColor,
@@ -26,6 +26,12 @@ import { ScenarioEditor } from "@/components/dashboard/scenario-editor";
 import { Segmented } from "@/components/dashboard/segmented";
 import { ValueChart } from "@/components/dashboard/value-chart";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useBudget } from "@/lib/budget-context";
 import { createId, getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
 import { getDebtProjection, getDebts } from "@/lib/debt";
@@ -35,13 +41,14 @@ import { useDesignLanguage } from "@/lib/design-language-context";
 import {
   addMonths,
   compareWithPayingUpfront,
-  createScenario,
+  createBlankScenario,
   getAmortization,
   getStart,
   hasAmount,
   simulate,
   summarizeLoan,
   toMonthKey,
+  type ScenarioTemplate,
 } from "@/lib/lab";
 import {
   DEFAULT_ANNUAL_INFLATION,
@@ -52,6 +59,14 @@ import {
 } from "@/lib/projection";
 import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
 import type { PurchaseScenario, Scenario, ScenarioLoan } from "@/types/budget";
+
+const TEMPLATES: { id: ScenarioTemplate; title: string; Icon: typeof Car }[] = [
+  { id: "car", title: "Buy a car", Icon: Car },
+  { id: "home", title: "Buy a home", Icon: House },
+  { id: "purchase", title: "Buy something", Icon: ShoppingBag },
+  { id: "pay", title: "Change in pay", Icon: TrendingDown },
+  { id: "monthly", title: "New monthly cost", Icon: Repeat },
+];
 
 const HORIZONS = ["1", "3", "5", "10", "20", "30"] as const;
 type Horizon = (typeof HORIZONS)[number];
@@ -90,7 +105,7 @@ function tintOf(scenario: Scenario, index: number): number {
   return scenario.tint ?? getStartTint(index);
 }
 
-type PendingFlow = Pick<LabFlowProps, "template" | "origin" | "takenTints" | "initial" | "suggestion">;
+type PendingFlow = Pick<LabFlowProps, "template" | "origin" | "takenTints" | "initial">;
 
 /** Scrolls so a new row can be seen, with as much of the result above it as fits. */
 function bringIntoView(id: string): Box | null {
@@ -169,22 +184,22 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
       (item) => /\b(rent|mortgage)\b/i.test(item.label) && !isSavingsCategory(state, item.categoryId),
     )?.amount ?? 0;
 
-  const add: React.ComponentProps<typeof TemplateMenu>["onPick"] = (template, origin, idea) => {
+  const add = (
+    template: ScenarioTemplate,
+    origin: Box,
+    tint = getStartTint(TEMPLATES.findIndex(({ id }) => id === template)),
+  ) => {
     setEditing(null);
     const takenTints = saved.map(tintOf);
-    const scenario = createScenario(template, {
+    const scenario = createBlankScenario(template, {
       id: createId(),
       startMonth: addMonths(thisMonth, 1),
       income,
       rent,
     });
-    const tint = idea?.tint ?? getStartTint(TEMPLATES.findIndex(({ id }) => id === template));
-    const initial = {
-      ...scenario,
-      tint: avoidTints(tint, takenTints),
-    };
+    const initial = { ...scenario, tint: avoidTints(tint, takenTints) };
     // Now, while the tap still counts: a phone only opens its keyboard then
-    flushSync(() => setFlow({ template, origin, takenTints, initial, suggestion: idea?.suggestion }));
+    flushSync(() => setFlow({ template, origin, takenTints, initial }));
   };
 
   const focusRow = (id: string | undefined) => {
@@ -199,6 +214,7 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
       {...flow}
       assumptions={assumptions}
       income={income}
+      rent={rent}
       leftNow={contribution.unplanned}
       onSave={(scenario) => {
         flushSync(() => saveScenario(scenario));
@@ -246,7 +262,7 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
       <>
         {flowDialog}
         <div key="start" ref={heroRef}>
-          <LabStart assumptions={assumptions} planName={isSamplePlan(state) ? "the sample plan" : "your plan"} income={income} rent={rent} isPaused={flow !== null} onPick={add} />
+          <LabStart assumptions={assumptions} planName={isSamplePlan(state) ? "the sample plan" : "your plan"} income={income} rent={rent} isPaused={flow !== null} onStart={(origin, tint) => add("purchase", origin, tint)} />
         </div>
       </>
     );
@@ -381,15 +397,31 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
                 ))}
               </AnimatePresence>
             </div>
-            <TemplateMenu onPick={add}>
-              <Button
-                variant="ghost"
-                data-lab-add=""
-                className="mt-2 -ml-1 text-muted-foreground hover:text-foreground pointer-coarse:h-11"
-              >
-                <Plus /> Try something else
-              </Button>
-            </TemplateMenu>
+            {/* Not modal, which would hold on to focus that the flow's first field needs */}
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  data-lab-add=""
+                  className="mt-2 -ml-1 text-muted-foreground hover:text-foreground pointer-coarse:h-11"
+                >
+                  <Plus /> Try something else
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
+                {TEMPLATES.map(({ id, title, Icon }) => (
+                  <DropdownMenuItem
+                    key={id}
+                    onSelect={() => {
+                      const button = document.querySelector("[data-lab-add]");
+                      if (button) add(id, button.getBoundingClientRect());
+                    }}
+                  >
+                    <Icon className="size-4" /> {title}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </section>
 
           <section className="border-t border-border pt-5 text-sm sm:text-base">

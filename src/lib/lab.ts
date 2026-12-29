@@ -340,6 +340,27 @@ export function createScenario(
   }
 }
 
+/** The same, with the amount left for you to say. */
+export function createBlankScenario(...args: Parameters<typeof createScenario>): Scenario {
+  const scenario = createScenario(...args);
+  if (scenario.kind === "cash") return { ...scenario, amount: 0 };
+  const { loan } = scenario;
+  return { ...scenario, price: 0, ...(loan && { loan: { ...loan, downPayment: 0 } }) };
+}
+
+const HOMES = /\b(home|house|townhouse|townhome|condo|cottage|cabin|duplex|bungalow)$/i;
+const NOT_HOMES = /\b(dog|cat|bird|doll|play|tree|bounce|bouncy|green|mobile app)\s?house$/i;
+const CARS = /\b(car|truck|suv|van|minivan|campervan|pickup|convertible|sedan|hatchback)$/i;
+const NOT_CARS = /\b(toy|rc|remote control|model|moving|rental)\s(car|truck|van)$/i;
+
+/** Knows a home or a car from its name, so it can ask about a mortgage or a car loan. */
+export function guessTemplate(name: string): "home" | "car" | "purchase" {
+  const said = name.trim().replace(/[.!?]+$/, "");
+  if (HOMES.test(said) && !NOT_HOMES.test(said)) return "home";
+  if (CARS.test(said) && !NOT_CARS.test(said)) return "car";
+  return "purchase";
+}
+
 export function hasAmount(scenario: Scenario): boolean {
   return scenario.kind === "cash" ? scenario.amount !== 0 : scenario.price > 0;
 }

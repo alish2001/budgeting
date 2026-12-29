@@ -9,7 +9,6 @@ import { BigAmount, BigText, Chips, Dial, widthInEms } from "@/components/dashbo
 import { PayPaths } from "@/components/dashboard/lab-paths";
 import { roomyMax } from "@/components/dashboard/lab-fields";
 import { EASE_OUT, getTintColor, Verdict } from "@/components/dashboard/lab-visuals";
-import type { Suggestion } from "@/components/dashboard/lab-start";
 import { Money } from "@/components/dashboard/money";
 import { lengthOptions } from "@/components/dashboard/scenario-editor";
 import { Segmented } from "@/components/dashboard/segmented";
@@ -17,7 +16,9 @@ import { getBend, NO_BEND, SimulationField } from "@/components/dashboard/simula
 import { ValueChart } from "@/components/dashboard/value-chart";
 import {
   addMonths,
+  createBlankScenario,
   getStart,
+  guessTemplate,
   hasAmount,
   monthsBetween,
   simulate,
@@ -33,19 +34,18 @@ import type { PurchaseScenario, Scenario, ScenarioLoan } from "@/types/budget";
 
 type Step = "name" | "amount" | "pay" | "loan" | "living" | "when" | "result";
 
-function getSteps(template: ScenarioTemplate, draft: Scenario): Step[] {
+function getSteps(asked: ScenarioTemplate, template: ScenarioTemplate, draft: Scenario): Step[] {
+  const name: Step[] = asked === "purchase" || asked === "monthly" ? ["name"] : [];
   const loan: Step[] = draft.kind !== "cash" && draft.loan ? ["loan"] : [];
   switch (template) {
     case "purchase":
-      return ["name", "amount", "pay", ...loan, "when", "result"];
     case "car":
-      return ["amount", "pay", ...loan, "when", "result"];
+      return [...name, "amount", "pay", ...loan, "when", "result"];
     case "home":
-      return ["amount", "loan", "living", "when", "result"];
+      return [...name, "amount", "loan", "living", "when", "result"];
     case "pay":
-      return ["amount", "when", "result"];
     case "monthly":
-      return ["name", "amount", "when", "result"];
+      return [...name, "amount", "when", "result"];
   }
 }
 
@@ -72,10 +72,6 @@ function describeForTint(draft: Scenario, initial: Scenario): Description {
   };
 }
 
-function withSuggestion(draft: Scenario, { name, price }: Suggestion): Scenario {
-  return draft.kind === "cash" ? { ...draft, label: name } : { ...draft, label: name, price };
-}
-
 /** From 0, nothing said yet, to 1, the whole picture. */
 function getCertainty(step: Step, index: number, count: number, draft: Scenario, initial: Scenario) {
   const typed =
@@ -87,21 +83,20 @@ function getCertainty(step: Step, index: number, count: number, draft: Scenario,
   return Math.min(1, (index + typed) / (count - 1));
 }
 
-const NAME_IDEAS: Partial<Record<ScenarioTemplate, string[]>> = {
-  purchase: ["Mattress", "Laptop", "Trip", "E-bike"],
-  monthly: ["Bigger apartment", "Daycare", "Gym", "Car insurance"],
-};
+/** The usual share paid up front, until you say otherwise. */
+const DOWN_SHARE: Partial<Record<ScenarioTemplate, number>> = { home: 0.2, car: 1 / 7 };
 
-function getQuestion(step: Step, template: ScenarioTemplate, draft: Scenario): string {
-  const name = draft.label.trim();
+function getQuestion(step: Step, asked: ScenarioTemplate, template: ScenarioTemplate, draft: Scenario): string {
+  // "a truck" reads as "the truck"
+  const name = draft.label.trim().replace(/^(an?|the|my|some)\s+/i, "");
   switch (step) {
     case "name":
       return template === "monthly" ? "What’s the new cost?" : "What do you want to buy?";
     case "amount":
       if (template === "pay") return "How much would your pay change each month?";
       if (template === "monthly") return `How much is ${name || "it"} a month?`;
-      if (template === "home") return "What would the home cost?";
-      if (template === "car") return "What would the car cost?";
+      if (asked === "home") return "What would the home cost?";
+      if (asked === "car") return "What would the car cost?";
       return `How much for ${name ? `the ${name}` : "it"}?`;
     case "pay":
       return "How would you pay?";
@@ -144,15 +139,15 @@ function toClip({ top, left, right, bottom }: Box): string {
 
 export interface LabFlowProps {
   template: ScenarioTemplate;
-  /** A starting point, with the usual figures filled in. */
+  /** A starting point: usual rates, but no name or price. */
   initial: Scenario;
-  suggestion?: Suggestion;
   /** Tints that other scenarios already have. */
   takenTints: number[];
   /** What was tapped. The screen grows out of it. */
   origin: Box;
   assumptions: Omit<SimulationInput, "scenarios">;
   income: number;
+  rent: number;
   leftNow: number;
   /** Saves it and says where it landed, so the screen can shrink into it. */
   onSave: (scenario: Scenario) => Box | null;
@@ -163,13 +158,13 @@ export interface LabFlowProps {
 
 /** The first time through a decision: one big question at a time. */
 export function LabFlow({
-  template,
-  initial,
-  suggestion,
+  template: asked,
+  initial: blank,
   takenTints,
   origin,
   assumptions,
   income,
+  rent,
   leftNow,
   onSave,
   onClosed,
@@ -177,17 +172,19 @@ export function LabFlow({
 }: LabFlowProps) {
   const reduceMotion = useReducedMotion();
   const visible = useVisibleArea();
+  // Naming a home or a car changes the questions that follow
+  const [{ template, initial }, setStart] = useState({ template: asked, initial: blank });
   const [draft, setDraft] = useState(initial);
-  const [step, setStep] = useState<Step>(() => getSteps(template, initial)[0]);
-  const [tookSuggestion, setTookSuggestion] = useState(false);
+  const [step, setStep] = useState<Step>(() => getSteps(asked, template, initial)[0]);
   const [direction, setDirection] = useState(1);
   const [leavingTo, setLeavingTo] = useState<Box | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
 
-  const steps = getSteps(template, draft);
+  const steps = getSteps(asked, template, draft);
   const index = steps.indexOf(step);
   const isLeaving = leavingTo !== null;
-  const canContinue = step !== "amount" || hasAmount(draft);
+  const canContinue =
+    step === "name" ? draft.label.trim() !== "" : step !== "amount" || hasAmount(draft);
 
   // Straight away, so a phone still counts the tap when the next field takes
   // focus. Otherwise its keyboard stays shut.
@@ -198,18 +195,13 @@ export function LabFlow({
     });
   const choosePath = useCallback(
     (chosen: PurchaseScenario) => {
-      const from = getSteps(template, chosen);
+      const from = getSteps(asked, template, chosen);
       setDraft(chosen);
       setDirection(1);
       setStep(from[from.indexOf("pay") + 1]);
     },
-    [template],
+    [asked, template],
   );
-  const rename = (label: string) => {
-    // Another thing has another price
-    setDraft(tookSuggestion && draft.kind !== "cash" ? { ...draft, label, price: 0 } : { ...draft, label });
-    setTookSuggestion(false);
-  };
   const save = () => {
     if (isLeaving) return;
     let landed: Box | null = null;
@@ -218,14 +210,20 @@ export function LabFlow({
     });
     setLeavingTo(landed ?? origin);
   };
+  const understand = () => {
+    if (asked !== "purchase") return;
+    const guess = guessTemplate(draft.label);
+    if (guess === template) return;
+    const { id, startMonth, label, tint } = blank;
+    const start = { ...createBlankScenario(guess, { id, startMonth, income, rent }), label, tint };
+    setStart({ template: guess, initial: start });
+    setDraft({ ...start, label: draft.label });
+  };
   const next = () => {
     if (!canContinue) return;
     if (step === "result") save();
     else {
-      if (step === "name" && suggestion && !draft.label.trim()) {
-        setTookSuggestion(true);
-        setDraft(withSuggestion(draft, suggestion));
-      }
+      if (step === "name") understand();
       goTo(index + 1);
     }
   };
@@ -239,7 +237,7 @@ export function LabFlow({
   }, [step]);
 
   const purchase = draft.kind === "cash" ? null : draft;
-  const tint = getTint(initial.tint ?? 0, describeForTint(draft, tookSuggestion && suggestion ? withSuggestion(initial, suggestion) : initial), takenTints);
+  const tint = getTint(initial.tint ?? 0, describeForTint(draft, initial), takenTints);
   const certainty = getCertainty(step, index, steps.length, draft, initial);
   const { designLanguage } = useDesignLanguage();
   const accent = getTintColor(tint, designLanguage);
@@ -381,30 +379,20 @@ export function LabFlow({
                           step === "result" && "sr-only",
                         )}
                       >
-                        {getQuestion(step, template, draft)}
+                        {getQuestion(step, asked, template, draft)}
                       </h2>
                     </DialogPrimitive.Title>
 
                     {step === "name" && (
-                      <>
-                        <div className="flex w-full flex-1 items-center">
-                          <BigText
-                            label="Name"
-                            value={draft.label}
-                            placeholder={suggestion?.name ?? NAME_IDEAS[template]?.[0] ?? "Name"}
-                            color={color}
-                            onChange={rename}
-                          />
-                        </div>
-                        <Chips
-                          label="Ideas"
-                          options={(NAME_IDEAS[template] ?? []).map((idea) => ({ value: idea, label: idea }))}
-                          onChange={(label) => {
-                            rename(label);
-                            goTo(index + 1);
-                          }}
+                      <div className="flex w-full flex-1 items-center">
+                        <BigText
+                          label="Name"
+                          value={draft.label}
+                          placeholder="Anything"
+                          color={color}
+                          onChange={(label) => setDraft({ ...draft, label })}
                         />
-                      </>
+                      </div>
                     )}
 
                     {step === "amount" && (
@@ -469,9 +457,7 @@ export function LabFlow({
                     ? "Save to Lab"
                     : index === steps.length - 2
                       ? "See what happens"
-                      : step === "name" && !draft.label.trim() && !suggestion
-                        ? "Skip"
-                        : "Next"}
+                      : "Next"}
                 </button>
               )}
             </motion.div>
@@ -558,10 +544,12 @@ function AmountStep({
   leftNow: number;
   onChange: (draft: Scenario) => void;
 }) {
-  const isMore = draft.kind === "cash" && draft.amount > 0;
+  const isMore = template === "pay" && draft.label === "Raise";
   // A new price keeps the same share down, however it's typed.
   const [downShare] = useState(() =>
-    draft.kind !== "cash" && draft.loan && draft.price > 0 ? draft.loan.downPayment / draft.price : 0,
+    draft.kind !== "cash" && draft.loan && draft.price > 0
+      ? draft.loan.downPayment / draft.price
+      : (DOWN_SHARE[template] ?? 0),
   );
   return (
     <>

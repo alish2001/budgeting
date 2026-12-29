@@ -153,8 +153,10 @@ for (const { name, options } of [
       await page.setViewportSize({ width: tall.width, height: 844 });
       await page.waitForTimeout(1800);
       await page.screenshot({ path: path.join(SCREENSHOTS_DIR, `${name}-start.png`) });
-      await page.getByRole("button", { name: "Something else" }).click();
-      await page.getByRole("menuitem", { name: /buy a car/i }).click();
+      await page.getByRole("button", { name: "Simulate it" }).click();
+      await flow.getByLabel("Name").fill("New car");
+      await next();
+      await flow.getByLabel("Amount").fill("35000");
       await next();
       await flow.getByRole("button", { name: /finance it/i }).click();
       await next("Next", "loan");

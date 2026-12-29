@@ -22,9 +22,24 @@ async function openLab(page: Page) {
   await expect(page).toHaveURL(/view=lab/);
 }
 
+/** Buying starts right away. The rest are offered once there's something in Lab. */
 async function add(page: Page, name: RegExp) {
-  await page.getByRole("button", { name: "Something else" }).click();
+  const more = page.getByRole("button", { name: "Try something else" });
+  if (!(await more.isVisible())) await addFirst(page);
+  await more.click();
   await page.getByRole("menuitem", { name }).click();
+}
+
+/** Something that changes next to nothing. */
+async function addFirst(page: Page) {
+  await page.getByRole("button", { name: "Simulate it" }).click();
+  await page.keyboard.type("Gum");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("1");
+  await page.keyboard.press("Enter");
+  await flow(page).getByRole("button", { name: /pay in full/i }).click();
+  await finish(page);
+  await page.getByRole("checkbox", { name: "Include Gum" }).uncheck();
 }
 
 const flow = (page: Page) => page.getByRole("dialog");
@@ -37,30 +52,40 @@ async function finish(page: Page) {
   await expect(flow(page)).toHaveCount(0);
 }
 
-test("ideas go by on their own, and the one on show can be simulated", async ({ page }) => {
+test("ideas go by, but the first question starts empty", async ({ page }) => {
   await openLab(page);
-  const start = page.getByRole("button", { name: "Simulate it" });
-  await expect(start).toHaveAccessibleDescription(/a car\?/);
-  await expect(start).toHaveAccessibleDescription(/100 goats\?/, { timeout: 6_000 });
-  // About to pick it, so it stays put
-  await start.hover();
-  for (let skipped = 0; skipped < 2; skipped += 1) {
-    await page.getByRole("button", { name: "Next idea" }).press("Enter");
-  }
-  await expect(start).toHaveAccessibleDescription(/a mattress\?/);
-  await start.click();
-  await expect(flow(page).getByLabel("Name")).toHaveAttribute("placeholder", "Mattress");
+  await expect(page.getByText("What if I bought a car?")).toBeAttached();
+  await expect(page.getByText("What if I bought 100 goats?")).toBeAttached({ timeout: 6_000 });
+  await page.getByRole("button", { name: "Simulate it" }).click();
+  await expect(flow(page).getByRole("heading", { name: "What do you want to buy?" })).toBeVisible();
+  await expect(flow(page).getByLabel("Name")).toBeFocused();
+  await expect(flow(page).getByLabel("Name")).toHaveValue("");
+  await expect(flow(page).getByRole("button", { name: "Next" })).toBeDisabled();
+});
+
+test("naming a home or a car asks what they need", async ({ page }) => {
+  await openLab(page);
+  await page.getByRole("button", { name: "Simulate it" }).click();
+  await page.keyboard.type("A truck");
+  await page.keyboard.press("Enter");
+  await expect(flow(page).getByRole("heading", { name: "How much for the truck?" })).toBeVisible();
+  await expect(flow(page).getByLabel("Amount")).toHaveValue("");
+  await flow(page).getByRole("button", { name: "Back" }).click();
+  await flow(page).getByLabel("Name").fill("Lake house");
   await next(page);
-  await expect(flow(page).getByLabel("Amount")).toHaveValue("4,500");
+  await page.keyboard.type("500000");
+  await page.keyboard.press("Enter");
+  await expect(flow(page).getByRole("heading", { name: "Your mortgage payment" })).toBeVisible();
+  await expect(flow(page).getByText("$100,000 (20%)")).toBeVisible();
   await next(page);
-  await flow(page).getByRole("button", { name: /pay in full/i }).click();
+  await next(page);
   await finish(page);
-  await expect(page.getByRole("button", { name: /edit mattress: \$4,500/i })).toBeFocused();
+  await expect(page.getByRole("button", { name: /edit lake house/i })).toBeFocused();
 });
 
 test("try a purchase, finance it, and find it after a reload", async ({ page }) => {
   await openLab(page);
-  await add(page, /buy something/i);
+  await page.getByRole("button", { name: "Simulate it" }).click();
   const accent = () => flow(page).evaluate((panel) => panel.style.getPropertyValue("--lab-color"));
   const first = await accent();
   await page.keyboard.type("Eight");
@@ -99,8 +124,9 @@ test("try a purchase, finance it, and find it after a reload", async ({ page }) 
 
 test("opportunity cost shows what the money could have earned", async ({ page }) => {
   await openLab(page);
-  await add(page, /buy something/i);
-  await flow(page).getByRole("button", { name: "Laptop" }).click();
+  await page.getByRole("button", { name: "Simulate it" }).click();
+  await page.keyboard.type("Laptop");
+  await page.keyboard.press("Enter");
   await expect(flow(page).getByRole("heading", { name: "How much for the Laptop?" })).toBeVisible();
   await page.keyboard.type("10000");
   await page.keyboard.press("Enter");
@@ -114,8 +140,7 @@ test("opportunity cost shows what the money could have earned", async ({ page })
 test("edit, switch off, remove and undo a pay cut; the plan stays as it was", async ({ page }) => {
   await openLab(page);
   await add(page, /change in pay/i);
-  await expect(flow(page).getByLabel("Amount")).toHaveValue("500");
-  // Typing replaces the suggestion
+  await expect(flow(page).getByLabel("Amount")).toHaveValue("");
   await page.keyboard.type("250");
   await page.keyboard.press("Enter");
   await finish(page);
@@ -132,7 +157,7 @@ test("edit, switch off, remove and undo a pay cut; the plan stays as it was", as
 
   await row.click();
   await page.getByRole("button", { name: "Remove Pay cut" }).click();
-  await expect(page.getByRole("heading", { name: /what if/i })).toBeVisible();
+  await expect(row).toHaveCount(0);
   await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
   await expect(row).toBeVisible();
 
@@ -143,6 +168,7 @@ test("edit, switch off, remove and undo a pay cut; the plan stays as it was", as
 test("a home shows its mortgage, year by year", async ({ page }) => {
   await openLab(page);
   await add(page, /buy a home/i);
+  await page.keyboard.type("700000");
   await next(page);
   await flow(page).getByRole("button", { name: "20 yr" }).click();
   await next(page);
@@ -160,7 +186,7 @@ test("a home shows its mortgage, year by year", async ({ page }) => {
 
 test("cancelling something new leaves nothing behind", async ({ page }) => {
   await openLab(page);
-  await add(page, /new monthly cost/i);
+  await page.getByRole("button", { name: "Simulate it" }).click();
   await page.keyboard.type("Daycare");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Simulate it" })).toBeVisible();
@@ -170,7 +196,10 @@ test("cancelling something new leaves nothing behind", async ({ page }) => {
 
 test("a backup brings its scenarios back", async ({ page }) => {
   await openLab(page);
-  await add(page, /buy a car/i);
+  await page.getByRole("button", { name: "Simulate it" }).click();
+  await page.keyboard.type("New car");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("35000");
   await next(page);
   await flow(page).getByRole("button", { name: /finance it/i }).click();
   await next(page);
@@ -207,9 +236,11 @@ test.describe("phone", () => {
     };
     await page.getByRole("navigation").getByRole("radio", { name: "Lab" }).tap();
     await expectNoOverflow();
-    await page.getByRole("button", { name: "Something else" }).tap();
-    await page.getByRole("menuitem", { name: /buy a home/i }).tap();
+    await page.getByRole("button", { name: "Simulate it" }).tap();
     // Focused by the same tap, which is what lets a phone open its keyboard
+    await expect(flow(page).getByLabel("Name")).toBeFocused();
+    await page.keyboard.type("New home");
+    await tapNext();
     await expect(flow(page).getByLabel("Amount")).toBeFocused();
     await expect(flow(page).getByLabel("Amount")).toHaveAttribute("inputmode", "decimal");
     await page.keyboard.type("8500000");

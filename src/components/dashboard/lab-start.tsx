@@ -1,111 +1,44 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowRight, Car, House, Repeat, ShoppingBag, TrendingDown } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { getTintColor, Verdict } from "@/components/dashboard/lab-visuals";
 import { Money } from "@/components/dashboard/money";
 import { getBend, SimulationField } from "@/components/dashboard/simulation-field";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { getStartTint } from "@/lib/lab-colors";
 import { useDesignLanguage } from "@/lib/design-language-context";
-import { addMonths, createScenario, simulate, type ScenarioTemplate, type SimulationInput } from "@/lib/lab";
-import { formatWholeMoney } from "@/lib/utils";
+import { addMonths, createScenario, simulate, type SimulationInput } from "@/lib/lab";
 import type { Scenario } from "@/types/budget";
-
-export const TEMPLATES: { id: ScenarioTemplate; title: string; Icon: typeof Car }[] = [
-  { id: "car", title: "Buy a car", Icon: Car },
-  { id: "home", title: "Buy a home", Icon: House },
-  { id: "purchase", title: "Buy something", Icon: ShoppingBag },
-  { id: "pay", title: "Change in pay", Icon: TrendingDown },
-  { id: "monthly", title: "New monthly cost", Icon: Repeat },
-];
 
 interface Idea {
   /** Finishes "What if I bought…". */
   item: string;
-  template: "car" | "home" | "purchase";
   /** What the preview assumes. */
   example: string;
-  /** For the ones without a template of their own. */
-  suggestion?: Suggestion;
+  template?: "car" | "home";
+  price?: number;
 }
 
-/** Offered as the answers, and taken if you go on without typing your own. */
-export interface Suggestion {
-  name: string;
-  price: number;
-}
-
-function idea(item: string, name: string, price: number): Idea {
-  return {
-    item,
-    template: "purchase",
-    example: `${formatWholeMoney(price)} in full`,
-    suggestion: { name, price },
-  };
-}
-
-// Neighbours differ in size, so the paths always have somewhere to go
+// Only for inspiration: none of it is filled in for you. Neighbours differ in
+// size, so the paths always have somewhere to go.
 const IDEAS: Idea[] = [
-  { item: "a car?", template: "car", example: "$35,000 financed" },
-  idea("100 goats?", "100 goats", 30_000),
-  { item: "a home?", template: "home", example: "$700,000, 20% down" },
-  idea("a mattress?", "Mattress", 4_500),
-  idea("an island?", "Island", 1_200_000),
-  idea("an e-bike?", "E-bike", 3_000),
-  idea("a T. rex?", "T. rex", 8_000_000),
+  { item: "a car?", example: "$35,000 financed", template: "car" },
+  { item: "100 goats?", example: "$30,000 in full", price: 30_000 },
+  { item: "a home?", example: "$700,000, 20% down", template: "home" },
+  { item: "a mattress?", example: "$4,500 in full", price: 4_500 },
+  { item: "an island?", example: "$1,200,000 in full", price: 1_200_000 },
+  { item: "an e-bike?", example: "$3,000 in full", price: 3_000 },
+  { item: "a T. rex?", example: "$8,000,000 in full", price: 8_000_000 },
   // Anything at all, so the paths go everywhere
-  { item: "?????", template: "purchase", example: "" },
+  { item: "?????", example: "" },
 ];
 
 const IDEA_SECONDS = 2.8;
 
-function forPreview(scenario: Scenario, { suggestion }: Idea): Scenario {
-  return suggestion && scenario.kind !== "cash" ? { ...scenario, price: suggestion.price } : scenario;
-}
-
-type OnPick = (
-  template: ScenarioTemplate,
-  origin: DOMRect,
-  idea?: { tint: number; suggestion?: Suggestion },
-) => void;
-
-/** Everything Lab can try, for when you know what you're after. */
-export function TemplateMenu({
-  children,
-  onPick,
-  onOpenChange,
-}: {
-  /** The button that opens it. The flow grows out of it. */
-  children: React.ReactElement;
-  onPick: OnPick;
-  onOpenChange?: (isOpen: boolean) => void;
-}) {
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  return (
-    // Not modal, which would hold on to focus that the flow's first field needs
-    <DropdownMenu modal={false} onOpenChange={onOpenChange}>
-      <DropdownMenuTrigger asChild ref={triggerRef}>
-        {children}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
-        {TEMPLATES.map(({ id, title, Icon }) => (
-          <DropdownMenuItem
-            key={id}
-            onSelect={() => triggerRef.current && onPick(id, triggerRef.current.getBoundingClientRect())}
-          >
-            <Icon className="size-4" /> {title}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+function getExample({ template, price }: Idea, base: Parameters<typeof createScenario>[1]): Scenario {
+  const scenario = createScenario(template ?? "purchase", base);
+  return price !== undefined && scenario.kind !== "cash" ? { ...scenario, price } : scenario;
 }
 
 /** The letters of one idea bounce in as the last one's fly off. */
@@ -166,7 +99,7 @@ export function LabStart({
   income,
   rent,
   isPaused,
-  onPick,
+  onStart,
 }: {
   assumptions: Omit<SimulationInput, "scenarios">;
   planName: string;
@@ -174,15 +107,13 @@ export function LabStart({
   rent: number;
   /** While something else has the screen. */
   isPaused: boolean;
-  onPick: OnPick;
+  /** Asks what to buy, starting from the colour on show. */
+  onStart: (origin: DOMRect, tint: number) => void;
 }) {
   const { designLanguage } = useDesignLanguage();
   const reduceMotion = useReducedMotion();
   const [index, setIndex] = useState(0);
-  const [isHeld, setIsHeld] = useState(false);
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const exampleId = useId();
-  const { item, template, example, suggestion } = IDEAS[index];
+  const { item, example } = IDEAS[index];
   const isMystery = item === "?????";
 
   // The paths scatter with each new idea, then close in on it
@@ -203,8 +134,7 @@ export function LabStart({
   const color = getTintColor(tint, designLanguage);
 
   const showNext = () => setIndex((index + 1) % IDEAS.length);
-  // Holds still while you're about to pick the one on show
-  const isStill = Boolean(reduceMotion) || isPaused || isHeld || isMenuOpen;
+  const isStill = Boolean(reduceMotion) || isPaused;
   useEffect(() => {
     if (isStill) return;
     const timer = window.setTimeout(() => setIndex((index + 1) % IDEAS.length), IDEA_SECONDS * 1000);
@@ -214,14 +144,14 @@ export function LabStart({
   const previews = useMemo(
     () =>
       IDEAS.map((idea) => {
-        const scenario = createScenario(idea.template, {
-          id: idea.template,
+        const scenario = getExample(idea, {
+          id: idea.item,
           startMonth: addMonths(assumptions.thisMonth, 1),
           income,
           rent,
         });
         const { months } = assumptions;
-        const { values, baseline } = simulate({ ...assumptions, scenarios: [forPreview(scenario, idea)] });
+        const { values, baseline } = simulate({ ...assumptions, scenarios: [scenario] });
         const difference = values[months] - baseline[months];
         return { difference, bend: getBend(difference, baseline[months] - baseline[0], 1, months) };
       }),
@@ -276,40 +206,22 @@ export function LabStart({
               </>
             )}
           </p>
-          <p id={exampleId} className="mt-2 whitespace-nowrap text-[min(0.875rem,3.55vw)] text-muted-foreground sm:text-base">
+          <p className="mt-2 whitespace-nowrap text-[min(0.875rem,3.55vw)] text-muted-foreground sm:text-base">
             <span className="sr-only">What if I bought {isMystery ? "something else?" : item} </span>
             {isMystery
               ? "Name anything, and see where it takes you."
               : `In ${assumptions.months / 12} years, on ${planName}. ${example}.`}
           </p>
         </div>
-        <div className="flex flex-col items-center gap-1 md:flex-row-reverse md:gap-4">
           <button
             type="button"
-            onClick={(event) =>
-              onPick(template, event.currentTarget.getBoundingClientRect(), { tint, suggestion })
-            }
-            onPointerEnter={() => setIsHeld(true)}
-            onPointerDown={() => setIsHeld(true)}
-            onPointerLeave={() => setIsHeld(false)}
-            onFocus={(event) => event.currentTarget.matches(":focus-visible") && setIsHeld(true)}
-            onBlur={() => setIsHeld(false)}
-            aria-describedby={exampleId}
+            onClick={(event) => onStart(event.currentTarget.getBoundingClientRect(), tint)}
             data-lab-start=""
             className="group flex h-14 w-full shrink-0 touch-manipulation items-center justify-center gap-2 rounded-full bg-foreground px-8 text-base font-semibold text-background outline-none transition-transform duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background md:h-16 md:w-auto md:text-lg"
           >
             Simulate it
             <ArrowRight className="size-5 transition-transform duration-150 group-hover:translate-x-1" />
           </button>
-          <TemplateMenu onPick={onPick} onOpenChange={setIsMenuOpen}>
-            <button
-              type="button"
-              className="h-11 touch-manipulation rounded-full px-4 text-sm font-medium text-muted-foreground outline-none transition-colors duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:text-base"
-            >
-              Something else
-            </button>
-          </TemplateMenu>
-        </div>
       </div>
     </div>
   );

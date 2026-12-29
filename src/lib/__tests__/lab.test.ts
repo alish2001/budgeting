@@ -4,7 +4,7 @@ import { normalizePlan, normalizeScenarios, normalizeSerializedBudget } from "@/
 import { planFromSerialized } from "@/lib/budget-plan";
 import { decodeBudget, encodeBudget } from "@/lib/budget-serialization";
 import {
-  addMonths, compareWithPayingUpfront, createScenario, fromSemiAnnualRate, getAmortization, monthsBetween, simulate, summarizeLoan,
+  addMonths, compareWithPayingUpfront, createScenario, fromSemiAnnualRate, getAmortization, guessTemplate, monthsBetween, simulate, summarizeLoan,
 } from "@/lib/lab";
 import { avoidTints, getTint } from "@/lib/lab-colors";
 import { isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
@@ -256,4 +256,12 @@ describe("tints", () => {
     const scenarios = [{ ...cash(), tint: 0.3 }, { ...cash(), tint: 9 }];
     expect(normalizeScenarios(scenarios)?.map(({ tint }) => tint)).toEqual([0.3, undefined]);
   });
+});
+
+test("a home or a car is known by its name", () => {
+  for (const name of ["home", "A lake house", "Toronto condo", "New home!"]) expect(guessTemplate(name)).toBe("home");
+  for (const name of ["car", "a used truck", "Electric SUV"]) expect(guessTemplate(name)).toBe("car");
+  for (const name of ["Car seat", "Dog house", "House plant", "Toy car", "Eight Sleep", ""]) {
+    expect(guessTemplate(name)).toBe("purchase");
+  }
 });
