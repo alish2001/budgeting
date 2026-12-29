@@ -62,7 +62,9 @@ function describeRepayment(
 ): { text: string; isProblem?: boolean } {
   const { balance, repayment } = item.debt;
   if (needsRepayment(item)) return { text: "Choose how you’ll pay it" };
-  if (repayment?.kind === "statement") return { text: "Paid in full every statement" };
+  if (repayment?.kind === "statement") {
+    return { text: repayment.isAssumed ? "Assumed paid in full" : "Paid in full every statement" };
+  }
   if (balance === 0) return { text: "Nothing owed" };
   if (repayment?.kind === "once") {
     const month = monthName(repayment.month);

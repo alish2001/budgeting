@@ -141,13 +141,14 @@ export function getItemsForCategory(
     .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
+/** A debt that takes nothing out of the month. It belongs with the debts, not among what's paid. */
+export function isBalanceOnly(item: BudgetLineItem): boolean {
+  return item.debt !== undefined && item.amount === 0;
+}
+
 /** Leaves out debts that take nothing out of the month: there's nothing to assign. */
 export function getUnassignedItems(plan: BudgetPlan): BudgetLineItem[] {
   return getItemsForCategory(plan, null).filter((item) => !isBalanceOnly(item));
-}
-
-export function isBalanceOnly(item: BudgetLineItem): boolean {
-  return item.debt !== undefined && item.amount === 0;
 }
 
 export function getSortedIncomeItems(plan: BudgetPlan): IncomeItem[] {
@@ -241,7 +242,7 @@ const SAVINGS_NAME =
 const EMERGENCY_SAVINGS_NAME =
   /^\W*emergency\W*$|\bemergency\s+(?:funds?|money|cash|reserves?|cushion|buffer)(?!\w)/i;
 
-function isSavingsName(name: string): boolean {
+export function isSavingsName(name: string): boolean {
   return SAVINGS_NAME.test(name) || EMERGENCY_SAVINGS_NAME.test(name);
 }
 
@@ -542,6 +543,8 @@ export function serializePlan(
   { includePrivate = false }: { includePrivate?: boolean } = {},
 ): SerializedBudgetV4 {
   const income = getSortedIncomeItems(plan);
+  // A bare balance would give away an account's name and nothing about the plan.
+  const isSerialized = (item: BudgetLineItem) => includePrivate || !isBalanceOnly(item);
   const serializeItem = (item: BudgetLineItem): SerializedBudgetItem => {
     const serialized: SerializedBudgetItem = { label: item.label, amount: item.amount };
     if (!includePrivate) return serialized;
@@ -566,7 +569,7 @@ export function serializePlan(
     const serialized: SerializedCategoryV4 = {
       name: category.name,
       targetPercentage: category.targetPercentage,
-      items: getItemsForCategory(plan, category.id).map(serializeItem),
+      items: getItemsForCategory(plan, category.id).filter(isSerialized).map(serializeItem),
     };
     if (category.kind) {
       serialized.kind = category.kind;
@@ -584,9 +587,7 @@ export function serializePlan(
     return serialized;
   };
 
-  // A debt that isn't in the budget has no business in a shared one
-  const unassigned = (includePrivate ? getItemsForCategory(plan, null) : getUnassignedItems(plan))
-    .map(serializeItem);
+  const unassigned = getItemsForCategory(plan, null).filter(isSerialized).map(serializeItem);
 
   const serialized: SerializedBudgetV4 = {
     version: 4,
