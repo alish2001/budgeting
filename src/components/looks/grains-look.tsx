@@ -202,16 +202,16 @@ function Pile({ bins, onChange, ref }: {
 
     /** Where the nth grain of a pile rests. Rows fill from the middle, and the top is a heap, not a shelf. */
     const restAt = (index: number, order: number, total: number) => {
-      const heap = Math.min(total, Math.floor((columns * columns) / 4));
-      const flat = total - heap;
+      // A heap this wide holds so much; whole rows go under it for the rest
+      const heap = ((columns + 1) / 2) ** 2;
+      const under = Math.max(0, Math.ceil((total - heap) / columns));
       const middle = (columns - 1) / 2;
       let row: number;
       let column: number;
-      if (order < flat) {
+      if (order < under * columns) {
         row = Math.floor(order / columns);
         column = fromMiddle(order % columns, columns);
       } else {
-        const under = Math.floor(flat / columns);
         let left = order - under * columns;
         let across = columns;
         row = under;
