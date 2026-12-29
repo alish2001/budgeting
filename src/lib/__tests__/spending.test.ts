@@ -118,6 +118,8 @@ describe("sorting purchases", () => {
     expect(guessTarget(plan, "LOBLAWS #1029")).toBe(itemId("Groceries"));
     expect(guessTarget(plan, "UBER* EATS")).toBe(itemId("Dining out"));
     expect(guessTarget(plan, "UBER *TRIP")).toBe(itemId("Transit"));
+    // "Presto" has "resto" in it
+    expect(guessTarget(plan, "PRESTO FARE/QYFK")).toBe(itemId("Transit"));
     expect(guessTarget(plan, "RENT DECEMBER")).toBe(itemId("Rent"));
     expect(guessTarget(plan, "ENTERPRISE RENT-A-CAR")).toBe(itemId("Travel"));
     expect(guessTarget(plan, "ACME WIDGETS")).toBeUndefined();

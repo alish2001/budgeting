@@ -94,7 +94,7 @@ const CARD_PAYMENT =
 /** A kind of shop, and what people tend to call it in a plan. */
 const KINDS: [merchant: RegExp, planned: RegExp][] = [
   [/loblaw|no ?frills|sobeys|\bmetro\b(?! ?(?:pcs|transit))|freshco|farm boy|food basics|superstore|save.?on|safeway|t&t|provigo|\biga\b|\bmaxi\b|longo|whole foods|trader joe|kroger|instacart|supermarket|grocer/i, /grocer|^food$/i],
-  [/uber ?\*? ?eats|doordash|skip ?the ?dishes|tim hortons|mcdonald|starbucks|subway|a&w|wendy|burger|pizza|sushi|shawarma|restaurant|resto|cafe|café|coffee|bakery|\bbar\b|\bpub\b|grill|chipotle/i, /dining|restaurant|eating|take ?-?out|coffee|^food$/i],
+  [/uber ?\*? ?eats|doordash|skip ?the ?dishes|tim hortons|mcdonald|starbucks|subway|a&w|wendy|burger|pizza|sushi|shawarma|restaurant|\bresto|cafe|café|coffee|bakery|\bbar\b|\bpub\b|grill|chipotle/i, /dining|restaurant|eating|take ?-?out|coffee|^food$/i],
   [/petro.?can|\besso\b|\bshell\b|ultramar|husky|chevron|circle k|gas (?:bar|station)/i, /\bgas\b|fuel|\bcar\b|auto/i],
   [/presto|\bttc\b|\bstm\b|translink|oc transpo|go transit|\buber\b|\blyft\b|\btaxi\b|\bmta\b/i, /transit|transport|commut|uber|taxi/i],
   [/netflix|spotify|disney ?\+?|crave|prime video|youtube|apple.?com|icloud|openai|anthropic|patreon|audible/i, /subscription|stream|entertain/i],
