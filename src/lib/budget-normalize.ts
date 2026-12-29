@@ -1,4 +1,5 @@
 import type {
+  Asset,
   BudgetCategory,
   BudgetLineItem,
   BudgetPlan,
@@ -11,6 +12,7 @@ import type {
   SerializedBudgetV4,
   SerializedCategoryV4,
 } from "@/types/budget";
+import { isAssetKind } from "@/lib/assets";
 import { createId, repairCategoryTree } from "@/lib/budget-plan";
 import { isRegionCode } from "@/lib/canada-tax";
 import { syncPay } from "@/lib/pay";
@@ -61,6 +63,22 @@ export function normalizeDebt(value: unknown): DebtDetails | null {
   const balance = normalizeAmount(value.balance);
   if (balance === null) return null;
   return { balance, annualRate: Math.min(100, normalizeAmount(value.annualRate) ?? 0) };
+}
+
+export function normalizeAsset(raw: unknown): Asset | null {
+  if (!isRecord(raw)) return null;
+  const label = normalizeLabel(raw.label);
+  const value = normalizeAmount(raw.value);
+  if (!label || value === null) return null;
+  return {
+    id: typeof raw.id === "string" && raw.id.trim() ? raw.id : createId(),
+    label,
+    kind: isAssetKind(raw.kind) ? raw.kind : "other",
+    value,
+    ...(typeof raw.annualRate === "number" && Number.isFinite(raw.annualRate)
+      ? { annualRate: Math.min(Math.max(raw.annualRate, -100), MAX_ANNUAL_RATE) }
+      : {}),
+  };
 }
 
 function isPayPart(value: unknown): value is FromPay["part"] {
@@ -173,6 +191,12 @@ export function normalizePlan(value: unknown): BudgetPlan | null {
   };
   if (Number.isFinite(rawSettings.currentNetWorth)) {
     settings.currentNetWorth = rawSettings.currentNetWorth as number;
+  }
+  if (Array.isArray(rawSettings.assets)) {
+    const assets = rawSettings.assets
+      .map(normalizeAsset)
+      .filter((asset): asset is Asset => asset !== null);
+    if (assets.length > 0) settings.assets = assets;
   }
   if (Number.isFinite(rawSettings.annualReturn)) {
     settings.annualReturn = rawSettings.annualReturn as number;

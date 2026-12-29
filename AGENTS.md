@@ -16,6 +16,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Three views** (`?view=`): **Plan** (editable sheet), **Flow** (income → categories → items), **Future** (net worth projection, what-if slider, milestones)
 - **Pay before tax** (Canada): enter a salary, province and RRSP match; the plan gets take-home pay and counts both RRSP contributions as saving
 - **Debts** (optional): balance, interest and payment give a payoff date and count against net worth
+- **Assets** (optional): what you own, by type, each growing or losing value at its own rate; with debts they make up net worth
 - **Undo/redo** for every change to the current plan, plus downloadable backups
 - **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server
 - **Keyboard first**: `Cmd/Ctrl+K` palette (also a calculator and quick add), arrow keys between rows, single-key shortcuts (`?` lists them)
@@ -101,10 +102,10 @@ budgeting/
 │   │   │   ├── plan-grid.tsx      # Income, categories, drag and drop
 │   │   │   ├── category-section.tsx, ledger-row.tsx, quick-entry.tsx
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
-│   │   │   ├── future-view.tsx, value-chart.tsx
+│   │   │   ├── future-view.tsx, value-chart.tsx, net-worth-breakdown.tsx
 │   │   │   ├── shared-plan-view.tsx  # What a share link opens
 │   │   │   ├── *-dialog.tsx       # add, share, import, plans, targets, shortcuts, delete-category
-│   │   │   ├── pay-dialog.tsx, debt-dialog.tsx, debt-section.tsx  # Opened through `useDetailDialogs()`
+│   │   │   ├── pay-dialog.tsx, debt-dialog.tsx, debt-section.tsx, asset-dialog.tsx, asset-section.tsx  # Opened through `useDetailDialogs()`
 │   │   │   ├── tour.tsx           # First-visit tips, anchored by `data-tour` attributes
 │   │   │   ├── toaster.tsx        # Notices with Undo, storage-failure warning
 │   │   │   └── money.tsx, segmented.tsx
@@ -121,6 +122,7 @@ budgeting/
 │   │   ├── projection.ts          # Net worth maths
 │   │   ├── canada-tax.ts, pay.ts  # Yearly tax tables; salary → take-home and RRSP lines
 │   │   ├── loan.ts, debt.ts       # Payoff maths; the plan’s debts
+│   │   ├── assets.ts              # What you own, usual rates by type, and the net worth outlook
 │   │   ├── plan-summary.ts        # Headline figures and the shareable text
 │   │   ├── flow-layout.ts         # Geometry for the flow diagram
 │   │   ├── boot-script.ts         # Pre-paint guess at which screen is opening
@@ -334,8 +336,10 @@ The application uses a dedicated context for UI design language selection:
 - **Salaries entered before tax** (`IncomeItem.pay`) are worked out by `lib/pay.ts` from the tables in `lib/canada-tax.ts`. `syncPay` runs after every plan change: it sets the income amount (take-home plus RRSP) and keeps one budget item per RRSP contribution (`fromPay`), so totals, Flow and savings need no special cases. Never edit those amounts directly.
 - **Each January**, update the tables and `TAX_YEAR` in `lib/canada-tax.ts` from the CRA’s T4127 and Revenu Québec. Stored plans pick the new rates up when they load.
 - **Debts** are details on a budget item (`BudgetLineItem.debt`); the item’s amount is the payment. Payoff maths is in `lib/loan.ts` (ordinary dollars), the effect on net worth in `lib/debt.ts` (today’s dollars).
+- **Assets** (`settings.assets`) belong to the person, not the plan, so they stay when another plan is opened. `settings.currentNetWorth` is whatever they own beyond that list, so totals come from `getTotalOwned()`, never from it alone.
+- **Project net worth from `getNetWorthOutlook()`**. It gives three starting points for `projectNetWorth`: everything, only money (no homes or cars), and only money within reach (no RRSP either). Pick the one the figure is about: an emergency fund can’t be a house.
 - `pay`, `debt` and `fromPay` stay on the device: `serializePlan` leaves them out unless `includePrivate` is set, which only saved plans use.
-- Private settings (`currentNetWorth`, `annualReturn`, `annualInflation`, `keepUnplanned`, `showTargets`) are never serialized into links.
+- Private settings (`currentNetWorth`, `assets`, `annualReturn`, `annualInflation`, `keepUnplanned`, `showTargets`) are never serialized into links.
 
 ### Serialization System
 

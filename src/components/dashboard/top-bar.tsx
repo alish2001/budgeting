@@ -50,7 +50,7 @@ export const VIEW_OPTIONS: { value: DashboardView; label: string; hint: string }
   { value: "future", label: "Future", hint: "3" },
 ];
 
-export type DashboardDialog = "share" | "import" | "plans" | "targets" | "shortcuts" | "add" | "pay" | "debt";
+export type DashboardDialog = "share" | "import" | "plans" | "targets" | "shortcuts" | "add" | "pay" | "debt" | "asset";
 
 interface TopBarProps {
   /** The hero has scrolled away, so keep its figures in reach here. */

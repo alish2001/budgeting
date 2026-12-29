@@ -36,8 +36,20 @@ export function getMonthlyContribution(plan: BudgetPlan): MonthlyContribution {
   };
 }
 
+/** Something owned that grows at its own pace, apart from the main balance. */
+export interface Holding {
+  value: number;
+  /** Before inflation, compounded monthly like `annualReturn`. */
+  annualRate: number;
+  /** Whether it can pay for things. An RRSP or a home can't. */
+  isReachable: boolean;
+}
+
 export interface ProjectionInput {
+  /** Money you can get at that earns `annualReturn`. */
   start: number;
+  /** Everything else you own. */
+  holdings?: Holding[];
   monthly: number;
   /** Before inflation. */
   annualReturn: number;
@@ -54,9 +66,13 @@ export interface ProjectionInput {
  * Net worth at the end of each month, in today's dollars; index 0 is today.
  * `monthly` is in today's dollars too, so the amount put in is assumed to rise
  * with inflation. Targets in today's dollars compare directly.
+ *
+ * Money put in goes to the main balance. A month that takes money out uses
+ * whatever you can reach that earns the least first, such as cash.
  */
 export function projectNetWorth({
   start,
+  holdings = [],
   monthly,
   annualReturn,
   annualInflation = 0,
@@ -65,10 +81,35 @@ export function projectNetWorth({
   owedAt,
 }: ProjectionInput): number[] {
   const monthlyInflation = (1 + annualInflation / 100) ** (1 / 12);
-  const growth = (1 + annualReturn / 100 / 12) / monthlyInflation;
-  const owned = [start];
+  const toPot = (value: number, annualRate: number) => ({
+    value,
+    annualRate,
+    growth: (1 + annualRate / 100 / 12) / monthlyInflation,
+  });
+  const main = toPot(start, annualReturn);
+  const pots = [main];
+  const reachable = [main];
+  for (const { value, annualRate, isReachable } of holdings) {
+    const pot = toPot(value, annualRate);
+    pots.push(pot);
+    if (isReachable) reachable.push(pot);
+  }
+  reachable.sort((a, b) => a.annualRate - b.annualRate);
+
+  const total = () => pots.reduce((sum, pot) => sum + pot.value, 0);
+  const owned = [total()];
   for (let month = 1; month <= months; month += 1) {
-    owned.push(owned[month - 1] * growth + monthly + (extraIn?.(month) ?? 0));
+    for (const pot of pots) pot.value *= pot.growth;
+    const change = monthly + (extraIn?.(month) ?? 0);
+    let needed = Math.max(0, -change);
+    for (const pot of reachable) {
+      const taken = Math.min(needed, Math.max(0, pot.value));
+      pot.value -= taken;
+      needed -= taken;
+    }
+    // Whatever nothing could cover leaves the main balance in the red.
+    main.value += Math.max(0, change) - needed;
+    owned.push(total());
   }
   return owedAt ? owned.map((value, month) => value - owedAt(month)) : owned;
 }
