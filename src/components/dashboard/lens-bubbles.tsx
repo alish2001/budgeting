@@ -185,21 +185,22 @@ function RingLabel({ href, label, r }: { href: string; label: string; r: number 
   const fontSize = Math.min(14, Math.max(11, r / 9));
   const [text] = wrapLabel(label, Math.floor((r * 2) / (fontSize * 0.6)), 1);
   if (!text) return null;
+  const line = (
+    <textPath href={href} startOffset="50%">
+      {text}
+    </textPath>
+  );
+  // Along a curve each letter is drawn by itself, so the halo has to be finished
+  // before any letter goes on top.
   return (
-    <text
-      fontSize={fontSize}
-      dy="0.32em"
-      textAnchor="middle"
-      stroke="var(--background)"
-      strokeWidth={5}
-      strokeLinejoin="round"
-      paintOrder="stroke"
-      className="pointer-events-none fill-foreground font-medium"
-    >
-      <textPath href={href} startOffset="50%">
-        {text}
-      </textPath>
-    </text>
+    <g fontSize={fontSize} textAnchor="middle" className="pointer-events-none font-medium">
+      <text dy="0.32em" stroke="var(--background)" strokeWidth={5} strokeLinejoin="round">
+        {line}
+      </text>
+      <text dy="0.32em" className="fill-foreground">
+        {line}
+      </text>
+    </g>
   );
 }
 

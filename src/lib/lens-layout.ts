@@ -28,7 +28,11 @@ export function layoutBubbles(whole: LensShape, size: number): Bubble[] {
     if (shape.children.length === 1) return unwrap(shape.children[0]);
     return { ...shape, children: shape.children.map(unwrap) };
   };
-  const shape = { ...whole, children: whole.children.map(unwrap) };
+  // The outermost ones keep their own name: "Phone" says more here than "Plan" inside it.
+  const shape = {
+    ...whole,
+    children: whole.children.map((outer) => ({ ...outer, children: unwrap(outer).children })),
+  };
   const root = pack<LensShape>()
     .size([size, size])
     .padding((circle) => (circle.depth === 0 ? 6 : 3))(
