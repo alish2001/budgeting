@@ -1,0 +1,153 @@
+import type { BudgetPlan } from "@/types/budget";
+import { getNetWorthOutlook } from "@/lib/assets";
+import { getItemsForCategory, getSubtreeCategoryIds, getTopLevelCategories, getTotalIncome, getUnbudgetedAmount } from "@/lib/budget-plan";
+import { resolveCategoryColor, type DesignLanguage } from "@/lib/design-language";
+import { projectNetWorth } from "@/lib/projection";
+import type { DashboardView } from "@/lib/url-state";
+
+export type Rgb = readonly [number, number, number];
+
+/** Part of a ring. Distances are in shares of the logo's radius, angles in turns from the top. */
+export interface Arc {
+  x: number;
+  y: number;
+  radius: number;
+  width: number;
+  from: number;
+  to: number;
+  /** Null for the colour of the text around it. */
+  color: Rgb | null;
+  alpha: number;
+}
+
+/** Every shape has this many arcs, so any one can turn into any other. */
+export const ARC_COUNT = 40;
+
+/** The logo's own proportions. */
+const OUTER = { radius: 0.805, width: 0.39 };
+const INNER = { radius: 0.44, width: 0.1 };
+const GAP = 0.004;
+
+/** The logo with your numbers: the gap is what's left over, the notch is today. */
+export interface LogoState {
+  gap: number;
+  notch: number;
+}
+
+export function getLogoState(plan: BudgetPlan, today = new Date()): LogoState {
+  const income = getTotalIncome(plan);
+  const share = income > 0 ? getUnbudgetedAmount(plan) / income : 1 / 12;
+  const days = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+  return { gap: Math.min(0.6, Math.max(0.02, share)), notch: (today.getDate() - 0.5) / days };
+}
+
+export function toRgb(hex: string): Rgb {
+  const value = parseInt(hex.slice(1), 16);
+  return [value >> 16, (value >> 8) & 255, value & 255];
+}
+
+const arc = (part: Partial<Arc>): Arc => ({ x: 0, y: 0, ...OUTER, from: 0, to: 1, color: null, alpha: 1, ...part });
+
+function innerRing({ notch }: LogoState): Arc {
+  return arc({ ...INNER, from: notch + 0.012, to: notch + 0.988 });
+}
+
+/** Fills a shape up to the full count. Spares wait, unseen, inside the last arc that shows. */
+function fill(arcs: Arc[]): Arc[] {
+  const shown = arcs.slice(0, ARC_COUNT);
+  const spare = { ...shown[shown.length - 1], alpha: 0 };
+  return [...shown, ...Array.from({ length: ARC_COUNT - shown.length }, () => spare)];
+}
+
+export function getLogoShape(logo: LogoState): Arc[] {
+  return fill([innerRing(logo), arc({ to: 1 - logo.gap })]);
+}
+
+/** Plan: each category takes its share, and the gap stays open. */
+function getPlanShape(plan: BudgetPlan, logo: LogoState, language: DesignLanguage): Arc[] {
+  return fill([innerRing(logo), ...getSlices(plan, language).map(({ from, to, color }) => arc({ from, to: to - GAP, color }))]);
+}
+
+/** Flow: income in the middle, then categories, then what's in them. */
+function getFlowShape(plan: BudgetPlan, language: DesignLanguage): Arc[] {
+  const slices = getSlices(plan, language);
+  return fill([
+    arc({ radius: 0.3, width: 0.1 }),
+    ...slices.map(({ from, to, color }) => arc({ radius: 0.55, width: 0.2, from, to: to - GAP, color })),
+    ...slices.flatMap(({ items, color }) =>
+      items.map(({ from, to }) => arc({ radius: 0.86, width: 0.22, from, to: Math.max(from + 0.001, to - GAP), color, alpha: 0.62 })),
+    ),
+  ]);
+}
+
+/** Future: a ring for every year, like a tree's. */
+function getFutureShape(plan: BudgetPlan, green: Rgb): Arc[] {
+  const years = 20;
+  const { netWorth } = getNetWorthOutlook(plan, years * 12);
+  const values = projectNetWorth({ ...netWorth, months: years * 12 });
+  const top = Math.max(...values, 1);
+  return fill(
+    Array.from({ length: years + 1 }, (_, year) => {
+      const isLast = year === years;
+      return arc({
+        radius: 0.06 + 0.92 * (Math.max(0, values[year * 12]) / top),
+        width: isLast ? 0.03 : 0.011,
+        color: green,
+        alpha: isLast ? 1 : 0.25 + (0.5 * year) / years,
+      });
+    }),
+  );
+}
+
+/** Lab: where you're going and where you'd go instead, with everything in between. */
+function getLabShape(violet: Rgb): Arc[] {
+  const strands = 16;
+  return fill([
+    ...Array.from({ length: strands }, (_, index) => {
+      const blend = index / (strands - 1);
+      const isLast = index === strands - 1;
+      return arc({
+        x: -0.16 + blend * 0.36,
+        y: 0.06 - blend * 0.12,
+        radius: 0.8 - blend * 0.2,
+        width: isLast ? 0.03 : 0.008,
+        color: index === 0 ? null : violet,
+        alpha: index === 0 || isLast ? 1 : 0.22 + blend * 0.4,
+      });
+    }),
+  ]);
+}
+
+export function getViewShape(
+  view: DashboardView,
+  plan: BudgetPlan,
+  logo: LogoState,
+  language: DesignLanguage,
+): Arc[] {
+  if (view === "flow") return getFlowShape(plan, language);
+  if (view === "future") return getFutureShape(plan, [61, 220, 132]);
+  if (view === "lab") return getLabShape([110, 95, 240]);
+  if (view === "plan") return getPlanShape(plan, logo, language);
+  return getLogoShape(logo);
+}
+
+function getSlices(plan: BudgetPlan, language: DesignLanguage) {
+  const whole = Math.max(getTotalIncome(plan), 1);
+  const total = plan.budgetItems.reduce((sum, item) => sum + item.amount, 0);
+  const scale = 1 / Math.max(whole, total);
+  let at = 0;
+  return getTopLevelCategories(plan)
+    .map((category) => {
+      const from = at;
+      const items = getSubtreeCategoryIds(plan.categories, category.id)
+        .flatMap((id) => getItemsForCategory(plan, id))
+        .filter((item) => item.amount > 0)
+        .map((item) => {
+          const start = at;
+          at += item.amount * scale;
+          return { from: start, to: at };
+        });
+      return { from, to: at, items, color: toRgb(resolveCategoryColor(category.colorToken, category.sortOrder, language)) };
+    })
+    .filter(({ from, to }) => to > from);
+}

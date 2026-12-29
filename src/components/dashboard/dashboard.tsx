@@ -31,6 +31,10 @@ const LensView = loadLater(() =>
   import("@/components/dashboard/lens-view").then((module) => module.LensView),
 );
 
+const RingMenu = loadLater(() =>
+  import("@/components/dashboard/ring-menu").then((module) => module.RingMenu),
+);
+
 const DashboardOverlays = loadLater(() =>
   import("@/components/dashboard/dashboard-overlays").then((module) => module.DashboardOverlays),
 );
@@ -49,6 +53,7 @@ export function Dashboard() {
   const period = usePeriod();
   const [dialog, setDialog] = useState<DashboardDialog | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [menuOrigin, setMenuOrigin] = useState<DOMRect | null>(null);
   const [isRenaming, setIsRenaming] = useState(false);
   const [isHeroVisible, setIsHeroVisible] = useState(true);
   const observerRef = useRef<IntersectionObserver | null>(null);
@@ -138,6 +143,7 @@ export function Dashboard() {
 
       const viewIndex = ["1", "2", "3", "4"].indexOf(key);
       if (viewIndex !== -1) setDashboardView(DASHBOARD_VIEWS[viewIndex]);
+      else if (key === "o") document.querySelector<HTMLElement>("[data-logo]")?.click();
       else if (key === "n") openAdd();
       else if (key === "s" && hasData) setDialog("share");
       else if (key === "t") setDialog("targets");
@@ -167,6 +173,7 @@ export function Dashboard() {
         onRenamingChange={setIsRenaming}
         onOpen={setDialog}
         onOpenPalette={openPalette}
+        onOpenMenu={setMenuOrigin}
         onDownloadBackup={downloadBackup}
         onStartTour={startTour}
       />
@@ -216,6 +223,7 @@ export function Dashboard() {
         </footer>
       </main>
       <MobileNav onAdd={openAdd} />
+      <RingMenu origin={menuOrigin} onClose={() => setMenuOrigin(null)} />
       <DashboardOverlays
         dialog={dialog}
         detailId={detailId}

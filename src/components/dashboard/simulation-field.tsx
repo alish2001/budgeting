@@ -5,7 +5,7 @@ import { useReducedMotion } from "framer-motion";
 
 const STRANDS = 20;
 /** Side of a spark. They sit on a grid, like cells on a screen. */
-const CELL = 3;
+export const CELL = 3;
 /** Of the height: how far the furthest what-if can bend away. */
 const REACH = 0.4;
 
@@ -31,28 +31,28 @@ export function getBend(difference: number, planned: number, start: number, mont
   };
 }
 
-type Rgb = [number, number, number];
+export type Rgb = [number, number, number];
 
-function toRgb(hex: string): Rgb {
+export function toRgb(hex: string): Rgb {
   const value = parseInt(hex.slice(1), 16);
   return [value >> 16, (value >> 8) & 255, value & 255];
 }
 
-function mix(from: Rgb, to: Rgb, share: number): Rgb {
+export function mix(from: Rgb, to: Rgb, share: number): Rgb {
   return from.map((channel, index) => channel + (to[index] - channel) * share) as Rgb;
 }
 
-const css = (rgb: Rgb, alpha = 1) => `rgb(${rgb.map(Math.round).join(" ")} / ${alpha})`;
+export const css = (rgb: Rgb, alpha = 1) => `rgb(${rgb.map(Math.round).join(" ")} / ${alpha})`;
 
 /** From 0 to 1, always the same for the same pair. */
-function hash(a: number, b: number): number {
+export function hash(a: number, b: number): number {
   let value = Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263);
   value = Math.imul(value ^ (value >>> 13), 1274126177);
   return ((value ^ (value >>> 16)) >>> 0) / 4294967296;
 }
 
 /** Whatever the theme's notation, as the canvas would paint it. */
-function toRgbFromCss(color: string): Rgb {
+export function toRgbFromCss(color: string): Rgb {
   const context = (inkContext ??= document.createElement("canvas").getContext("2d", { willReadFrequently: true })!);
   if (inkCache.has(color)) return inkCache.get(color)!;
   context.fillStyle = color;
