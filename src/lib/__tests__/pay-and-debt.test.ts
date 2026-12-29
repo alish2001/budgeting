@@ -3,6 +3,7 @@ import type { BudgetPlan, DebtDetails, PayDetails } from "@/types/budget";
 import { createHistory, historyReducer, type HistoryState } from "@/lib/budget-context";
 import { normalizePlan, normalizeSerializedBudget } from "@/lib/budget-normalize";
 import {
+  createCategory,
   createDefaultPlan,
   getSavingsTotal,
   getTotalIncome,
@@ -20,6 +21,7 @@ import {
   getInterestPlusExtra,
   guessRepayment,
   monthsToDebtFree,
+  suggestDebtCategory,
   toLoan,
 } from "@/lib/debt";
 import { addMonths, toMonthKey } from "@/lib/lab";
@@ -300,5 +302,24 @@ describe("ways to repay", () => {
         expect(extraIn!(month)).toBeCloseTo(own.extraIn(month), 6);
       }
     }
+  });
+});
+
+describe("where a debt’s payment goes", () => {
+  const planWith = (...names: string[]) =>
+    names.reduce<BudgetPlan>(
+      (plan, name) => ({ ...plan, categories: [...plan.categories, createCategory(plan, name)] }),
+      { ...createDefaultPlan(), categories: [] },
+    );
+  const suggest = (plan: BudgetPlan, name: string) =>
+    plan.categories.find(({ id }) => id === suggestDebtCategory(plan, name))?.name ?? null;
+
+  test("somewhere it fits, or nowhere", () => {
+    expect(suggest(createDefaultPlan(), "Mortgage")).toBe("Needs");
+    expect(suggest(planWith("Food", "Pets"), "Mortgage")).toBeNull();
+    expect(suggest(planWith("Food", "Housing", "Transportation"), "Condo mortgage")).toBe("Housing");
+    expect(suggest(planWith("Food", "Housing", "Transportation"), "Car loan")).toBe("Transportation");
+    expect(suggest(planWith("Food", "Housing", "Loans"), "Condo mortgage")).toBe("Loans");
+    expect(suggest(planWith("Food", "Childcare"), "Car loan")).toBeNull();
   });
 });

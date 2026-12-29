@@ -130,6 +130,12 @@ test("import accounts and transactions, then undo it all at once", async ({ page
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+z");
   await expect(card).toContainText("Assumed paid in full");
+  // Lunch Money's groups are all there is here, and a mortgage isn't Food.
+  await page.getByRole("button", { name: /Edit debt Condo mortgage/ }).click();
+  await page.getByRole("dialog").getByLabel("You pay").fill("2600");
+  await expect(page.getByRole("dialog").getByLabel("Count the payment in")).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   const assets = page.getByRole("region", { name: "Assets" });
   await expect(assets).toContainText("Wealthsimple TFSA");
   await expect(assets).not.toContainText("Civic");
