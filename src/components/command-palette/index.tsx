@@ -31,7 +31,7 @@ import {
   Inbox,
   Signpost,
   Landmark,
-  PiggyBank,
+  Gem,
   Receipt,
 } from "lucide-react";
 import type { BudgetLineItem, IncomeItem } from "@/types/budget";
@@ -567,7 +567,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                           <span className="flex-1">Add salary before tax…</span>
                         </Command.Item>
                         <Command.Item value="Add Asset" keywords={["net worth", "own", "tfsa", "rrsp", "investments", "savings", "house", "car"]} onSelect={() => handleSelect("add-asset")} className={itemClass}>
-                          <PiggyBank className="size-4" />
+                          <Gem className="size-4" />
                           <span className="flex-1">Add asset…</span>
                         </Command.Item>
                         <Command.Item value="Add Debt" keywords={["loan", "mortgage", "credit card", "owe"]} onSelect={() => handleSelect("add-debt")} className={itemClass}>

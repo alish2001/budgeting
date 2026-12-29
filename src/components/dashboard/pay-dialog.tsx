@@ -5,7 +5,7 @@ import { AnimatePresence } from "framer-motion";
 import { ChevronDown } from "lucide-react";
 import type { PayDetails } from "@/types/budget";
 import { SelectField, SHEET_CLASS, TextField } from "@/components/dashboard/form-fields";
-import { Reveal } from "@/components/dashboard/ledger-row";
+import { Reveal } from "@/components/dashboard/reveal";
 import { Money } from "@/components/dashboard/money";
 import { Button } from "@/components/ui/button";
 import {

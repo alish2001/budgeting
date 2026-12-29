@@ -17,6 +17,7 @@ import {
   CATEGORY_PALETTE_LENGTH,
   getCategoryColorByIndex,
   DEFAULT_DESIGN_LANGUAGE,
+  resolveCategoryColor,
   type DesignLanguage,
 } from "@/lib/design-language";
 
@@ -554,7 +555,16 @@ export function serializePlan(
     }
     return serialized;
   };
-  const serializeCategory = (category: BudgetCategory): SerializedCategoryV4 => {
+  // Counts the way planFromSerializedV4 does, to leave out colours it would give anyway.
+  const topLevel = getTopLevelCategories(plan);
+  let nextChildColor = topLevel.length;
+  const serializeCategory = (
+    category: BudgetCategory,
+    siblingIndex: number,
+  ): SerializedCategoryV4 => {
+    const isTopLevel = topLevel.includes(category);
+    const colorIndex =
+      (isTopLevel ? siblingIndex : nextChildColor++) % CATEGORY_PALETTE_LENGTH;
     const children = getChildCategories(plan, category.id).map(serializeCategory);
     const serialized: SerializedCategoryV4 = {
       name: category.name,
@@ -563,6 +573,13 @@ export function serializePlan(
     };
     if (category.kind) {
       serialized.kind = category.kind;
+    }
+    if (category.icon) {
+      serialized.icon = category.icon;
+    }
+    const color = resolveCategoryColor(category.colorToken, 0, DEFAULT_DESIGN_LANGUAGE);
+    if (color !== colorTokenForIndex(colorIndex)) {
+      serialized.color = color;
     }
     if (children.length > 0) {
       serialized.children = children;
@@ -579,7 +596,7 @@ export function serializePlan(
       amount: item.amount,
       ...(includePrivate && item.pay ? { pay: item.pay } : {}),
     })),
-    categories: getTopLevelCategories(plan).map(serializeCategory),
+    categories: topLevel.map(serializeCategory),
   };
 
   if (plan.name && plan.name.trim()) {
@@ -625,17 +642,17 @@ export function planFromSerializedV4(
     siblingIndex: number,
   ) => {
     const id = createId();
+    const colorIndex =
+      (parentCategoryId === null ? siblingIndex : nextChildColor++) % CATEGORY_PALETTE_LENGTH;
     categories.push({
       id,
       name: node.name,
       targetPercentage: node.targetPercentage,
-      colorToken: colorTokenForIndex(
-        (parentCategoryId === null ? siblingIndex : nextChildColor++) % CATEGORY_PALETTE_LENGTH,
-        designLanguage,
-      ),
+      colorToken: node.color ?? colorTokenForIndex(colorIndex, designLanguage),
       sortOrder: siblingIndex,
       parentCategoryId,
       ...(node.kind ? { kind: node.kind } : {}),
+      ...(node.icon ? { icon: node.icon } : {}),
       isDefault: false,
       createdAt: now,
       updatedAt: now,

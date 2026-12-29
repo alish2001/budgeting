@@ -121,7 +121,7 @@ test("import accounts and transactions, then undo it all at once", async ({ page
   await expect(debts).toContainText("Condo mortgage");
   await expect(debts).toContainText("Choose how you’ll pay it");
   const card = page.getByRole("button", { name: /Edit debt Amex Cobalt/ });
-  await expect(card).toContainText("Assumed paid every statement");
+  await expect(card).toContainText("Assumed paid in full");
   // Saving the form is a person saying so, and undo brings the assumption back.
   await card.click();
   await expect(page.getByRole("dialog").getByLabel("Repayment")).toHaveValue("statement");
@@ -129,7 +129,7 @@ test("import accounts and transactions, then undo it all at once", async ({ page
   await expect(card).toContainText("Paid in full every statement");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(card).toContainText("Assumed paid every statement");
+  await expect(card).toContainText("Assumed paid in full");
   const assets = page.getByRole("region", { name: "Assets" });
   await expect(assets).toContainText("Wealthsimple TFSA");
   await expect(assets).not.toContainText("Civic");

@@ -444,7 +444,7 @@ describe("importing it", () => {
       expect(getUsualArrangement(draft)).toBe("groups");
       const choices = { ...everything(data), draft: { rows: draft.rows, arrangement: "groups" as const } };
       const { plan: made, log } = applyImport(blank, EMPTY_SPENDING, data, choices);
-      expect(made.categories.map(({ name }) => name)).toEqual(["Food", "Everything else"]);
+      expect(made.categories.map(({ name }) => name)).toEqual(["Food", "Other"]);
       expect(made.incomeItems.map(({ label, amount }) => [label, amount])).toEqual([["Pay", 5000]]);
       const labelOf = (target?: string) => made.budgetItems.find(({ id }) => id === target)?.label ?? target;
       expect(log.transactions.map(({ target }) => labelOf(target))).toEqual([

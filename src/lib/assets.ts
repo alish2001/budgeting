@@ -57,6 +57,12 @@ export function getUsualRate(
   }
 }
 
+/** "+5% a year", using what's usual for its kind unless it has a rate of its own. */
+export function describeRate(asset: Pick<Asset, "kind" | "annualRate">, settings: RateSettings): string {
+  const rate = asset.annualRate ?? getUsualRate(asset.kind, settings);
+  return rate === 0 ? "Holds its value" : `${rate > 0 ? "+" : "−"}${Math.abs(rate)}% a year`;
+}
+
 const KIND_HINTS: [AssetKind, RegExp][] = [
   ["retirement", /\b(rrsps?|rrif|lira|pension|retirement|401k|ira|dpsp)\b/i],
   ["invested", /\b(tfsa|fhsa|resp|stocks?|shares|etfs?|funds?|crypto|bitcoin|invest\w*|brokerage|portfolio)\b/i],

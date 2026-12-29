@@ -97,7 +97,7 @@ export function draftPlan(plan: BudgetPlan, data: ImportedData): PlanDraft {
 export type Arrangement = "starters" | "groups";
 
 export const INCOME_HEADING = "Income";
-const NO_GROUP = "Everything else";
+const NO_GROUP = "Other";
 
 /** Things people can't easily go without. A first guess, since rows can be dragged elsewhere. */
 const NEEDS =

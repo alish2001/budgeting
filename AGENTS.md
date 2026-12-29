@@ -101,7 +101,9 @@ budgeting/
 │   │   │   ├── top-bar.tsx, mobile-nav.tsx
 │   │   │   ├── plan-view.tsx      # Hero + allocation bar + grid
 │   │   │   ├── plan-hero.tsx, allocation-bar.tsx
-│   │   │   ├── plan-grid.tsx      # Income, categories, drag and drop
+│   │   │   ├── plan-grid.tsx      # The stack of sections, drag and drop
+│   │   │   ├── income-section.tsx # Income on one line
+│   │   │   ├── plan-section.tsx, plan-order.tsx, reveal.tsx  # Columns, headings and folding; what comes first
 │   │   │   ├── category-section.tsx, ledger-row.tsx, quick-entry.tsx
 │   │   │   ├── transactions-view.tsx, bank-dialog.tsx  # Actual spending and its CSV import
 │   │   │   ├── lunch-money-dialog.tsx  # Key, live progress, then a review before anything changes
@@ -344,6 +346,12 @@ The application uses a dedicated context for UI design language selection:
 - **Adding a tour step**: put `data-tour="name"` on the element and add an entry to `STEPS` in `tour.tsx`.
 - **Only one row is open at a time**, tracked by `EditingProvider` in `ledger-row.tsx`.
 - **Amounts are always stored monthly.** Year view multiplies for display only.
+- **Plan is one column of cards**, one for each top-level category (`CARD_CLASS`), never side by side. Every line, whatever its level, has the same columns: name, bar, share of income, amount (`COLUMNS_CLASS`, `Figures`). They line up down the page because a nested box makes up for its inset with `--end`. All bars share one scale. Headings have a band in the category’s colour; what’s under them starts where the heading’s name does.
+- **The gutter before a name** (`--gutter`) holds the drag handle, then the icon or the plus, never anything outside the line.
+- **Category icons follow the name** (`guessCategoryIcon` in `lib/category-icons.ts`) until someone picks one; only a picked icon is stored (`icon`). To add one, give it a label and words there and a glyph in `category-icon.tsx`. Never rename an icon’s key: plans and links hold it. Share links carry picked icons, and colours that differ from what the category’s position gives.
+- **Largest first** is the default order (`plan-order.tsx`, `lib/plan-sort.ts`); “My order” is `sortOrder` and the only one that can be rearranged by hand. The order holds still while a row is open. It’s for display only and never changes the plan.
+- **Any section folds**; `lib/collapsed-sections.ts` remembers which on this device, outside the plan. Clicking a heading folds it; renaming is in the ⋯ menu. Open a section (`setCollapsed([id], false)`) before pointing someone into it.
+- **Subcategories** sit among their parent’s items, each in an inset box.
 - **Rows ease their height** (`Reveal`). This is the one deliberate exception to transform/opacity-only animation: neighbours have to move with the panel.
 - **Savings** are categories with `kind: "save"`, or named like savings when unset; use `isSavingsCategory()`.
 - **A new Lab scenario goes through `LabFlow`**, full screen with one question at a time. It keeps its own draft and saves once, then shrinks into the scenario’s card. Editing afterwards happens in the card (`ScenarioEditor`), never in the flow. Steps that open with a text field must mount it synchronously (`flushSync`) from the tap, or iOS won’t open its keyboard. Results say what something costs, what financing adds and when saving up would cover it, never that spending puts someone “behind” (`getAnswer`, `getWait`). Nothing is filled in for people: the ideas on the start screen are only inspiration. Naming a home or a car (`guessTemplate`) swaps in its questions. Each answer moves the scenario’s colour by less than the last (`lib/lab-colors.ts`), and the glow and stray paths close in with it. The result is stored as `tint` on save, so later edits don’t change it. `SimulationField` bends are drawn larger than life; charts are to scale.
@@ -358,6 +366,7 @@ The application uses a dedicated context for UI design language selection:
 - **Debts** are details on a budget item (`BudgetLineItem.debt`); the item’s amount is what the debt takes out of a normal month. `debt.repayment` says how it’s paid: unset is the amount every month, `statement` in full each statement (the amount is card spending not listed elsewhere), `interest` interest plus an extra every few months (the amount is worked out, so its row opens the form), `once` everything in one month (the amount is set aside until then). A debt with no amount and no repayment is undecided: ask, don’t warn. Imported credit cards start as `statement` with `isAssumed`, which saving the debt’s form clears. Debts at $0 have no category and never show as budget rows. `describeDebt` words the line under a debt. Payoff maths is in `lib/loan.ts` (ordinary dollars), the effect on net worth in `lib/debt.ts` (today’s dollars).
 - **Assets** (`settings.assets`) belong to the person, not the plan, so they stay when another plan is opened. `settings.currentNetWorth` is whatever they own beyond that list, so totals come from `getTotalOwned()`, never from it alone.
 - **Project net worth from `getNetWorthOutlook()`**. It gives three starting points for `projectNetWorth`: everything, only money (no homes or cars), and only money within reach (no RRSP either). Pick the one the figure is about: an emergency fund can’t be a house.
+- **Future holds the full list of assets and debts** (`NetWorthBreakdown`). Its bars have one segment each; hover, a tap or a sliding finger names the nearest one in the section’s heading. A mouse click opens it; a tap only looks, and the lists open things.
 - `pay`, `debt` and `fromPay` stay on the device: `serializePlan` leaves them out unless `includePrivate` is set, which only saved plans use.
 - **Transactions are secondary.** The app has to make sense without them, so they get a button, not a tab, and Plan mentions them only once there are some.
 - **Imports are decoupled.** A source (`lib/lunch-money.ts`) only produces `ImportedData`; `applyImport` puts that into a plan. A new source or a database slots in there and shouldn’t touch the plan itself.

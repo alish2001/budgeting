@@ -12,7 +12,7 @@ import { PlanView } from "@/components/dashboard/plan-view";
 import { Toaster } from "@/components/dashboard/toaster";
 import { TransactionsView } from "@/components/dashboard/transactions-view";
 import { TopBar, type DashboardDialog } from "@/components/dashboard/top-bar";
-import { Reveal } from "@/components/dashboard/ledger-row";
+import { Reveal } from "@/components/dashboard/reveal";
 import { Button } from "@/components/ui/button";
 import { readStoredPlanHasData, useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
