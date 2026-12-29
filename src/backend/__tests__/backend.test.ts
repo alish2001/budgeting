@@ -412,17 +412,22 @@ describe("the app's state", () => {
       ],
     }));
     const { currentPlan } = state();
-    currentPlan.settings.assets = [];
     currentPlan.budgetItems = currentPlan.budgetItems.filter(({ debt }) => !debt);
-    // The first save comes from an app that hasn't seen the import; it must read before it writes.
-    await database.asUser(me, (db) => db.query("insert into plans (user_id) values ($1)", [me]));
+    currentPlan.settings = { unassignedBehavior: "keep" };
+    // The first save comes from an app that hasn't seen the import, and must not remove it.
+    await database.asUser(me, (db) => saveState(db, me, { currentPlan }, { revision: 0, today }));
     const seen = await read(me);
     expect(seen.currentPlan.settings.assets!.map(({ label, value, kind }) => [label, value, kind]).sort()).toEqual([["Bank", 800, "cash"], ["House", 400_000, "home"]]);
-    expect(seen.currentPlan.budgetItems.map(({ label, debt }) => [label, debt?.balance])).toEqual([["Visa", 120]]);
+    expect(seen.currentPlan.budgetItems.filter(({ debt }) => debt).map(({ label, debt }) => [label, debt?.balance])).toEqual([["Visa", 120]]);
     await database.asUser(me, (db) => saveState(db, me, { currentPlan: seen.currentPlan }, { revision: seen.revision, today }));
     expect(comparable(await read(me))).toEqual(comparable(seen));
-    const rows = await database.asUser(me, (db) => getHoldings(db, TODAY));
-    expect(rows.reduce((sum, { value }) => sum + value, 0)).toBe(400_680);
+    const worth = async () =>
+      (await database.asUser(me, (db) => getHoldings(db, TODAY))).reduce((sum, { value }) => sum + value, 0);
+    expect(await worth()).toBe(400_680);
+    // Once the app has it, removing it there does remove it.
+    seen.currentPlan.settings.assets = seen.currentPlan.settings.assets!.filter(({ label }) => label === "Bank");
+    await database.asUser(me, (db) => saveState(db, me, { currentPlan: seen.currentPlan }, { revision: seen.revision + 1, today }));
+    expect(await worth()).toBe(680);
   });
 
   test("old ids always turn into the same new one", () => {

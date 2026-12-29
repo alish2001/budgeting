@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "db": "bun scripts/db.ts",
     "test": "bun test src",
     "test:e2e": "PLAYWRIGHT_BROWSERS_PATH=/home/user/.pw-browsers playwright test",
     "test:e2e:ui": "PLAYWRIGHT_BROWSERS_PATH=/home/user/.pw-browsers playwright test --ui"

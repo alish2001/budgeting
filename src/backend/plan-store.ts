@@ -72,8 +72,9 @@ export async function saveState(
   changes: AppChanges,
   { revision, today }: { revision: number; today: string },
 ): Promise<number> {
+  const [before] = await db.query<{ seen: string[] | null }>("select settings->'accountIds' as seen from plans where is_current");
   const plan = await claimPlan(db, userId, revision, changes.currentPlan);
-  if (changes.currentPlan) await savePlan(db, userId, plan.id, changes.currentPlan, today);
+  if (changes.currentPlan) await savePlan(db, userId, plan.id, changes.currentPlan, new Set(before?.seen ?? []), today);
   if (changes.savedBudgets) await saveSavedPlans(db, userId, changes.savedBudgets);
   if (changes.spending) await saveSpending(db, userId, plan.id, changes.spending);
   return plan.revision;
@@ -82,6 +83,11 @@ export async function saveState(
 async function claimPlan(db: Db, userId: string, revision: number, plan?: BudgetPlan) {
   const kept = plan && {
     ...plan.settings, assets: undefined, planId: plan.id, planCreatedAt: plan.createdAt,
+    // What the app knows about. Leaving one of these out later means it was removed.
+    accountIds: [
+      ...(plan.settings.assets ?? []).map(({ id }) => toUuid(id)),
+      ...plan.budgetItems.flatMap(({ id, debt }) => (debt ? [toUuid(id)] : [])),
+    ],
   };
   const [updated] = await db.query<{ id: string; revision: number }>(
     `update plans set revision = revision + 1, updated_at = now(),
@@ -129,7 +135,7 @@ function readMoney(db: Db) {
     group by ac.id order by ac.sort_order, ac.created_at, ac.id`);
 }
 
-async function savePlan(db: Db, userId: string, planId: string, plan: BudgetPlan, today: string) {
+async function savePlan(db: Db, userId: string, planId: string, plan: BudgetPlan, seen: Set<string>, today: string) {
   await db.query("update categories set is_archived = true where id in (select category_id from plan_categories where plan_id = $1)", [planId]);
   await insertRows(db, "categories",
     {
@@ -151,7 +157,7 @@ async function savePlan(db: Db, userId: string, planId: string, plan: BudgetPlan
       user_id: userId, plan_id: planId, category_id: toUuid(category.id), target_percentage: category.targetPercentage,
     })));
 
-  await saveMoney(db, userId, plan, today);
+  await saveMoney(db, userId, plan, seen, today);
 
   const items = [
     ...plan.incomeItems.map((item) => ({
@@ -194,7 +200,7 @@ async function savePlan(db: Db, userId: string, planId: string, plan: BudgetPlan
 }
 
 /** The plan's assets and debts, written as facts about accounts as of today. */
-async function saveMoney(db: Db, userId: string, plan: BudgetPlan, today: string) {
+async function saveMoney(db: Db, userId: string, plan: BudgetPlan, seen: Set<string>, today: string) {
   const current = new Map((await readMoney(db)).map((account) => [account.id, account]));
   const [money] = await db.query<{ id: string }>(
     "select a.id from assets a join profiles me on me.base_currency = a.symbol where a.kind = 'currency'");
@@ -213,8 +219,9 @@ async function saveMoney(db: Db, userId: string, plan: BudgetPlan, today: string
     ),
   ];
   const ids = new Set(wanted.map(({ id }) => id));
-  // Left out of the plan means gone; its past stays part of net worth.
-  const gone = [...current.values()].filter(({ id }) => !ids.has(id)).map(({ id }) => id);
+  // Left out of the plan means gone; its past stays part of net worth. One the app
+  // never saw, such as a fresh import, is only news to it.
+  const gone = [...current.values()].filter(({ id }) => seen.has(id) && !ids.has(id)).map(({ id }) => id);
   if (gone.length > 0) {
     await db.query("update accounts set closed_on = $2 where id in (select value::uuid from jsonb_array_elements_text($1::jsonb))", [JSON.stringify(gone), today]);
   }
@@ -371,7 +378,7 @@ export interface StoredState extends AppState {
 export async function loadState(db: Db): Promise<StoredState | null> {
   const [row] = await db.query<{
     id: string; name: string | null; revision: number; updated_at: string | Date;
-    settings: BudgetPlan["settings"] & { planId?: string; planCreatedAt?: string };
+    settings: BudgetPlan["settings"] & { planId?: string; planCreatedAt?: string; accountIds?: string[] };
   }>("select id, name, revision, settings, updated_at from plans where is_current");
   if (!row) return null;
 
@@ -390,6 +397,7 @@ export async function loadState(db: Db): Promise<StoredState | null> {
       from plan_items where plan_id = $1 order by sort_order, id`, [row.id]);
   const money = await readMoney(db);
   const { planId, planCreatedAt, ...settings } = row.settings;
+  delete settings.accountIds;
 
   const accounts = new Map(money.map((account) => [account.id, account]));
   const debtOf = (account: Money): DebtDetails => ({ balance: Math.max(0, -account.value), annualRate: account.rate ?? 0 });

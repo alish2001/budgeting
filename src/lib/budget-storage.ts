@@ -17,6 +17,16 @@ export function generateBudgetName(): string {
   return `Budget - ${now.toLocaleString("en-US", options)}`;
 }
 
+export function getBudgetNameOrDefault(name: string | undefined, fallback?: string): string {
+  const trimmed = typeof name === "string" ? name.trim() : "";
+  if (trimmed) return trimmed;
+
+  const fallbackTrimmed = typeof fallback === "string" ? fallback.trim() : "";
+  if (fallbackTrimmed) return fallbackTrimmed;
+
+  return generateBudgetName();
+}
+
 /**
  * Format a date string for display.
  */
