@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import { useTheme } from "next-themes";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -24,6 +25,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { InlineField } from "@/components/dashboard/category-section";
+import { LogoMark } from "@/components/dashboard/logo-mark";
 import { Money } from "@/components/dashboard/money";
 import { Segmented } from "@/components/dashboard/segmented";
 import { Button } from "@/components/ui/button";
@@ -36,6 +38,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
+import { getLogoState } from "@/lib/ring-shapes";
 import { summarizePlan } from "@/lib/plan-summary";
 import {
   openTransactions,
@@ -73,6 +76,8 @@ interface TopBarProps {
   onRenamingChange: (isRenaming: boolean) => void;
   onOpen: (dialog: DashboardDialog) => void;
   onOpenPalette: () => void;
+  /** Grows out of the logo, so it needs to know where that is. */
+  onOpenMenu: (origin: DOMRect) => void;
   onDownloadBackup: () => void;
   onStartTour: () => void;
 }
@@ -83,6 +88,7 @@ export function TopBar({
   onRenamingChange,
   onOpen,
   onOpenPalette,
+  onOpenMenu,
   onDownloadBackup,
   onStartTour,
 }: TopBarProps) {
@@ -103,6 +109,7 @@ export function TopBar({
   const period = usePeriod();
   const { spending: planned, leftover } = summarizePlan(state, period);
   const hasData = hasPlanData(state);
+  const logo = useMemo(() => getLogoState(state), [state]);
   const isDark = resolvedTheme === "dark";
 
   return (
@@ -114,6 +121,17 @@ export function TopBar({
     >
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:px-6 md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
         <div className="relative flex h-full min-w-0 flex-1 items-center">
+          <button
+            type="button"
+            aria-label="Oversight menu"
+            aria-haspopup="dialog"
+            title="Menu (O)"
+            data-logo=""
+            onClick={(event) => onOpenMenu(event.currentTarget.querySelector("svg")!.getBoundingClientRect())}
+            className="-ml-2.5 mr-0.5 flex size-11 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <LogoMark logo={logo} className="size-6" />
+          </button>
           <AnimatePresence mode="popLayout" initial={false}>
             {showSummary && hasData && !isRenaming ? (
               <motion.div
