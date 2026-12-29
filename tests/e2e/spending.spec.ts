@@ -27,7 +27,8 @@ async function openSample(page: Page) {
 
 async function importBank(page: Page) {
   await page.goto("/?view=transactions&month=2026-12");
-  await page.getByRole("button", { name: "Import from your bank" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Bank CSV file" }).click();
   await page.getByLabel("Bank CSV files").setInputFiles(bankFile);
   await page.getByRole("button", { name: "Import 12" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -59,7 +60,8 @@ test("import a bank file, sort a shop once, and see it against the plan", async 
   await expect(unsorted.getByRole("listitem")).toHaveCount(2);
 
   // The same file again adds nothing.
-  await page.getByRole("button", { name: "Import from your bank" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Bank CSV file" }).click();
   await page.getByLabel("Bank CSV files").setInputFiles(bankFile);
   await expect(page.getByRole("button", { name: "Nothing new" })).toBeDisabled();
 });
@@ -126,7 +128,8 @@ test("months, going back, and a file that isn’t one", async ({ page }) => {
   await page.getByRole("button", { name: "Previous month" }).click();
   await expect(page.getByRole("main")).toContainText("November 2026");
 
-  await page.getByRole("button", { name: "Import from your bank" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Bank CSV file" }).click();
   await page.getByLabel("Bank CSV files").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText("notes.txt");
   await page.keyboard.press("Escape");

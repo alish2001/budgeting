@@ -1,9 +1,11 @@
 import type { BudgetPlan } from "@/types/budget";
+import type { ImportedData, ImportedTransaction } from "@/lib/account-import";
 import type { BankRow } from "@/lib/bank-csv";
 import {
   createId,
   getCategoryPath,
   getTopLevelCategories,
+  isBalanceOnly,
   isSavingsCategory,
 } from "@/lib/budget-plan";
 import { isRecord } from "@/lib/budget-normalize";
@@ -26,11 +28,13 @@ export interface Transaction {
   amount: number;
   /** A plan item, a category or NOT_SPENDING. Unset until it's sorted. */
   target?: string;
+  /** What the app it was imported from calls it, such as "Food › Groceries". */
+  category?: string;
 }
 
 export interface SpendingLog {
   transactions: Transaction[];
-  /** Where each merchant's purchases go, by merchant key. */
+  /** Where each merchant's purchases go, by merchant key, or an imported category's, by category key. */
   rules: Record<string, string>;
   /** Names of targets. Opening a saved plan gives everything new ids. */
   names: Record<string, string[]>;
@@ -49,7 +53,8 @@ export function normalizeSpending(value: unknown): SpendingLog {
       typeof raw.label === "string" &&
       typeof raw.amount === "number" &&
       Number.isFinite(raw.amount) &&
-      (raw.target === undefined || typeof raw.target === "string"),
+      (raw.target === undefined || typeof raw.target === "string") &&
+      (raw.category === undefined || typeof raw.category === "string"),
   );
   const entries = (raw: unknown) => (isRecord(raw) ? Object.entries(raw) : []);
   return {
@@ -133,6 +138,64 @@ export function guessTarget(plan: BudgetPlan, label: string): string | undefined
   return undefined;
 }
 
+export const plainName = (name: string) =>
+  name.toLowerCase().replace(/&/g, " and ").split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ");
+
+/** The place in the plan that goes by the same name as an imported category, or a similar one. */
+export function matchCategory(plan: BudgetPlan, path: string[]): string | undefined {
+  const items = plan.budgetItems.filter((item) => !item.fromPay && !isBalanceOnly(item));
+  for (const name of [...path].reverse()) {
+    const wanted = plainName(name);
+    if (!wanted) continue;
+    const match =
+      items.find((item) => plainName(item.label) === wanted) ??
+      plan.categories.find((category) => plainName(category.name) === wanted);
+    if (match) return match.id;
+  }
+  const name = path[path.length - 1] ?? "";
+  for (const [, planned] of KINDS) {
+    if (!planned.test(name)) continue;
+    const match =
+      items.find((item) => planned.test(item.label)) ??
+      plan.categories.find((category) => planned.test(category.name));
+    if (match) return match.id;
+  }
+  return undefined;
+}
+
+/**
+ * Purchases in an imported category go to this target from now on, and so do
+ * the ones already here, unless they were given an item of their own.
+ */
+export function sendCategoryTo(
+  log: SpendingLog,
+  plan: BudgetPlan,
+  path: string[],
+  target: string,
+): SpendingLog {
+  const category = path.join(CATEGORY_SEPARATOR);
+  const before = log.rules[categoryKey(category)];
+  const resolve = createResolver(plan, log);
+  const isWaiting = (transaction: Transaction) => {
+    if (transaction.target !== undefined && transaction.target === before) return true;
+    const place = resolve(transaction.target);
+    return place === null || (place !== NOT_SPENDING && place.itemId === null);
+  };
+  return {
+    transactions: log.transactions.map((transaction) =>
+      transaction.category === category && isWaiting(transaction)
+        ? { ...transaction, target }
+        : transaction,
+    ),
+    rules: { ...log.rules, [categoryKey(category)]: target },
+    names: withName(log, plan, target),
+  };
+}
+
+const CATEGORY_SEPARATOR = " › ";
+/** Can't clash with a merchant key, which has no colon after a word. */
+const categoryKey = (category: string) => `category:${category.toLowerCase()}`;
+
 // ---------------------------------------------------------------------------
 // Targets
 // ---------------------------------------------------------------------------
@@ -201,11 +264,58 @@ function withName(log: SpendingLog, plan: BudgetPlan, target: string): SpendingL
 // Changes
 // ---------------------------------------------------------------------------
 
+/** What sorting a purchase takes along with it. */
+export type SortScope = "one" | "merchant" | "category";
+
 export interface ImportResult {
   log: SpendingLog;
   added: Transaction[];
   /** Already in the log, so left out. */
   duplicates: number;
+}
+
+/** Imported from an app, whose ids carry a prefix. Rows from files and typed ones get a plain id. */
+const isFromApp = ({ id }: Transaction) => id.includes(":");
+
+/** Banks and apps can date the same purchase a few days apart. */
+const MAX_DAYS_APART = 3;
+const dayNumber = (date: string) => Date.parse(date) / 86_400_000;
+
+function isSameShop(a: string, b: string): boolean {
+  const words = new Set(merchantKey(a).split(" ").filter((word) => word.length > 2));
+  return merchantKey(b).split(" ").some((word) => words.has(word));
+}
+
+/**
+ * Pairs rows with the same purchases from another source, where the shop's name
+ * and the date may differ. Each purchase is used once, so two coffees stay two.
+ */
+function findTwins(rows: BankRow[], known: Transaction[]): Map<BankRow, Transaction> {
+  const byAmount = new Map<number, Transaction[]>();
+  for (const transaction of known) {
+    const cents = toCents(transaction.amount);
+    const list = byAmount.get(cents);
+    if (list) list.push(transaction);
+    else byAmount.set(cents, [transaction]);
+  }
+  const twins = new Map<BankRow, Transaction>();
+  const passes: ((row: BankRow, other: Transaction) => boolean)[] = [
+    (row, other) => row.date === other.date && isSameShop(row.label, other.label),
+    (row, other) => row.date === other.date,
+    (row, other) =>
+      Math.abs(dayNumber(row.date) - dayNumber(other.date)) <= MAX_DAYS_APART &&
+      isSameShop(row.label, other.label),
+  ];
+  // The surest matches first, for every row, so a loose one can't take their place.
+  for (const isTwin of passes) {
+    for (const row of rows) {
+      if (twins.has(row)) continue;
+      const list = byAmount.get(toCents(row.amount)) ?? [];
+      const index = list.findIndex((other) => isTwin(row, other));
+      if (index !== -1) twins.set(row, list.splice(index, 1)[0]);
+    }
+  }
+  return twins;
 }
 
 function chooseTarget(plan: BudgetPlan, log: SpendingLog, row: BankRow): string | undefined {
@@ -226,14 +336,20 @@ export function addRows(
   const keyOf = (row: BankRow) => `${row.date}|${row.amount}|${row.label}`;
   const existing = new Map<string, number>();
   for (const transaction of log.transactions) {
-    existing.set(keyOf(transaction), (existing.get(keyOf(transaction)) ?? 0) + 1);
+    if (!isFromApp(transaction)) existing.set(keyOf(transaction), (existing.get(keyOf(transaction)) ?? 0) + 1);
   }
+
+  const twins = allowRepeats ? null : findTwins(rows, log.transactions.filter(isFromApp));
 
   let names = log.names;
   let duplicates = 0;
   const added: Transaction[] = [];
   for (const row of rows) {
     // Two coffees on one day are both real; only as many as are here already are repeats.
+    if (twins?.has(row)) {
+      duplicates += 1;
+      continue;
+    }
     const seen = existing.get(keyOf(row)) ?? 0;
     if (seen > 0 && !allowRepeats) {
       existing.set(keyOf(row), seen - 1);
@@ -247,24 +363,93 @@ export function addRows(
   return { log: { ...log, names, transactions: [...log.transactions, ...added] }, added, duplicates };
 }
 
+function chooseImportedTarget(
+  plan: BudgetPlan,
+  log: SpendingLog,
+  row: ImportedTransaction,
+  category: string | undefined,
+): string | undefined {
+  const rule = log.rules[merchantKey(row.label)];
+  if (rule) return rule;
+  if (row.kind !== "spending") return NOT_SPENDING;
+  if (!row.category || !category) return chooseTarget(plan, log, row);
+  return log.rules[categoryKey(category)] ?? matchCategory(plan, row.category);
+}
+
+/**
+ * Bring a source's purchases up to date: new ones come in, changed ones change,
+ * and ones deleted there go. What was sorted here stays sorted.
+ */
+export function syncTransactions(
+  log: SpendingLog,
+  plan: BudgetPlan,
+  { transactions: rows, transactionPrefix, since, until }: Pick<
+    ImportedData,
+    "transactions" | "transactionPrefix" | "since" | "until"
+  >,
+): SpendingLog {
+  const resolve = createResolver(plan, log);
+  const isOurs = ({ id }: Transaction) => id.startsWith(transactionPrefix);
+  const byId = new Map(log.transactions.filter(isOurs).map((entry) => [entry.id, entry]));
+  // The same purchase may be here already, from a bank file or typed in.
+  const twins = findTwins(
+    rows.filter(({ id }) => !byId.has(id)),
+    log.transactions.filter((entry) => !isOurs(entry)),
+  );
+
+  let names = log.names;
+  const replaced = new Set<string>();
+  const synced = rows.map((row): Transaction => {
+    const known = byId.get(row.id) ?? twins.get(row);
+    if (known) replaced.add(known.id);
+    const category = row.category?.join(CATEGORY_SEPARATOR);
+    const isMoved = known?.category !== undefined && known.category !== category;
+    const kept = !isMoved && known && resolve(known.target) !== null ? known.target : undefined;
+    const target = kept ?? chooseImportedTarget(plan, log, row, category);
+    if (target && target !== NOT_SPENDING && !names[target]) {
+      names = withName({ ...log, names }, plan, target);
+    }
+    return {
+      id: row.id,
+      date: row.date,
+      label: row.label,
+      amount: row.amount,
+      ...(target ? { target } : {}),
+      ...(category ? { category } : {}),
+    };
+  });
+
+  const others = log.transactions.filter(
+    ({ id, date }) =>
+      !replaced.has(id) && !(id.startsWith(transactionPrefix) && date >= since && date <= until),
+  );
+  return { ...log, names, transactions: [...others, ...synced] };
+}
+
 /** Sort one purchase, or everything from the same merchant and whatever comes later. */
 export function sortTransaction(
   log: SpendingLog,
   plan: BudgetPlan,
   id: string,
   target: string,
-  scope: "one" | "merchant",
+  scope: SortScope,
 ): SpendingLog {
   const chosen = log.transactions.find((transaction) => transaction.id === id);
   if (!chosen) return log;
-  const key = merchantKey(chosen.label);
+  const isCategory = scope === "category" && chosen.category !== undefined;
+  const key = isCategory ? categoryKey(chosen.category!) : merchantKey(chosen.label);
+  const resolve = createResolver(plan, log);
   const isIncluded = (transaction: Transaction) =>
-    transaction.id === id || (scope === "merchant" && merchantKey(transaction.label) === key);
+    transaction.id === id ||
+    (isCategory
+      ? // Only what's waiting: a shop sorted by hand stays where it was put.
+        transaction.category === chosen.category && resolve(transaction.target) === null
+      : scope === "merchant" && merchantKey(transaction.label) === key);
   return {
     transactions: log.transactions.map((transaction) =>
       isIncluded(transaction) ? { ...transaction, target } : transaction,
     ),
-    rules: scope === "merchant" ? { ...log.rules, [key]: target } : log.rules,
+    rules: scope !== "one" ? { ...log.rules, [key]: target } : log.rules,
     names: withName(log, plan, target),
   };
 }
@@ -279,10 +464,11 @@ export function mergeSpending(
   for (const transaction of restored.transactions) {
     matches.set(keyOf(transaction), (matches.get(keyOf(transaction)) ?? 0) + 1);
   }
+  const ids = new Set(restored.transactions.map(({ id }) => id));
   const extra = current.transactions.filter((transaction) => {
     const left = matches.get(keyOf(transaction)) ?? 0;
     matches.set(keyOf(transaction), left - 1);
-    return left <= 0;
+    return left <= 0 && !ids.has(transaction.id);
   });
   return {
     transactions: [...restored.transactions, ...extra],
@@ -318,8 +504,14 @@ export interface MonthSummary {
   planned: number;
   spent: number;
   groups: SpendingGroup[];
-  /** Purchases still to be sorted, one entry per merchant, largest first. */
-  unsorted: { key: string; label: string; total: number; transactions: Transaction[] }[];
+  /** Purchases still to be sorted, largest first: one entry per imported category, or per merchant without one. */
+  unsorted: {
+    key: string;
+    label: string;
+    scope: SortScope;
+    total: number;
+    transactions: Transaction[];
+  }[];
   notSpending: Transaction[];
   /** Spent up to the end of each day; the first entry is before day 1. */
   byDay: number[];
@@ -357,7 +549,7 @@ export function summarizeMonth(plan: BudgetPlan, log: SpendingLog, month: string
   const items = [...plan.budgetItems].sort((a, b) => b.amount - a.amount);
   for (const item of items) {
     // Taken off a salary before it's paid, so it never shows up at the bank.
-    if (item.fromPay) continue;
+    if (item.fromPay || isBalanceOnly(item)) continue;
     const group = groupFor(item.categoryId);
     const line = { id: item.id, label: item.label, planned: toCents(item.amount), actual: 0 };
     lines.set(item.id, line);
@@ -381,8 +573,15 @@ export function summarizeMonth(plan: BudgetPlan, log: SpendingLog, month: string
       continue;
     }
     if (!place) {
-      const key = merchantKey(transaction.label);
-      const entry = unsorted.get(key) ?? { key, label: transaction.label, total: 0, transactions: [] };
+      const { category, label } = transaction;
+      const key = category ? categoryKey(category) : merchantKey(label);
+      const entry = unsorted.get(key) ?? {
+        key,
+        label: category ?? label,
+        scope: category ? ("category" as const) : ("merchant" as const),
+        total: 0,
+        transactions: [],
+      };
       entry.total += cents;
       entry.transactions.push(transaction);
       unsorted.set(key, entry);
