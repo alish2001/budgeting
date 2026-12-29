@@ -8,7 +8,8 @@ import { DEFAULT_LOAN, describeInLeftover, getMonthsToSave, saveUpFor, summarize
 import { cn, formatWholeMoney } from "@/lib/utils";
 import type { PurchaseScenario, ScenarioLoan } from "@/types/budget";
 
-/** Both paths leave today, at the bottom centre, for the middle of their side. */
+/** Both paths leave today, at the bottom centre, for the middle of their side.
+ *  On a short window they run between the two instead, up to the edge of each. */
 const ENDS = [25, 75];
 
 function pointAt(end: number, t: number) {
@@ -88,7 +89,7 @@ export function PayPaths({
   return (
     <>
     <div className="relative -mx-3 grid w-[calc(100%+1.5rem)] flex-1 grid-cols-2">
-      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-6 top-[max(12.5rem,34%)] sm:top-[max(17.5rem,40%)] [@media(max-height:30rem)]:hidden">
+      <div aria-hidden="true" data-paths="" className="pointer-events-none absolute inset-x-0 bottom-6 top-[max(12.5rem,34%)] sm:top-[max(17.5rem,40%)] beside:inset-x-[17%] beside:top-[12%] squat:top-1">
         <motion.svg
           viewBox="0 0 100 100"
           preserveAspectRatio="none"
@@ -171,22 +172,23 @@ export function PayPaths({
           onFocus={(event) => event.currentTarget.matches(":focus-visible") && setPointed(index)}
           onBlur={() => setPointed(null)}
           className={cn(
-            "relative flex min-w-0 touch-manipulation flex-col items-center rounded-3xl px-2 pt-2 text-center outline-none transition-opacity duration-300 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:pt-6",
+            "relative flex min-w-0 touch-manipulation flex-col items-center rounded-3xl px-2 pt-2 text-center outline-none transition-opacity duration-300 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:pt-6 beside:justify-center beside:pb-6 beside:pt-0",
+            index === 0 ? "beside:pr-[34%]" : "beside:pl-[34%]",
             lit !== null && lit !== index && "opacity-40",
           )}
         >
-          <span className="text-base font-semibold sm:text-2xl" style={{ color }}>
+          <span className="text-base font-semibold sm:text-2xl squat:text-lg" style={{ color }}>
             {title}
           </span>
           <span
-            className="display-number mt-3 whitespace-nowrap font-semibold sm:mt-5"
-            style={{ fontSize: `min(${(43 / size).toFixed(1)}vw, 7rem, 14svh)` }}
+            className="display-number mt-3 whitespace-nowrap text-[length:min(calc(43vw/var(--ems)),7rem,14svh)] font-semibold sm:mt-5 beside:mt-2 beside:text-[length:min(calc(28vw/var(--ems)),7rem,14svh)] squat:mt-0"
+            style={{ "--ems": size } as React.CSSProperties}
           >
             {figure}
           </span>
-          <span className="mt-2 text-balance text-sm font-medium sm:text-xl">{unit}</span>
-          <span className="mt-1 text-balance text-xs text-muted-foreground sm:text-base">{detail}</span>
-          <span className="mt-3 max-w-44 text-balance text-xs font-medium sm:mt-4 sm:max-w-none sm:text-base">{outcome}</span>
+          <span className="mt-2 text-balance text-sm font-medium sm:text-xl beside:text-base squat:mt-0">{unit}</span>
+          <span className="mt-1 text-balance text-xs text-muted-foreground sm:text-base beside:text-sm squat:mt-0">{detail}</span>
+          <span className="mt-3 max-w-44 text-balance text-xs font-medium sm:mt-4 sm:max-w-none sm:text-base beside:mt-3 beside:text-sm squat:mt-1">{outcome}</span>
         </button>
       ))}
     </div>
@@ -198,7 +200,7 @@ export function PayPaths({
             // Next to financing it, which the result can switch to
             onChoose(saveUpFor(paths[1].scenario, leftNow, thisMonth))
           }
-          className="min-h-14 w-full max-w-md shrink-0 touch-manipulation rounded-full px-5 py-2 text-sm font-medium outline-none transition-transform duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring sm:text-base"
+          className="min-h-14 w-full max-w-md squat:min-h-11 squat:py-1 shrink-0 touch-manipulation rounded-full px-5 py-2 text-sm font-medium outline-none transition-transform duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring sm:text-base"
           style={{ background: `color-mix(in oklab, ${color} 16%, var(--card))` }}
         >
           Or save up for {waitMonths} months

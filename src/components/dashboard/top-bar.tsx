@@ -249,7 +249,7 @@ export function TopBar({
           <Button
             variant="ghost"
             size="icon"
-            className="max-md:hidden"
+            className="max-lg:hidden"
             onClick={onOpenPalette}
             aria-label="Open command menu"
             data-tour="commands"

@@ -117,19 +117,19 @@ export function LabStart({
 
   return (
     <div
-      className="lab-color flex min-h-[clamp(27rem,calc(100svh-11.5rem),52rem)] flex-col md:min-h-[clamp(32rem,calc(100svh-8.5rem),60rem)]"
+      className="lab-color flex min-h-[clamp(20rem,calc(100svh-11.5rem),52rem)] flex-col md:min-h-[clamp(16rem,calc(100svh-8.5rem),60rem)]"
       style={{ "--lab-color": color } as React.CSSProperties}
     >
-      <div className="relative flex-1 pb-[clamp(2rem,14svh,12rem)]">
+      <div className="relative flex-1 pb-[clamp(2rem,14svh,12rem)] snug:pb-[7svh] squat:pb-8">
         <SimulationField
           bend={bend}
           certainty={isMystery ? 0 : settledIndex === index ? 0.75 : 0.2}
           color={color}
           className="absolute inset-y-0 left-1/2 h-full w-screen -translate-x-1/2 text-foreground"
         />
-        <h2 aria-label="What if I bought…" className="display-number relative text-[clamp(3rem,min(15.5vw,13svh),9rem)] font-semibold md:text-[min(10.5vw,17svh,8.25rem)]">
+        <h2 aria-label="What if I bought…" className="display-number relative text-[clamp(3rem,min(15.5vw,13svh),9rem)] font-semibold snug:text-[clamp(2.5rem,min(15.5vw,10svh),9rem)] md:text-[min(10.5vw,17svh,8.25rem)]">
           <span aria-hidden="true">
-            What if I <br className="md:hidden" />
+            What if I <br className="md:hidden beside:hidden" />
             bought
           </span>
           <DissolveText
@@ -146,7 +146,7 @@ export function LabStart({
         />
       </div>
 
-      <div className="relative grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:gap-6">
+      <div className="relative grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:gap-6 beside:grid-cols-[minmax(0,1fr)_auto] beside:items-end">
         <div>
           <p className="flex h-14 items-baseline gap-2 sm:h-[4.5rem]">
             {isMystery ? (
@@ -173,7 +173,7 @@ export function LabStart({
             type="button"
             onClick={(event) => onStart(event.currentTarget.getBoundingClientRect(), tint)}
             data-lab-start=""
-            className="group flex h-14 w-full shrink-0 touch-manipulation items-center justify-center gap-2 rounded-full bg-foreground px-8 text-base font-semibold text-background outline-none transition-transform duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background md:h-16 md:w-auto md:text-lg"
+            className="group flex h-14 w-full shrink-0 touch-manipulation items-center justify-center gap-2 rounded-full bg-foreground px-8 text-base font-semibold text-background outline-none transition-transform duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background md:h-16 md:w-auto md:text-lg beside:w-auto"
           >
             Simulate it
             <ArrowRight className="size-5 transition-transform duration-150 group-hover:translate-x-1" />
