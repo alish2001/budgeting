@@ -104,7 +104,7 @@ budgeting/
 │   │   │   ├── future-view.tsx, value-chart.tsx
 │   │   │   ├── lab-view.tsx, lab-start.tsx, lab-visuals.tsx, scenario-editor.tsx, lab-fields.tsx
 │   │   │   ├── lab-flow.tsx, lab-flow-inputs.tsx, lab-paths.tsx  # Full-screen first run of a scenario
-│   │   │   ├── simulation-field.tsx  # Lab’s animated backdrop (canvas; a still frame with reduced motion)
+│   │   │   ├── glitch-text.tsx, simulation-field.tsx  # Lab’s headline and animated backdrop (canvas; a still frame with reduced motion)
 │   │   │   ├── shared-plan-view.tsx  # What a share link opens
 │   │   │   ├── *-dialog.tsx       # add, share, import, plans, targets, shortcuts, delete-category
 │   │   │   ├── pay-dialog.tsx, debt-dialog.tsx, debt-section.tsx  # Opened through `useDetailDialogs()`

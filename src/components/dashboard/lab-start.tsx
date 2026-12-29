@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
-import { DecodeText } from "@/components/dashboard/decode-text";
+import { GlitchText } from "@/components/dashboard/glitch-text";
 import { getTintColor } from "@/components/dashboard/lab-visuals";
 import { Money } from "@/components/dashboard/money";
 import { getBend, SimulationField } from "@/components/dashboard/simulation-field";
@@ -131,10 +131,10 @@ export function LabStart({
             What if I <br className="md:hidden" />
             bought
           </span>
-          <DecodeText
+          <GlitchText
             text={item}
-            isRestless={isMystery && !isPaused}
-            className="h-[1.15em] transition-colors duration-500"
+            flickerEvery={isPaused ? undefined : isMystery ? 450 : 1_500}
+            className="h-[1.15em] transition-colors duration-200"
             style={{ color }}
           />
         </h2>

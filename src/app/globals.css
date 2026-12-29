@@ -312,31 +312,50 @@ html.dark[data-design-language="delight"] {
     line-height: 1;
   }
 
-  /* A letter of the Lab headline. While it scrambles, another is drawn over it. */
-  .decode-slot {
+  /* The words that change in Lab's headline: a line, the strips torn out of it, and what falls */
+  .glitch {
+    --near: oklch(0.64 0.25 22);
+    --far: oklch(0.8 0.14 205);
     position: relative;
-    display: inline-block;
-    vertical-align: top;
+    display: block;
+    width: fit-content;
+    white-space: pre;
   }
 
-  .decode-slot[data-glyph] {
-    -webkit-text-fill-color: transparent;
+  .glitch > :first-child {
+    display: block;
+    height: 100%;
   }
 
-  .decode-slot[data-glyph]::after {
-    content: attr(data-glyph);
+  .glitch > :not(:first-child) {
     position: absolute;
-    top: 0;
-    left: 50%;
-    translate: -50% 0;
-    -webkit-text-fill-color: color-mix(in oklab, currentColor 55%, transparent);
+    inset: 0;
+    visibility: hidden;
   }
 
-  .decode-slot[data-glyph=""]::after {
-    inset: 0.32em 0.05em 0.16em;
-    translate: none;
-    background: conic-gradient(currentColor 25%, transparent 0 50%, currentColor 0 75%, transparent 0) 0 0 / 0.11em 0.11em;
-    opacity: 0.6;
+  .glitch[data-torn] > * {
+    visibility: visible;
+  }
+
+  .glitch > :nth-child(2) > * {
+    position: absolute;
+    inset: 0;
+  }
+
+  /* The colours come apart, red one way and blue the other */
+  .glitch[data-torn] {
+    text-shadow:
+      -0.045em 0 color-mix(in oklab, var(--near) 80%, transparent),
+      0.045em 0 color-mix(in oklab, var(--far) 65%, transparent);
+  }
+
+  .glitch > :nth-child(3) > * {
+    position: absolute;
+    top: 0.94em;
+    width: max(1px, 0.022em);
+    height: 1.4em;
+    transform-origin: top;
+    background: linear-gradient(var(--near), currentColor 35%, transparent);
   }
 
   .delight-grid-background {
