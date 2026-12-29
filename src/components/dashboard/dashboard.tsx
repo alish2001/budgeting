@@ -10,6 +10,7 @@ import { LabView } from "@/components/dashboard/lab-view";
 import { MobileNav } from "@/components/dashboard/mobile-nav";
 import { PlanView } from "@/components/dashboard/plan-view";
 import { Toaster } from "@/components/dashboard/toaster";
+import { TransactionsView } from "@/components/dashboard/transactions-view";
 import { TopBar, type DashboardDialog } from "@/components/dashboard/top-bar";
 import { Reveal } from "@/components/dashboard/ledger-row";
 import { Button } from "@/components/ui/button";
@@ -77,13 +78,26 @@ export function Dashboard() {
       setDetailId(id ?? null);
       setDialog(name);
     };
-    return { openPay: open("pay"), openDebt: open("debt"), openAsset: open("asset") };
+    return {
+      openPay: open("pay"),
+      openDebt: open("debt"),
+      openAsset: open("asset"),
+      openBank: () => open("bank")(),
+    };
   }, []);
 
   const openPalette = useCallback(() => {
     document.dispatchEvent(
       new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }),
     );
+  }, []);
+
+  // Among transactions, adding means a purchase, not a plan item.
+  const openAdd = useCallback(() => {
+    const entry = document.querySelector<HTMLInputElement>("[name=purchase]");
+    if (!entry) return setDialog("add");
+    entry.focus({ preventScroll: true });
+    entry.scrollIntoView({ block: "center" });
   }, []);
 
   const downloadBackup = useCallback(() => {
@@ -119,7 +133,7 @@ export function Dashboard() {
 
       const viewIndex = ["1", "2", "3", "4"].indexOf(key);
       if (viewIndex !== -1) setDashboardView(DASHBOARD_VIEWS[viewIndex]);
-      else if (key === "n") setDialog("add");
+      else if (key === "n") openAdd();
       else if (key === "s" && hasData) setDialog("share");
       else if (key === "t") setDialog("targets");
       else if (key === "m") setPeriod(period === "year" ? "month" : "year");
@@ -130,7 +144,7 @@ export function Dashboard() {
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [undo, redo, hasData, period, resolvedTheme, setTheme]);
+  }, [undo, redo, hasData, period, resolvedTheme, setTheme, openAdd]);
 
   return (
     <DetailDialogsProvider value={detailDialogs}>
@@ -142,8 +156,8 @@ export function Dashboard() {
         Skip to content
       </a>
       <TopBar
-        // Lab keeps its own result in view
-        showSummary={!isHeroVisible && view !== "lab"}
+        // Lab keeps its own result in view, and the plan’s figures don’t describe a month of transactions
+        showSummary={!isHeroVisible && view !== "lab" && view !== "transactions"}
         isRenaming={isRenaming}
         onRenamingChange={setIsRenaming}
         onOpen={setDialog}
@@ -177,6 +191,7 @@ export function Dashboard() {
             exit={{ opacity: 0, transition: { duration: 0.08 } }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           >
+            {view === "transactions" && <TransactionsView />}
             {view === "plan" && (
               <PlanView
                 heroRef={heroRef}
@@ -194,7 +209,7 @@ export function Dashboard() {
           <p>By Ali Shariatmadari</p>
         </footer>
       </main>
-      <MobileNav onAdd={() => setDialog("add")} />
+      <MobileNav onAdd={openAdd} />
       <DashboardOverlays
         dialog={dialog}
         detailId={detailId}

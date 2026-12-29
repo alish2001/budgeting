@@ -1,0 +1,645 @@
+"use client";
+
+import { useId, useMemo, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, FileUp, Trash2 } from "lucide-react";
+import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
+import { FIELD_CLASS } from "@/components/dashboard/form-fields";
+import { Reveal } from "@/components/dashboard/ledger-row";
+import { Money } from "@/components/dashboard/money";
+import { QuickEntry } from "@/components/dashboard/quick-entry";
+import { Button } from "@/components/ui/button";
+import { localToday } from "@/lib/bank-csv";
+import { useBudget } from "@/lib/budget-context";
+import {
+  getCategoriesInTreeOrder,
+  getCategoryById,
+  getCategoryPathLabel,
+  getItemsForCategory,
+  getUnassignedItems,
+} from "@/lib/budget-plan";
+import { useDesignLanguage } from "@/lib/design-language-context";
+import { getGradientEnd, getUnassignedColor, resolveCategoryColor } from "@/lib/design-language";
+import {
+  addRows,
+  createResolver,
+  EMPTY_SPENDING,
+  merchantKey,
+  NOT_SPENDING,
+  removeTransactions,
+  sortTransaction,
+  summarizeMonth,
+  type SpendingGroup,
+  type SpendingLine,
+  type Transaction,
+} from "@/lib/spending";
+import { openTransactions, useTransactionsMonth } from "@/lib/url-state";
+import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
+
+const EASE = [0.22, 1, 0.36, 1] as const;
+
+function formatIsoDate(date: string, options: Intl.DateTimeFormatOptions): string {
+  const [year, month, day = 1] = date.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-US", options).format(new Date(year, month - 1, day));
+}
+
+const monthName = (month: string) => formatIsoDate(month, { month: "long" });
+
+function shiftMonth(month: string, by: number): string {
+  const [year, number] = month.split("-").map(Number);
+  return localToday(new Date(year, number - 1 + by, 1)).slice(0, 7);
+}
+
+/** On the plan, once there's something to say. Until then transactions stay out of the way. */
+export function SpendingSoFar() {
+  const { state, spending } = useBudget();
+  const month = localToday().slice(0, 7);
+  const { planned, spent } = useMemo(() => summarizeMonth(state, spending, month), [state, spending, month]);
+  if (!spending.transactions.some(({ date }) => date.startsWith(month))) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={() => openTransactions(month)}
+      className="group -mx-2.5 mt-4 flex min-h-11 w-[calc(100%+1.25rem)] items-center gap-3 rounded-lg px-2.5 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <span className="min-w-0 flex-1 text-muted-foreground">
+        Actually spent in {monthName(month)}:{" "}
+        <span className="font-medium tabular-nums text-foreground">{formatWholeMoney(spent)}</span> of{" "}
+        <span className="tabular-nums">{formatWholeMoney(planned)}</span>
+      </span>
+      <ArrowRight
+        aria-hidden="true"
+        className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+      />
+    </button>
+  );
+}
+
+/** What was actually spent, a month at a time, next to what was planned. */
+export function TransactionsView() {
+  const month = useTransactionsMonth();
+  const { state, spending, updateSpending } = useBudget();
+  const { openBank } = useDetailDialogs();
+  const { designLanguage } = useDesignLanguage();
+  const summary = useMemo(() => summarizeMonth(state, spending, month), [state, spending, month]);
+  const { planned, spent, groups, unsorted, notSpending, byDay } = summary;
+
+  const today = localToday();
+  const thisMonth = today.slice(0, 7);
+  const inMonth = spending.transactions.filter(({ date }) => date.startsWith(month));
+  const left = planned - spent;
+  const isOver = planned > 0 && left < 0;
+
+  const sort = (transaction: Transaction, target: string, scope: "one" | "merchant") =>
+    updateSpending(
+      sortTransaction(spending, state, transaction.id, target, scope),
+      target === NOT_SPENDING ? `Left out ${transaction.label}` : `Sorted ${transaction.label}`,
+      { announce: true },
+    );
+
+  const colorOf = (group: SpendingGroup) => {
+    const category = group.categoryId ? getCategoryById(state, group.categoryId) : undefined;
+    return category
+      ? resolveCategoryColor(category.colorToken, category.sortOrder, designLanguage)
+      : getUnassignedColor(designLanguage);
+  };
+
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-base font-semibold">Transactions</h2>
+        <div className="flex items-center">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="pointer-coarse:size-11"
+            aria-label="Previous month"
+            onClick={() => openTransactions(shiftMonth(month, -1))}
+          >
+            <ChevronLeft />
+          </Button>
+          <p aria-live="polite" className="min-w-32 text-center text-sm font-medium max-[374px]:min-w-0 max-[374px]:text-xs">
+            {formatIsoDate(month, { month: "long", year: "numeric" })}
+          </p>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="-mr-2 pointer-coarse:size-11"
+            aria-label="Next month"
+            disabled={month >= thisMonth}
+            onClick={() => openTransactions(shiftMonth(month, 1))}
+          >
+            <ChevronRight />
+          </Button>
+        </div>
+      </div>
+
+      <div className="mt-6">
+        <p className="text-sm text-muted-foreground">
+          {month === thisMonth ? `Spent in ${monthName(month)} so far` : `Spent in ${monthName(month)}`}
+        </p>
+        <Money
+          whole
+          value={spent}
+          className="display-number mt-3 block text-[clamp(3.5rem,15vw,6.5rem)] font-semibold"
+        />
+        <p className="mt-3 text-sm tabular-nums text-muted-foreground">
+          {planned > 0 ? (
+            <>
+              <span className={cn("font-medium", isOver ? "text-foreground" : "text-positive")}>
+                {formatWholeMoney(Math.abs(left))} {isOver ? "more than" : "left of"}
+              </span>{" "}
+              the {formatWholeMoney(planned)} you planned
+            </>
+          ) : (
+            "Nothing planned to compare it with yet."
+          )}
+        </p>
+      </div>
+
+      {inMonth.length > 0 && (
+        <SpentChart
+          byDay={byDay}
+          planned={planned}
+          lastDay={month === thisMonth ? Number(today.slice(8)) : byDay.length - 1}
+          month={month}
+        />
+      )}
+
+      <AddPurchase month={month} onImport={openBank} />
+
+      {inMonth.length === 0 && (
+        <p className="hatched mt-8 rounded-2xl border border-border px-6 py-14 text-center text-sm text-muted-foreground">
+          <span className="rounded bg-background px-2 py-1 box-decoration-clone">
+            Nothing for {monthName(month)} yet. Download a CSV from your bank and import it, or type
+            a purchase above.
+          </span>
+        </p>
+      )}
+
+      <AnimatePresence initial={false}>
+        {unsorted.length > 0 && (
+          <Reveal key="unsorted">
+            <section aria-label="To sort" className="pt-10">
+              <h2 className="text-base font-semibold">
+                To sort{" "}
+                <span className="font-normal tabular-nums text-muted-foreground">{unsorted.length}</span>
+              </h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Pick once per shop. The rest follow, and so do later imports.
+              </p>
+              <ul className="mt-3 divide-y divide-border border-y border-border">
+                <AnimatePresence initial={false}>
+                  {unsorted.map((entry) => (
+                    <li key={entry.key}>
+                      <Reveal>
+                        <div className="flex min-h-14 flex-wrap items-center gap-x-4 gap-y-2 py-2.5 text-sm">
+                          <div className="min-w-0 flex-1 basis-40">
+                            <p className="truncate">{entry.label}</p>
+                            <p className="text-xs text-muted-foreground">
+                              {entry.transactions.length > 1
+                                ? `${entry.transactions.length} purchases`
+                                : formatIsoDate(entry.transactions[0].date, { month: "short", day: "numeric" })}
+                            </p>
+                          </div>
+                          <span className="font-medium tabular-nums">{formatMoney(entry.total)}</span>
+                          <TargetSelect
+                            label={`Where ${entry.label} belongs`}
+                            value=""
+                            onChange={(target) => sort(entry.transactions[0], target, "merchant")}
+                            className="w-full sm:w-52"
+                          />
+                        </div>
+                      </Reveal>
+                    </li>
+                  ))}
+                </AnimatePresence>
+              </ul>
+            </section>
+          </Reveal>
+        )}
+      </AnimatePresence>
+
+      {inMonth.length > 0 && groups.length > 0 && (
+        <section aria-label="Planned and actual" className="mt-10">
+          <h2 className="text-base font-semibold">Against your plan</h2>
+          <ul className="mt-3 divide-y divide-border border-y border-border">
+            {groups.map((group) => (
+              <GroupRow key={group.id} group={group} color={colorOf(group)} onSort={sort} />
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {notSpending.length > 0 && <NotSpending transactions={notSpending} onSort={sort} />}
+
+      <div className="mt-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-muted-foreground">
+        <p className="max-w-prose">
+          Purchases are saved in this browser and in backups you download. They’re never part of a
+          share link.
+        </p>
+        <div className="-mx-3 flex flex-wrap">
+          {inMonth.length > 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground pointer-coarse:h-11"
+              onClick={() =>
+                updateSpending(
+                  removeTransactions(spending, new Set(inMonth.map(({ id }) => id))),
+                  `Cleared ${monthName(month)}`,
+                  { announce: true },
+                )
+              }
+            >
+              <Trash2 /> Clear {monthName(month)}
+            </Button>
+          )}
+          {spending.transactions.length > inMonth.length && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground pointer-coarse:h-11"
+              onClick={() => updateSpending(EMPTY_SPENDING, "Cleared every month", { announce: true })}
+            >
+              <Trash2 /> Clear every month
+            </Button>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+const CHART_WIDTH = 1000;
+const CHART_HEIGHT = 200;
+
+/** Spending climbing through the month towards what was planned. */
+function SpentChart({
+  byDay,
+  planned,
+  lastDay,
+  month,
+}: {
+  byDay: number[];
+  planned: number;
+  lastDay: number;
+  month: string;
+}) {
+  const gradientId = useId();
+  const reduceMotion = useReducedMotion();
+  const days = byDay.length - 1;
+  const top = Math.max(planned, ...byDay, 1) * 1.08;
+  const low = Math.min(0, ...byDay);
+  const toX = (day: number) => (day / days) * CHART_WIDTH;
+  const toY = (value: number) => CHART_HEIGHT - ((value - low) / (top - low)) * CHART_HEIGHT;
+
+  // A purchase dated ahead of today still counts, so show it.
+  const end = Math.max(lastDay, byDay.findLastIndex((value, day) => day > 0 && value !== byDay[day - 1]));
+  let line = `M0,${toY(byDay[0])}`;
+  for (let day = 1; day <= end; day += 1) line += `H${toX(day)}V${toY(byDay[day])}`;
+  const color = planned > 0 && byDay[end] > planned ? "var(--foreground)" : "var(--positive)";
+
+  return (
+    <div className="mt-8">
+      <div
+        role="img"
+        aria-label={`${formatWholeMoney(byDay[end])} spent by ${formatIsoDate(`${month}-${end}`, { month: "long", day: "numeric" })}${planned > 0 ? `, with ${formatWholeMoney(planned)} planned for the month` : ""}`}
+        className="relative h-40 sm:h-56"
+      >
+        <motion.svg
+          key={month}
+          viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+          preserveAspectRatio="none"
+          className="size-full overflow-visible"
+          initial={reduceMotion ? false : { clipPath: "inset(-10px 100% -10px 0px)" }}
+          animate={{ clipPath: "inset(-10px -10px -10px 0px)" }}
+          transition={{ duration: 0.7, ease: EASE }}
+        >
+          <defs>
+            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={color} stopOpacity={0.22} />
+              <stop offset="100%" stopColor={color} stopOpacity={0} />
+            </linearGradient>
+          </defs>
+          <path d={`${line}V${CHART_HEIGHT}H0Z`} fill={`url(#${gradientId})`} />
+          <line x1={0} x2={CHART_WIDTH} y1={CHART_HEIGHT} y2={CHART_HEIGHT} stroke="var(--border)" vectorEffect="non-scaling-stroke" />
+          {planned > 0 && (
+            <line
+              x1={0}
+              x2={CHART_WIDTH}
+              y1={toY(planned)}
+              y2={toY(planned)}
+              stroke="var(--muted-foreground)"
+              strokeWidth={1.5}
+              strokeDasharray="2 5"
+              strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+          <path d={line} fill="none" stroke={color} strokeWidth={2.5} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+        </motion.svg>
+        {planned > 0 && (
+          <span
+            aria-hidden="true"
+            className="absolute left-0 mt-1.5 text-xs text-muted-foreground"
+            style={{ top: `${(toY(planned) / CHART_HEIGHT) * 100}%` }}
+          >
+            Planned
+          </span>
+        )}
+      </div>
+      <div aria-hidden="true" className="mt-2 flex justify-between text-xs text-muted-foreground">
+        <span>{formatIsoDate(`${month}-1`, { month: "short", day: "numeric" })}</span>
+        <span>{formatIsoDate(`${month}-${days}`, { month: "short", day: "numeric" })}</span>
+      </div>
+    </div>
+  );
+}
+
+function AddPurchase({ month, onImport }: { month: string; onImport: () => void }) {
+  const { state, spending, updateSpending } = useBudget();
+  const today = localToday();
+  const defaultDate = today.startsWith(month) ? today : `${month}-01`;
+  const [picked, setPicked] = useState<string | null>(null);
+  // A date picked for another month doesn't carry over.
+  const date = picked?.startsWith(month) ? picked : defaultDate;
+  const lastDay = shiftMonth(month, 1);
+
+  return (
+    <div className="mt-8 flex flex-col gap-2 sm:flex-row sm:items-start">
+      <div className="flex min-w-0 flex-1 items-start rounded-xl border border-border bg-card p-1">
+        <QuickEntry
+          label="Add a purchase"
+          name="purchase"
+          placeholder="Lunch 18"
+          unit=""
+          className="min-w-0 flex-1"
+          onAdd={(label, amount) =>
+            updateSpending(
+              addRows(spending, state, [{ date, label, amount }], { allowRepeats: true }).log,
+              `Added ${label} ${formatMoney(amount)}`,
+            )
+          }
+        />
+        <input
+          type="date"
+          aria-label="Date of the purchase"
+          value={date}
+          min={`${month}-01`}
+          max={endOf(lastDay)}
+          onChange={(event) => setPicked(event.target.value || null)}
+          className="h-10 w-34 shrink-0 rounded-lg bg-transparent px-2 text-base text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-sm pointer-coarse:h-12"
+        />
+      </div>
+      <Button
+        variant="outline"
+        className="h-12 rounded-xl bg-card px-4 pointer-coarse:h-14"
+        onClick={onImport}
+      >
+        <FileUp /> Import from your bank
+      </Button>
+    </div>
+  );
+}
+
+/** The day before a month starts. */
+function endOf(nextMonth: string): string {
+  const [year, number] = nextMonth.split("-").map(Number);
+  return localToday(new Date(year, number - 1, 0));
+}
+
+type SortHandler = (transaction: Transaction, target: string, scope: "one" | "merchant") => void;
+
+function GroupRow({ group, color, onSort }: { group: SpendingGroup; color: string; onSort: SortHandler }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const share = group.planned > 0 ? Math.min(1, Math.max(0, group.actual / group.planned)) : group.actual > 0 ? 1 : 0;
+
+  return (
+    <li>
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen(!isOpen)}
+        className="block w-full rounded-lg py-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="flex items-center gap-2.5 text-sm">
+          <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+          <span className="min-w-0 flex-1 truncate font-medium">{group.label}</span>
+          <PlannedActual line={group} />
+          <ChevronDown
+            aria-hidden="true"
+            className={cn("size-4 shrink-0 text-muted-foreground transition-transform", isOpen && "rotate-180")}
+          />
+        </span>
+        <span aria-hidden="true" className="mt-2.5 block h-1.5 overflow-hidden rounded-full bg-[var(--track)]">
+          <motion.span
+            className="block h-full origin-left rounded-full"
+            style={{ background: `linear-gradient(90deg, ${color}, ${getGradientEnd(color)})` }}
+            initial={{ scaleX: 0 }}
+            animate={{ scaleX: share }}
+            transition={{ type: "spring", stiffness: 200, damping: 32 }}
+          />
+        </span>
+      </button>
+      <AnimatePresence initial={false}>
+        {isOpen && (
+          <Reveal>
+            <div className="pb-4 sm:pl-5">
+              {group.lines.map((line) => (
+                <div key={line.id} className="flex min-h-9 items-center justify-between gap-4 text-sm">
+                  <span className="min-w-0 truncate">{line.label}</span>
+                  <PlannedActual line={line} />
+                </div>
+              ))}
+              {group.transactions.length > 0 ? (
+                <TransactionList transactions={group.transactions} onSort={onSort} />
+              ) : (
+                <p className="mt-2 text-xs text-muted-foreground">No purchases here this month.</p>
+              )}
+            </div>
+          </Reveal>
+        )}
+      </AnimatePresence>
+    </li>
+  );
+}
+
+function PlannedActual({ line }: { line: SpendingLine }) {
+  return (
+    <span className="shrink-0 tabular-nums text-muted-foreground">
+      <span className="font-medium text-foreground">{formatWholeMoney(line.actual)}</span>
+      {line.planned > 0 && ` of ${formatWholeMoney(line.planned)}`}
+    </span>
+  );
+}
+
+const SHOWN_AT_FIRST = 8;
+
+function TransactionList({ transactions, onSort }: { transactions: Transaction[]; onSort: SortHandler }) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [showsAll, setShowsAll] = useState(false);
+  const shown = showsAll ? transactions : transactions.slice(0, SHOWN_AT_FIRST);
+
+  return (
+    <ul className="mt-2 border-t border-dashed border-border pt-2">
+      {shown.map((transaction) => (
+        <li key={transaction.id}>
+          <button
+            type="button"
+            aria-expanded={openId === transaction.id}
+            onClick={() => setOpenId(openId === transaction.id ? null : transaction.id)}
+            className="-mx-2 flex min-h-9 w-[calc(100%+1rem)] items-center gap-3 rounded-md px-2 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
+          >
+            <span className="w-12 shrink-0 text-xs tabular-nums text-muted-foreground">
+              {formatIsoDate(transaction.date, { month: "short", day: "numeric" })}
+            </span>
+            <span className="min-w-0 flex-1 truncate">{transaction.label}</span>
+            <span className="shrink-0 tabular-nums">{formatMoney(transaction.amount)}</span>
+          </button>
+          <AnimatePresence initial={false}>
+            {openId === transaction.id && (
+              <Reveal>
+                <TransactionEditor transaction={transaction} onSort={onSort} />
+              </Reveal>
+            )}
+          </AnimatePresence>
+        </li>
+      ))}
+      {transactions.length > shown.length && (
+        <li>
+          <Button variant="ghost" size="sm" className="-ml-3 text-muted-foreground pointer-coarse:h-11" onClick={() => setShowsAll(true)}>
+            Show all {transactions.length}
+          </Button>
+        </li>
+      )}
+    </ul>
+  );
+}
+
+function TransactionEditor({ transaction, onSort }: { transaction: Transaction; onSort: SortHandler }) {
+  const { state, spending, updateSpending } = useBudget();
+  const [forAll, setForAll] = useState(true);
+  const place = createResolver(state, spending)(transaction.target);
+  const value = place === NOT_SPENDING ? NOT_SPENDING : (place?.itemId ?? place?.categoryId ?? "");
+
+  return (
+    <div className="my-1 rounded-xl border border-border bg-muted/50 p-3">
+      <div className="flex gap-2">
+        <TargetSelect
+          label={`Where ${transaction.label} belongs`}
+          value={value}
+          onChange={(target) => onSort(transaction, target, forAll ? "merchant" : "one")}
+          className="flex-1"
+        />
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-10 text-muted-foreground hover:text-negative pointer-coarse:size-11"
+          aria-label={`Remove ${transaction.label}`}
+          onClick={() =>
+            updateSpending(
+              removeTransactions(spending, new Set([transaction.id])),
+              `Removed ${transaction.label}`,
+              { announce: true },
+            )
+          }
+        >
+          <Trash2 />
+        </Button>
+      </div>
+      <label className="mt-2 flex min-h-9 cursor-pointer items-center gap-2.5 text-xs text-muted-foreground pointer-coarse:min-h-11">
+        <input
+          type="checkbox"
+          checked={forAll}
+          onChange={(event) => setForAll(event.target.checked)}
+          className="size-4 shrink-0 accent-foreground"
+        />
+        <span className="min-w-0 truncate">
+          Same for everything from <span className="capitalize">{merchantKey(transaction.label)}</span>
+        </span>
+      </label>
+    </div>
+  );
+}
+
+function NotSpending({ transactions, onSort }: { transactions: Transaction[]; onSort: SortHandler }) {
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <section aria-label="Not counted" className="mt-6">
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen(!isOpen)}
+        className="flex min-h-11 items-center gap-2 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        Not counted <span className="tabular-nums">{transactions.length}</span>
+        <ChevronDown aria-hidden="true" className={cn("size-4 transition-transform", isOpen && "rotate-180")} />
+      </button>
+      <AnimatePresence initial={false}>
+        {isOpen && (
+          <Reveal>
+            <p className="text-xs text-muted-foreground">
+              Card payments, transfers and money coming in. Open one to count it.
+            </p>
+            <TransactionList transactions={transactions} onSort={onSort} />
+          </Reveal>
+        )}
+      </AnimatePresence>
+    </section>
+  );
+}
+
+/** Every place a purchase can go. The phone's own picker keeps long plans easy to scroll. */
+function TargetSelect({
+  label,
+  value,
+  onChange,
+  className,
+}: {
+  label: string;
+  value: string;
+  onChange: (target: string) => void;
+  className?: string;
+}) {
+  const { state } = useBudget();
+  const unassigned = getUnassignedItems(state);
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      className={cn(FIELD_CLASS, "truncate", className)}
+    >
+      <option value="" disabled>
+        Sort into…
+      </option>
+      {getCategoriesInTreeOrder(state).map(({ category }) => {
+        const items = getItemsForCategory(state, category.id).filter((item) => !item.fromPay);
+        return (
+          <optgroup key={category.id} label={getCategoryPathLabel(state, category.id)}>
+            {items.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+            <option value={category.id}>
+              {items.length > 0 ? `Other ${category.name.toLowerCase()}` : category.name}
+            </option>
+          </optgroup>
+        );
+      })}
+      {unassigned.length > 0 && (
+        <optgroup label="Unassigned">
+          {unassigned.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.label}
+            </option>
+          ))}
+        </optgroup>
+      )}
+      <option value={NOT_SPENDING}>Not spending</option>
+    </select>
+  );
+}

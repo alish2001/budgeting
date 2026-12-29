@@ -5,6 +5,7 @@ import { SlidersHorizontal } from "lucide-react";
 import { AllocationBar } from "@/components/dashboard/allocation-bar";
 import { PlanGrid } from "@/components/dashboard/plan-grid";
 import { PlanHero } from "@/components/dashboard/plan-hero";
+import { SpendingSoFar } from "@/components/dashboard/transactions-view";
 import { Button } from "@/components/ui/button";
 import { useBudget } from "@/lib/budget-context";
 import { areTargetsShown, hasPlanData } from "@/lib/budget-plan";
@@ -46,6 +47,7 @@ export function PlanView({ heroRef, onEditTargets, onStartTour }: PlanViewProps)
                 </Button>
               </div>
             )}
+            <SpendingSoFar />
           </div>
         ) : (
           <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-4 rounded-xl border border-dashed border-border p-4 sm:p-5">

@@ -16,6 +16,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Four views** (`?view=`): **Plan** (editable sheet), **Flow** (income → categories → items), **Future** (net worth projection, what-if slider, milestones), **Lab** (try a purchase, loan, home or pay change on the plan)
 - **Pay before tax** (Canada): enter a salary, province and RRSP match; the plan gets take-home pay and counts both RRSP contributions as saving
 - **Debts** (optional): balance, interest and payment give a payoff date and count against net worth
+- **Transactions** (`?view=transactions&month=YYYY-MM`), optional and off the main tabs: import bank CSVs or type purchases, and compare a month with the plan. Never shared
 - **Assets** (optional): what you own, by type, each growing or losing value at its own rate; with debts they make up net worth
 - **Undo/redo** for every change to the current plan, plus downloadable backups
 - **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server
@@ -101,6 +102,7 @@ budgeting/
 │   │   │   ├── plan-hero.tsx, allocation-bar.tsx
 │   │   │   ├── plan-grid.tsx      # Income, categories, drag and drop
 │   │   │   ├── category-section.tsx, ledger-row.tsx, quick-entry.tsx
+│   │   │   ├── transactions-view.tsx, bank-dialog.tsx  # Actual spending and its CSV import
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
 │   │   │   ├── future-view.tsx, value-chart.tsx, net-worth-breakdown.tsx
 │   │   │   ├── lab-view.tsx, lab-start.tsx, lab-visuals.tsx, scenario-editor.tsx, lab-fields.tsx
@@ -125,6 +127,7 @@ budgeting/
 │   │   ├── projection.ts          # Net worth maths
 │   │   ├── canada-tax.ts, pay.ts  # Yearly tax tables; salary → take-home and RRSP lines
 │   │   ├── loan.ts, debt.ts       # Payoff maths; the plan’s debts
+│   │   ├── spending.ts, bank-csv.ts # Purchases against the plan; reading bank files
 │   │   ├── assets.ts              # What you own, usual rates by type, and the net worth outlook
 │   │   ├── lab.ts                 # Lab simulation: scenarios on a timeline, what they cost, when to wait, how much to set aside
 │   │   ├── lab-colors.ts          # A scenario’s colour, closing in as it’s described
@@ -348,6 +351,10 @@ The application uses a dedicated context for UI design language selection:
 - **Assets** (`settings.assets`) belong to the person, not the plan, so they stay when another plan is opened. `settings.currentNetWorth` is whatever they own beyond that list, so totals come from `getTotalOwned()`, never from it alone.
 - **Project net worth from `getNetWorthOutlook()`**. It gives three starting points for `projectNetWorth`: everything, only money (no homes or cars), and only money within reach (no RRSP either). Pick the one the figure is about: an emergency fund can’t be a house.
 - `pay`, `debt` and `fromPay` stay on the device: `serializePlan` leaves them out unless `includePrivate` is set, which only saved plans use.
+- **Transactions are secondary.** The app has to make sense without them, so they get a button, not a tab, and Plan mentions them only once there are some.
+- **Transactions never go into a share link.** `BudgetStoreState.spending` is stored apart from the plan (`oversight-spending-v1`) and in backups, not in links or saved plans. Change it only through `updateSpending`, so undo works. About 150 characters each in localStorage.
+- Purchases point at a plan item or category by id, with names kept beside them because opening a saved plan creates new ids. Read them through `createResolver`.
+- Spending more than planned is information, not an error: no red, no “over budget”.
 - Private settings (`currentNetWorth`, `assets`, `annualReturn`, `annualInflation`, `keepUnplanned`, `showTargets`) are never serialized into links.
 
 ### Serialization System

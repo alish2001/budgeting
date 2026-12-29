@@ -224,6 +224,8 @@ test("edit, switch off, remove and undo a pay cut; the plan stays as it was", as
   await expect(leftOver(page)).toContainText("$2,100");
   await page.keyboard.press("Escape");
   await expect(row).toBeVisible();
+  // The editor eases shut. Opened again before then, there are briefly two.
+  await expect(page.getByRole("group", { name: "Edit Pay cut" })).toHaveCount(0);
 
   await page.getByRole("checkbox", { name: "Include Pay cut" }).uncheck();
   await expect(headline(page)).toHaveText("$3,000");

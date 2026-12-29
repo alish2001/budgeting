@@ -14,6 +14,9 @@ interface QuickEntryProps {
   autoFocus?: boolean;
   /** Take part in arrow-key navigation between rows. */
   isRow?: boolean;
+  /** Shown after the amount. Empty for something that happened once. */
+  unit?: string;
+  name?: string;
   className?: string;
   "data-tour"?: string;
 }
@@ -25,6 +28,8 @@ export function QuickEntry({
   onAdd,
   autoFocus,
   isRow,
+  unit = "/mo",
+  name = "quick-entry",
   className,
   "data-tour": tourId,
 }: QuickEntryProps) {
@@ -41,7 +46,11 @@ export function QuickEntry({
     event.preventDefault();
     if (!text.trim()) return;
     if (entry.amount === null || entry.amount <= 0) {
-      setHint(`Add a monthly amount too, like “${entry.label.slice(0, 24)} 200” or “1200/yr”.`);
+      setHint(
+        unit
+          ? `Add a monthly amount too, like “${entry.label.slice(0, 24)} 200” or “1200/yr”.`
+          : `Add an amount too, like “${entry.label.slice(0, 24)} 20”.`,
+      );
       if (!reduceMotion) shake.start({ x: [0, -5, 5, -3, 0], transition: { duration: 0.25 } });
       return;
     }
@@ -61,7 +70,7 @@ export function QuickEntry({
           className="ml-2.5 size-4 shrink-0 text-muted-foreground transition-colors group-focus-within/entry:text-foreground"
         />
         <input
-          name="quick-entry"
+          name={name}
           value={text}
           onChange={(event) => {
             setText(event.target.value);
@@ -96,7 +105,8 @@ export function QuickEntry({
               className="mr-1 flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium tabular-nums text-primary-foreground pointer-coarse:h-10"
             >
               <span className="sr-only">Add </span>
-              {formatMoney(entry.amount ?? 0)}/mo
+              {formatMoney(entry.amount ?? 0)}
+              {unit}
               <CornerDownLeft className="size-3" aria-hidden="true" />
             </motion.button>
           )}

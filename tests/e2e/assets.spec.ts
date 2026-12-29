@@ -114,7 +114,7 @@ test("clearing the plan keeps assets", async ({ page }) => {
   await page.keyboard.press("ControlOrMeta+k");
   await page.keyboard.type("clear");
   await page.getByRole("option", { name: /clear/i }).first().click();
-  await expect(page.getByText("Saved plans, assets and net worth settings are kept")).toBeVisible();
+  await expect(page.getByText("Saved plans, transactions, assets and net worth settings are kept")).toBeVisible();
   await page.getByRole("button", { name: /^clear/i }).last().click();
   await expect(page.getByRole("button", { name: /^Edit Rent/ })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Assets" })).toContainText("TFSA");

@@ -2,6 +2,7 @@
 
 import { AddDialog } from "@/components/dashboard/add-dialog";
 import { AssetDialog } from "@/components/dashboard/asset-dialog";
+import { BankDialog } from "@/components/dashboard/bank-dialog";
 import { DebtDialog } from "@/components/dashboard/debt-dialog";
 import { ImportDialog } from "@/components/dashboard/import-dialog";
 import { PayDialog } from "@/components/dashboard/pay-dialog";
@@ -43,6 +44,7 @@ export function DashboardOverlays({
       <AddDialog {...dialogProps("add")} />
       <PayDialog {...dialogProps("pay")} incomeId={detailId} />
       <DebtDialog {...dialogProps("debt")} itemId={detailId} />
+      <BankDialog {...dialogProps("bank")} />
       <AssetDialog {...dialogProps("asset")} assetId={detailId} />
       <ShareDialog {...dialogProps("share")} />
       <ImportDialog {...dialogProps("import")} />

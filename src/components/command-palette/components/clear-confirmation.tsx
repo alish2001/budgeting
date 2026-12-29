@@ -22,8 +22,8 @@ export function ClearConfirmation({ onConfirm, onCancel }: ClearConfirmationProp
       </div>
       <h3 className="text-lg font-semibold mb-2">Clear this plan?</h3>
       <p className="text-sm text-muted-foreground mb-6">
-        This removes your income and every category’s items. Saved plans, assets and net worth
-        settings are kept, and you can undo it.
+        This removes your income and every category’s items. Saved plans, transactions,
+        assets and net worth settings are kept, and you can undo it.
       </p>
       <div className="flex items-center justify-center gap-3">
         <button
