@@ -7,12 +7,16 @@ import {
   getUnbudgetedAmount,
   isSavingsCategory,
 } from "@/lib/budget-plan";
+import { getPayrollSavings } from "@/lib/pay";
 import { getMonthlySpending } from "@/lib/projection";
 import type { Period } from "@/lib/url-state";
 import { formatPercent, formatWholeMoney } from "@/lib/utils";
 
 export interface PlanSummary {
+  /** Everything that reaches you, RRSP contributions from pay included. */
   income: number;
+  /** The part of income that lands in a bank account. */
+  takeHome: number;
   spending: number;
   saving: number;
   leftover: number;
@@ -22,6 +26,7 @@ export function summarizePlan(plan: BudgetPlan, period: Period): PlanSummary {
   const multiplier = period === "year" ? 12 : 1;
   return {
     income: getTotalIncome(plan) * multiplier,
+    takeHome: (getTotalIncome(plan) - getPayrollSavings(plan)) * multiplier,
     spending: getMonthlySpending(plan) * multiplier,
     saving: getSavingsTotal(plan) * multiplier,
     leftover: getUnbudgetedAmount(plan) * multiplier,

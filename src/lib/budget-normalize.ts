@@ -3,11 +3,17 @@ import type {
   BudgetLineItem,
   BudgetPlan,
   BudgetPlanSettings,
+  DebtDetails,
+  FromPay,
   IncomeItem,
+  PayDetails,
+  SerializedBudgetItem,
   SerializedBudgetV4,
   SerializedCategoryV4,
 } from "@/types/budget";
 import { createId, repairCategoryTree } from "@/lib/budget-plan";
+import { isRegionCode } from "@/lib/canada-tax";
+import { syncPay } from "@/lib/pay";
 import { MAX_ANNUAL_RATE } from "@/lib/projection";
 
 // ---------------------------------------------------------------------------
@@ -34,6 +40,31 @@ export function normalizeAmount(amount: unknown): number | null {
 
 export function normalizeLabel(label: unknown): string {
   return typeof label === "string" ? label.trim() : "";
+}
+
+export function normalizePay(value: unknown): PayDetails | null {
+  if (!isRecord(value) || value.country !== "CA" || !isRegionCode(value.region)) return null;
+  const gross = normalizeAmount(value.gross);
+  if (gross === null) return null;
+  const percent = (raw: unknown) => Math.min(100, normalizeAmount(raw) ?? 0);
+  return {
+    country: "CA",
+    region: value.region,
+    gross,
+    ownRrspPercent: percent(value.ownRrspPercent),
+    employerRrspPercent: percent(value.employerRrspPercent),
+  };
+}
+
+export function normalizeDebt(value: unknown): DebtDetails | null {
+  if (!isRecord(value)) return null;
+  const balance = normalizeAmount(value.balance);
+  if (balance === null) return null;
+  return { balance, annualRate: Math.min(100, normalizeAmount(value.annualRate) ?? 0) };
+}
+
+function isPayPart(value: unknown): value is FromPay["part"] {
+  return value === "own" || value === "employer";
 }
 
 export function normalizePlan(value: unknown): BudgetPlan | null {
@@ -91,6 +122,13 @@ export function normalizePlan(value: unknown): BudgetPlan | null {
         typeof raw.categoryId === "string" && knownCategoryIds.has(raw.categoryId)
           ? raw.categoryId
           : null;
+      const debt = normalizeDebt(raw.debt);
+      const fromPay =
+        isRecord(raw.fromPay) &&
+        typeof raw.fromPay.incomeId === "string" &&
+        isPayPart(raw.fromPay.part)
+          ? { incomeId: raw.fromPay.incomeId, part: raw.fromPay.part }
+          : null;
       return {
         id: typeof raw.id === "string" && raw.id.trim() ? raw.id : createId(),
         label,
@@ -100,6 +138,8 @@ export function normalizePlan(value: unknown): BudgetPlan | null {
           typeof raw.sortOrder === "number" && Number.isFinite(raw.sortOrder)
             ? raw.sortOrder
             : index,
+        ...(debt ? { debt } : {}),
+        ...(fromPay ? { fromPay } : {}),
       };
     })
     .filter((item): item is BudgetLineItem => item !== null);
@@ -111,6 +151,7 @@ export function normalizePlan(value: unknown): BudgetPlan | null {
           const label = normalizeLabel(raw.label);
           const amount = normalizeAmount(raw.amount);
           if (!label || amount === null) return null;
+          const pay = normalizePay(raw.pay);
           return {
             id: typeof raw.id === "string" && raw.id.trim() ? raw.id : createId(),
             label,
@@ -119,6 +160,7 @@ export function normalizePlan(value: unknown): BudgetPlan | null {
               typeof raw.sortOrder === "number" && Number.isFinite(raw.sortOrder)
                 ? raw.sortOrder
                 : index,
+            ...(pay ? { pay } : {}),
           };
         })
         .filter((item): item is IncomeItem => item !== null)
@@ -153,7 +195,8 @@ export function normalizePlan(value: unknown): BudgetPlan | null {
       ? value.name.trim()
       : undefined;
 
-  return {
+  // Salaries are worked out again, so a plan picks up a new year's tax rates.
+  return syncPay({
     id: typeof value.id === "string" && value.id.trim() ? value.id : createId(),
     name,
     schemaVersion: 3,
@@ -164,7 +207,7 @@ export function normalizePlan(value: unknown): BudgetPlan | null {
     selectedCategoryId: null,
     createdAt: normalizeIsoDate(value.createdAt, now),
     updatedAt: normalizeIsoDate(value.updatedAt, now),
-  };
+  });
 }
 
 // Defensive bound on `children` recursion when reading untrusted payloads.
@@ -187,9 +230,21 @@ export function normalizeSerializedBudget(value: unknown): SerializedBudgetV4 | 
             const label = normalizeLabel(item.label);
             const amount = normalizeAmount(item.amount);
             if (!label || amount === null) return null;
-            return { label, amount };
+            const clean: SerializedBudgetItem = { label, amount };
+            const pay = normalizePay(item.pay);
+            const debt = normalizeDebt(item.debt);
+            if (pay) clean.pay = pay;
+            if (debt) clean.debt = debt;
+            if (
+              isRecord(item.fromPay) &&
+              typeof item.fromPay.income === "number" &&
+              isPayPart(item.fromPay.part)
+            ) {
+              clean.fromPay = { income: item.fromPay.income, part: item.fromPay.part };
+            }
+            return clean;
           })
-          .filter((item): item is { label: string; amount: number } => item !== null)
+          .filter((item): item is SerializedBudgetItem => item !== null)
       : [];
 
   const cleanCategories = (raw: unknown, depth: number): SerializedCategoryV4[] =>

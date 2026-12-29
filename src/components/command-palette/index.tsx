@@ -30,7 +30,11 @@ import {
   Target,
   Inbox,
   Signpost,
+  Landmark,
+  Receipt,
 } from "lucide-react";
+import type { BudgetLineItem, IncomeItem } from "@/types/budget";
+import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { useBudget } from "@/lib/budget-context";
 import {
   getCategoriesInTreeOrder,
@@ -74,6 +78,7 @@ interface CommandPaletteProps {
 }
 
 export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
+  const { openPay, openDebt } = useDetailDialogs();
   const [open, setOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [mode, setMode] = useState<PaletteMode>({ type: "default" });
@@ -214,6 +219,14 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
         case "clear":
           setMode({ type: "confirm-clear" });
           break;
+        case "add-salary":
+          closePalette();
+          setTimeout(() => openPay(), 170);
+          break;
+        case "add-debt":
+          closePalette();
+          setTimeout(() => openDebt(), 170);
+          break;
         case "share":
         case "import":
           closePalette();
@@ -263,7 +276,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           break;
       }
     },
-    [theme, setTheme, closePalette, setDesignLanguage, onOpen, onStartTour, openSamplePlan],
+    [theme, setTheme, closePalette, setDesignLanguage, onOpen, openPay, openDebt, onStartTour, openSamplePlan],
   );
 
   const handleClearConfirm = useCallback(() => {
@@ -281,19 +294,28 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
 
   // --- Search list helpers (edit / remove) ---
   const renderItemSearch = (action: "edit" | "remove") => {
-    const onSelectIncome = (item: { id: string; label: string; amount: number }) => {
+    // Salaries and their RRSP lines are worked out, so they have their own form.
+    const editSalary = (id: string) => {
+      closePalette();
+      setTimeout(() => openPay(id), 170);
+    };
+    const onSelectIncome = (item: IncomeItem) => {
       if (action === "remove") {
         removeIncomeItem(item.id);
         if (totalItems - 1 === 0) setMode({ type: "default" });
+      } else if (item.pay) {
+        editSalary(item.id);
       } else {
         setMode({ type: "edit-form", itemKind: "income", item });
         setSearch("");
       }
     };
-    const onSelectBudget = (item: { id: string; label: string; amount: number }) => {
+    const onSelectBudget = (item: BudgetLineItem) => {
       if (action === "remove") {
         removeBudgetItem(item.id);
         if (totalItems - 1 === 0) setMode({ type: "default" });
+      } else if (item.fromPay) {
+        editSalary(item.fromPay.incomeId);
       } else {
         setMode({ type: "edit-form", itemKind: "budget", item });
         setSearch("");
@@ -521,6 +543,14 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                         <Command.Item value="Add Income" onSelect={() => handleSelect("add-income")} className={itemClass}>
                           <Wallet className="size-4" style={{ color: incomeColor }} />
                           <span className="flex-1">Add Income</span>
+                        </Command.Item>
+                        <Command.Item value="Add Salary Before Tax" keywords={["pre-tax", "gross", "rrsp", "take-home", "net pay", "canada"]} onSelect={() => handleSelect("add-salary")} className={itemClass}>
+                          <Receipt className="size-4" />
+                          <span className="flex-1">Add salary before tax…</span>
+                        </Command.Item>
+                        <Command.Item value="Add Debt" keywords={["loan", "mortgage", "credit card", "owe"]} onSelect={() => handleSelect("add-debt")} className={itemClass}>
+                          <Landmark className="size-4" />
+                          <span className="flex-1">Add debt…</span>
                         </Command.Item>
                         {hasCategories && (
                           <Command.Item value="Add budget to category" onSelect={() => handleSelect("add-to-category")} className={itemClass}>

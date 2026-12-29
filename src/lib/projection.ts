@@ -44,6 +44,10 @@ export interface ProjectionInput {
   /** How fast prices rise each year. Leave out to ignore inflation. */
   annualInflation?: number;
   months: number;
+  /** Added on top of `monthly` in a given month (1 is the first), in today's dollars. */
+  extraIn?: (month: number) => number;
+  /** Still owed at the end of a month, in today's dollars. Taken off what you have. */
+  owedAt?: (month: number) => number;
 }
 
 /**
@@ -57,14 +61,16 @@ export function projectNetWorth({
   annualReturn,
   annualInflation = 0,
   months,
+  extraIn,
+  owedAt,
 }: ProjectionInput): number[] {
   const monthlyInflation = (1 + annualInflation / 100) ** (1 / 12);
   const growth = (1 + annualReturn / 100 / 12) / monthlyInflation;
-  const values = [start];
+  const owned = [start];
   for (let month = 1; month <= months; month += 1) {
-    values.push(values[month - 1] * growth + monthly);
+    owned.push(owned[month - 1] * growth + monthly + (extraIn?.(month) ?? 0));
   }
-  return values;
+  return owedAt ? owned.map((value, month) => value - owedAt(month)) : owned;
 }
 
 /** First month a balance is reached, or null within the search window. */

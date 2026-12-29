@@ -1,3 +1,5 @@
+import type { RegionCode } from "@/lib/canada-tax";
+
 // ---------------------------------------------------------------------------
 // Shared primitives
 // ---------------------------------------------------------------------------
@@ -48,11 +50,38 @@ export type BudgetItemId = string;
 /** Pseudo-selection ids that are not real category ids. */
 export type SpecialSelectionId = "income" | "unassigned" | "unbudgeted";
 
+/** A salary before tax. Take-home and RRSP lines are worked out from it. */
+export interface PayDetails {
+  /** Room for other countries later. */
+  country: "CA";
+  region: RegionCode;
+  /** Yearly, before anything comes off. */
+  gross: number;
+  /** RRSP contributions, as a percentage of gross. */
+  ownRrspPercent: number;
+  employerRrspPercent: number;
+}
+
 export interface IncomeItem {
   id: string;
   label: string;
+  /** With `pay`, this is take-home plus RRSP contributions, kept in step with it. */
   amount: number;
   sortOrder: number;
+  pay?: PayDetails;
+}
+
+/** Marks a line that comes straight out of a salary rather than being typed in. */
+export interface FromPay {
+  incomeId: string;
+  part: "own" | "employer";
+}
+
+/** What is owed on something you pay monthly. The item's amount is the payment. */
+export interface DebtDetails {
+  balance: number;
+  /** Yearly interest, in percent. */
+  annualRate: number;
 }
 
 export interface BudgetCategory {
@@ -78,6 +107,8 @@ export interface BudgetLineItem {
   /** null = unassigned / orphaned. */
   categoryId: BudgetCategoryId | null;
   sortOrder: number;
+  fromPay?: FromPay;
+  debt?: DebtDetails;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -119,6 +150,11 @@ export interface BudgetPlan {
 export interface SerializedBudgetItem {
   label: string;
   amount: number;
+  // Private: kept in saved plans, never put in a share link.
+  pay?: PayDetails;
+  debt?: DebtDetails;
+  /** `income` is a position in the income list, since the format has no IDs. */
+  fromPay?: { income: number; part: FromPay["part"] };
 }
 
 /** v3 share payload — IDs are stripped and regenerated on import. */

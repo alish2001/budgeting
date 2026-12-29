@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTheme } from "next-themes";
 import { AnimatePresence, motion } from "framer-motion";
+import { DetailDialogsProvider, type DetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { FlowView } from "@/components/dashboard/flow-view";
 import { FutureView } from "@/components/dashboard/future-view";
 import { MobileNav } from "@/components/dashboard/mobile-nav";
@@ -41,6 +42,7 @@ export function Dashboard() {
   const view = useDashboardView();
   const period = usePeriod();
   const [dialog, setDialog] = useState<DashboardDialog | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
   const [isRenaming, setIsRenaming] = useState(false);
   const [isHeroVisible, setIsHeroVisible] = useState(true);
   const observerRef = useRef<IntersectionObserver | null>(null);
@@ -67,6 +69,14 @@ export function Dashboard() {
       { rootMargin: "-150px 0px 0px 0px" },
     );
     observerRef.current.observe(node);
+  }, []);
+
+  const detailDialogs = useMemo<DetailDialogs>(() => {
+    const open = (name: DashboardDialog) => (id?: string) => {
+      setDetailId(id ?? null);
+      setDialog(name);
+    };
+    return { openPay: open("pay"), openDebt: open("debt") };
   }, []);
 
   const openPalette = useCallback(() => {
@@ -122,6 +132,7 @@ export function Dashboard() {
   }, [undo, redo, hasData, period, resolvedTheme, setTheme]);
 
   return (
+    <DetailDialogsProvider value={detailDialogs}>
     <div className="min-h-dvh bg-background">
       <a
         href="#main"
@@ -182,6 +193,7 @@ export function Dashboard() {
       <MobileNav onAdd={() => setDialog("add")} />
       <DashboardOverlays
         dialog={dialog}
+        detailId={detailId}
         onDialogChange={setDialog}
         isTouring={isTouring}
         onStartTour={startTour}
@@ -189,5 +201,6 @@ export function Dashboard() {
       />
       <Toaster onDownloadBackup={downloadBackup} />
     </div>
+    </DetailDialogsProvider>
   );
 }

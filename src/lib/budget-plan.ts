@@ -7,6 +7,7 @@ import {
   CATEGORY_CONFIG,
   IncomeItem,
   SerializedBudget,
+  SerializedBudgetItem,
   SerializedBudgetV3,
   SerializedBudgetV4,
   SerializedCategoryV3,
@@ -253,7 +254,10 @@ export function getSavingsTotal(plan: BudgetPlan): number {
       .map((category) => category.id),
   );
   return plan.budgetItems
-    .filter((item) => item.categoryId !== null && savingsIds.has(item.categoryId))
+    .filter(
+      (item) =>
+        item.fromPay || (item.categoryId !== null && savingsIds.has(item.categoryId)),
+    )
     .reduce((sum, item) => sum + item.amount, 0);
 }
 
@@ -518,16 +522,28 @@ export function repairCategoryTree(
 // Serialization (v4, nested children)
 // ---------------------------------------------------------------------------
 
-export function serializePlan(plan: BudgetPlan): SerializedBudgetV4 {
+export function serializePlan(
+  plan: BudgetPlan,
+  /** Keep salary and debt details. Only for plans that stay on this device. */
+  { includePrivate = false }: { includePrivate?: boolean } = {},
+): SerializedBudgetV4 {
+  const income = getSortedIncomeItems(plan);
+  const serializeItem = (item: BudgetLineItem): SerializedBudgetItem => {
+    const serialized: SerializedBudgetItem = { label: item.label, amount: item.amount };
+    if (!includePrivate) return serialized;
+    if (item.debt) serialized.debt = item.debt;
+    if (item.fromPay) {
+      const { incomeId, part } = item.fromPay;
+      serialized.fromPay = { income: income.findIndex(({ id }) => id === incomeId), part };
+    }
+    return serialized;
+  };
   const serializeCategory = (category: BudgetCategory): SerializedCategoryV4 => {
     const children = getChildCategories(plan, category.id).map(serializeCategory);
     const serialized: SerializedCategoryV4 = {
       name: category.name,
       targetPercentage: category.targetPercentage,
-      items: getItemsForCategory(plan, category.id).map((item) => ({
-        label: item.label,
-        amount: item.amount,
-      })),
+      items: getItemsForCategory(plan, category.id).map(serializeItem),
     };
     if (category.kind) {
       serialized.kind = category.kind;
@@ -538,16 +554,14 @@ export function serializePlan(plan: BudgetPlan): SerializedBudgetV4 {
     return serialized;
   };
 
-  const unassigned = getUnassignedItems(plan).map((item) => ({
-    label: item.label,
-    amount: item.amount,
-  }));
+  const unassigned = getUnassignedItems(plan).map(serializeItem);
 
   const serialized: SerializedBudgetV4 = {
     version: 4,
-    income: getSortedIncomeItems(plan).map((item) => ({
+    income: income.map((item) => ({
       label: item.label,
       amount: item.amount,
+      ...(includePrivate && item.pay ? { pay: item.pay } : {}),
     })),
     categories: getTopLevelCategories(plan).map(serializeCategory),
   };
@@ -570,6 +584,20 @@ export function planFromSerializedV4(
   const now = new Date().toISOString();
   const categories: BudgetCategory[] = [];
   const budgetItems: BudgetLineItem[] = [];
+  const incomeItems: IncomeItem[] = data.income.map((item, index) => ({
+    id: createId(),
+    label: item.label,
+    amount: item.amount,
+    sortOrder: index,
+    ...(item.pay ? { pay: item.pay } : {}),
+  }));
+  const details = ({ debt, fromPay }: SerializedBudgetItem) => {
+    const source = fromPay && incomeItems[fromPay.income];
+    return {
+      ...(debt ? { debt } : {}),
+      ...(source?.pay ? { fromPay: { incomeId: source.id, part: fromPay!.part } } : {}),
+    };
+  };
 
   // Top-level colours go by position, so nesting something under Needs doesn't
   // recolour Wants. Subcategories take the colours after those.
@@ -603,6 +631,7 @@ export function planFromSerializedV4(
         amount: item.amount,
         categoryId: id,
         sortOrder: itemIndex,
+        ...details(item),
         createdAt: now,
         updatedAt: now,
       });
@@ -621,6 +650,7 @@ export function planFromSerializedV4(
       amount: item.amount,
       categoryId: null,
       sortOrder: itemIndex,
+      ...details(item),
       createdAt: now,
       updatedAt: now,
     });
@@ -630,12 +660,7 @@ export function planFromSerializedV4(
     id: createId(),
     name: data.name?.trim() || undefined,
     schemaVersion: 3,
-    incomeItems: data.income.map((item, index) => ({
-      id: createId(),
-      label: item.label,
-      amount: item.amount,
-      sortOrder: index,
-    })),
+    incomeItems,
     categories,
     budgetItems,
     settings: { unassignedBehavior: "keep" },

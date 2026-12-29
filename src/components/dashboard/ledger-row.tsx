@@ -5,13 +5,16 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { GripVertical, Trash2 } from "lucide-react";
+import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
+import type { FromPay, PayDetails } from "@/types/budget";
 import { useBudget } from "@/lib/budget-context";
 import { getCategoriesInTreeOrder, getCategoryPathLabel } from "@/lib/budget-plan";
+import { getMonthlyPay } from "@/lib/pay";
 import { isCalculation, parseAmount } from "@/lib/money-input";
 import { usePeriod } from "@/lib/url-state";
-import { cn, formatMoney } from "@/lib/utils";
+import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
 // Which row is open. One at a time, across the whole plan.
@@ -62,6 +65,8 @@ export interface LedgerItem {
   amount: number;
   /** Undefined for income, null for unassigned. */
   categoryId?: string | null;
+  pay?: PayDetails;
+  fromPay?: FromPay;
 }
 
 interface LedgerRowProps {
@@ -137,7 +142,13 @@ function RowSummary({
   const { setEditingId } = useEditing();
   const { removeBudgetItem, removeIncomeItem } = useBudget();
   const period = usePeriod();
+  const { openPay } = useDetailDialogs();
+  // Salaries and what comes out of them are worked out, so they open as a form.
+  const salaryId = item.pay ? item.id : item.fromPay?.incomeId;
+  const multiplier = period === "year" ? 12 : 1;
   const shown = item.amount * (period === "year" ? 12 : 1);
+
+  const payDetail = item.pay && describePay(item.pay, multiplier);
 
   const remove = () => {
     if (item.categoryId === undefined) removeIncomeItem(item.id);
@@ -152,7 +163,7 @@ function RowSummary({
         data-row=""
         data-row-id={item.id}
         data-tour={item.categoryId ? "row" : undefined}
-        onClick={() => setEditingId(item.id)}
+        onClick={() => (salaryId ? openPay(salaryId) : setEditingId(item.id))}
         onKeyDown={(event) => {
           if (event.key === "Backspace" || event.key === "Delete") {
             event.preventDefault();
@@ -161,7 +172,7 @@ function RowSummary({
           }
         }}
         aria-label={`Edit ${item.label}: ${formatMoney(shown)} a ${period}`}
-        className="relative flex h-10 w-full items-center justify-between gap-4 overflow-hidden rounded-lg px-2.5 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:h-12"
+        className="relative flex min-h-10 w-full items-center justify-between gap-4 overflow-hidden rounded-lg px-2.5 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-12"
       >
         <motion.span
           aria-hidden="true"
@@ -171,11 +182,25 @@ function RowSummary({
           animate={{ scaleX: weight }}
           transition={{ type: "spring", stiffness: 300, damping: 34 }}
         />
-        <span className="relative min-w-0 truncate">{item.label}</span>
+        <span className={cn("relative min-w-0", payDetail && "py-2")}>
+          <span className="block truncate">{item.label}</span>
+          {payDetail && (
+            <span className="block truncate text-xs text-muted-foreground">{payDetail}</span>
+          )}
+        </span>
         <span className="relative shrink-0 font-medium tabular-nums">{formatMoney(shown)}</span>
       </button>
     </div>
   );
+}
+
+/** How a salary's amount is made up, when it's more than take-home. */
+function describePay(pay: PayDetails, multiplier: number): string {
+  const { takeHome, ownRrsp, employerRrsp } = getMonthlyPay(pay);
+  const rrsp = ownRrsp + employerRrsp;
+  return rrsp > 0
+    ? `${formatWholeMoney(takeHome * multiplier)} take-home + ${formatWholeMoney(rrsp * multiplier)} RRSP`
+    : `Take-home from ${formatWholeMoney(pay.gross)} a year`;
 }
 
 /** Move focus among rows and add fields, in reading order. */
@@ -198,6 +223,7 @@ function sliderMax(amount: number): number {
 }
 
 function RowEditor({ item, color }: { item: LedgerItem; color: string }) {
+  const { openPay } = useDetailDialogs();
   const { setEditingId } = useEditing();
   const {
     state,
@@ -349,7 +375,18 @@ function RowEditor({ item, color }: { item: LedgerItem; color: string }) {
 
       <div className="flex items-center justify-between gap-2 pt-1">
         {isIncome ? (
-          <span className="text-xs text-muted-foreground">{formatMoney(item.amount * 12)} a year</span>
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="h-8 px-0 text-xs font-normal text-muted-foreground hover:text-foreground pointer-coarse:h-11"
+            onClick={() => {
+              setEditingId(null);
+              openPay(item.id);
+            }}
+          >
+            Enter before tax instead
+          </Button>
         ) : (
           <select
             aria-label={`Move ${item.label}`}
