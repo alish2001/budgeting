@@ -1,8 +1,9 @@
 "use client";
 
 import { useId, useMemo, useState } from "react";
+import { getMoneyScale } from "@/lib/chart-scale";
 import { useTweened } from "@/lib/use-tweened";
-import { cn } from "@/lib/utils";
+import { cn, formatCompactMoney } from "@/lib/utils";
 
 const SAMPLES = 96;
 const WIDTH = 1000;
@@ -23,6 +24,10 @@ interface ValueChartProps {
   describe: (index: number) => string;
   onScrub: (index: number | null) => void;
   className?: string;
+  /** Marks round amounts on the left, this many steps or so. */
+  axisSteps?: number;
+  /** Months to mark with an upright line. */
+  monthTicks?: number[];
 }
 
 function sampleAt(values: number[], position: number): number {
@@ -44,24 +49,34 @@ export function ValueChart({
   describe,
   onScrub,
   className,
+  axisSteps = 0,
+  monthTicks,
 }: ValueChartProps) {
   const gradientId = useId();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const lastIndex = values.length - 1;
 
-  const target = useMemo(() => {
+  const hasAxis = axisSteps > 0;
+  const { toY, ticks } = useMemo(() => {
     const all = baseline ? [...values, ...baseline] : values;
-    const low = Math.min(0, ...all);
-    const high = Math.max(...all, low + 1);
-    const toY = (value: number) =>
-      PADDING + (1 - (value - low) / (high - low)) * (HEIGHT - PADDING * 2);
+    const floor = Math.min(0, ...all);
+    const { low, high, ticks } = hasAxis
+      ? getMoneyScale([0, ...all], axisSteps)
+      : { low: floor, high: Math.max(...all, floor + 1), ticks: [] };
+    return {
+      ticks,
+      toY: (value: number) => PADDING + (1 - (value - low) / (high - low)) * (HEIGHT - PADDING * 2),
+    };
+  }, [values, baseline, hasAxis, axisSteps]);
+
+  const target = useMemo(() => {
     const points: Record<string, number> = { zero: toY(0) };
     for (let step = 0; step <= SAMPLES; step += 1) {
       points[`v${step}`] = toY(sampleAt(values, step / SAMPLES));
       points[`b${step}`] = toY(sampleAt(baseline ?? values, step / SAMPLES));
     }
     return points;
-  }, [values, baseline]);
+  }, [values, baseline, toY]);
 
   const shape = useTweened(target, 0.15);
 
@@ -107,9 +122,9 @@ export function ValueChart({
   const sample = position * SAMPLES;
   const lowSample = Math.floor(sample);
   const highSample = Math.min(SAMPLES, lowSample + 1);
-  const dotY =
-    shape[`v${lowSample}`] +
-    (shape[`v${highSample}`] - shape[`v${lowSample}`]) * (sample - lowSample);
+  const heightOf = (prefix: string) =>
+    shape[`${prefix}${lowSample}`] +
+    (shape[`${prefix}${highSample}`] - shape[`${prefix}${lowSample}`]) * (sample - lowSample);
 
   return (
     <div
@@ -127,7 +142,7 @@ export function ValueChart({
       onPointerLeave={() => scrubTo(null)}
       onPointerUp={(event) => event.pointerType !== "mouse" && scrubTo(null)}
       className={cn(
-        "relative cursor-crosshair touch-pan-y select-none rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "relative isolate cursor-crosshair touch-pan-y select-none rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring",
         className,
       )}
     >
@@ -164,14 +179,9 @@ export function ValueChart({
         ) : (
           <path d={`${line}L${WIDTH},${HEIGHT}L0,${HEIGHT}Z`} fill={`url(#${gradientId})`} />
         )}
-        <line
-          x1={0}
-          x2={WIDTH}
-          y1={shape.zero}
-          y2={shape.zero}
-          stroke="var(--border)"
-          vectorEffect="non-scaling-stroke"
-        />
+        {(hasAxis ? ticks.map(toY) : [shape.zero]).map((y) => (
+          <line key={y} x1={0} x2={WIDTH} y1={y} y2={y} stroke="var(--border)" vectorEffect="non-scaling-stroke" />
+        ))}
         {baseline && (
           <path
             d={toPath("b")}
@@ -194,11 +204,22 @@ export function ValueChart({
         />
       </svg>
 
-      {activeIndex !== null && (
+      {ticks.map((tick) => (
+        <span
+          key={tick}
+          aria-hidden="true"
+          data-axis="money"
+          className="pointer-events-none absolute right-full -translate-y-1/2 whitespace-nowrap pr-2 text-xs tabular-nums text-muted-foreground duration-300 animate-in fade-in motion-reduce:animate-none"
+          style={{ top: `${(toY(tick) / HEIGHT) * 100}%` }}
+        >
+          {formatCompactMoney(tick).replace("-", "−")}
+        </span>
+      ))}
+      {hasAxis && baseline && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 w-px bg-foreground/30"
-          style={{ left: `${position * 100}%` }}
+          className="pointer-events-none absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-muted-foreground bg-background"
+          style={{ left: `${position * 100}%`, top: `${(heightOf("b") / HEIGHT) * 100}%` }}
         />
       )}
       <div
@@ -206,7 +227,7 @@ export function ValueChart({
         className="pointer-events-none absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full ring-4 ring-background"
         style={{
           left: `${position * 100}%`,
-          top: `${(dotY / HEIGHT) * 100}%`,
+          top: `${(heightOf("v") / HEIGHT) * 100}%`,
           backgroundColor: color,
         }}
       />
@@ -215,6 +236,21 @@ export function ValueChart({
           <span aria-hidden="true">┄ </span>
           {baselineLabel}
         </span>
+      )}
+      {monthTicks?.map((month) => (
+        <div
+          key={month}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 -z-10 w-px bg-border/60"
+          style={{ left: `${(month / lastIndex) * 100}%` }}
+        />
+      ))}
+      {activeIndex !== null && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 w-px bg-foreground/30"
+          style={{ left: `${position * 100}%` }}
+        />
       )}
     </div>
   );
