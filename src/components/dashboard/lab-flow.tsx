@@ -237,11 +237,12 @@ export function LabFlow({
     }
   };
 
-  // Screens without a field of their own hand focus to their question.
+  // Focus goes to the screen's own field, or else its question. Fields take it as they
+  // mount, but not when you're back before the last one has finished leaving.
   useEffect(() => {
-    if (step === "name" || step === "amount") return;
+    const target = step === "name" || step === "amount" ? "input" : "[data-question]";
     contentRef.current
-      ?.querySelector<HTMLElement>(`[data-step="${step}"] [data-question]`)
+      ?.querySelector<HTMLElement>(`[data-step="${step}"] ${target}`)
       ?.focus({ preventScroll: true });
   }, [step]);
 

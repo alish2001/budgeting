@@ -63,6 +63,24 @@ test("ideas go by, but the first question starts empty", async ({ page }) => {
   await expect(flow(page).getByRole("button", { name: "Next" })).toBeDisabled();
 });
 
+test("going back and straight on again keeps the field ready to type in", async ({ page }) => {
+  await openLab(page);
+  await page.getByRole("button", { name: "Simulate it" }).click();
+  await page.keyboard.type("Sofa");
+  await page.keyboard.press("Enter");
+  await expect(flow(page).getByLabel("Amount")).toBeFocused();
+  // Both in one go, while the amount is still on its way out
+  await flow(page).evaluate((panel) => {
+    const press = (name: string) =>
+      Array.from(panel.querySelectorAll("button"))
+        .find((button) => (button.ariaLabel ?? button.textContent) === name)
+        ?.click();
+    press("Back");
+    press("Next");
+  });
+  await expect(flow(page).getByLabel("Amount")).toBeFocused();
+});
+
 test("naming a home or a car asks what they need", async ({ page }) => {
   await openLab(page);
   await page.getByRole("button", { name: "Simulate it" }).click();
