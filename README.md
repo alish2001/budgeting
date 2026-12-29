@@ -6,6 +6,8 @@ A modern budgeting web application that helps you track expenses using the **50/
 
 - See what you spend a month or a year, and what's left over
 - Type `Groceries 550` and press Enter. Sums and `1200/yr` work too
+- Enter a Canadian salary before tax, with an RRSP match, and get your take-home pay
+- Track debts and see when they’re paid off
 - **Plan**, **Flow** and **Future** views of the same numbers
 - **Lab** to try a decision first: buy a car or a home, finance something, take a pay cut
 - Undo anything, download backups

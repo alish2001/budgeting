@@ -12,12 +12,16 @@ import type { Scenario } from "@/types/budget";
 
 export const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
-// Leaves out the palette's red and green, which mean behind and ahead here.
-const PALETTE_ORDER = [0, 3, 4, 6, 7, 8, 10];
+// Leaves out each palette's red and green, which mean behind and ahead here.
+const PALETTE_ORDER: Record<DesignLanguage, number[]> = {
+  delight: [0, 3, 4, 6, 7, 8, 10],
+  cyberpunk: [1, 3, 4, 6, 5, 8, 9],
+};
 
 /** A scenario keeps one colour everywhere: its row, its timeline, your month. */
 export function getScenarioColor(index: number, designLanguage: DesignLanguage): string {
-  return getCategoryColorByIndex(PALETTE_ORDER[index % PALETTE_ORDER.length], designLanguage);
+  const order = PALETTE_ORDER[designLanguage];
+  return getCategoryColorByIndex(order[index % order.length], designLanguage);
 }
 
 export function getScenarioIcon(scenario: Scenario) {

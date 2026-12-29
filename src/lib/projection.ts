@@ -44,9 +44,9 @@ export interface ProjectionInput {
   /** How fast prices rise each year. Leave out to ignore inflation. */
   annualInflation?: number;
   months: number;
-  /** Added on top of `monthly` in a given month (1 is the first). */
+  /** Added on top of `monthly` in a given month (1 is the first), in today's dollars. */
   extraIn?: (month: number) => number;
-  /** Still owed at the end of a month, taken off what you have. */
+  /** Still owed at the end of a month, in today's dollars. Taken off what you have. */
   owedAt?: (month: number) => number;
 }
 

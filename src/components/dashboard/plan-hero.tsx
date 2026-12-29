@@ -5,7 +5,7 @@ import { Money } from "@/components/dashboard/money";
 import { Segmented } from "@/components/dashboard/segmented";
 import { summarizePlan } from "@/lib/plan-summary";
 import { setPeriod, usePeriod } from "@/lib/url-state";
-import { cn, formatPercent } from "@/lib/utils";
+import { cn, formatPercent, formatWholeMoney } from "@/lib/utils";
 
 interface PlanHeroProps {
   plan: BudgetPlan;
@@ -16,7 +16,7 @@ interface PlanHeroProps {
 /** The answer to "what do you spend a month?" */
 export function PlanHero({ plan, headline = "You spend" }: PlanHeroProps) {
   const period = usePeriod();
-  const { income, spending, saving, leftover } = summarizePlan(plan, period);
+  const { income, takeHome, spending, saving, leftover } = summarizePlan(plan, period);
   const isOver = leftover < 0;
 
   const stats = [
@@ -60,6 +60,7 @@ export function PlanHero({ plan, headline = "You spend" }: PlanHeroProps) {
               <Money whole value={stat.value} />
             </dd>
             <dd className="mt-0.5 h-4 whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+              {index === 0 && takeHome < income && `${formatWholeMoney(takeHome)} take-home`}
               {index > 0 && income > 0 && (
                 <>
                   {formatPercent((stat.value / income) * 100)}

@@ -1,6 +1,6 @@
 import type { PurchaseScenario, Scenario, ScenarioLoan } from "@/types/budget";
 import { loanBalances, loanPayment } from "@/lib/loan";
-import { projectNetWorth } from "@/lib/projection";
+import { projectNetWorth, type ProjectionInput } from "@/lib/projection";
 
 // ---------------------------------------------------------------------------
 // Months
@@ -178,6 +178,9 @@ export interface SimulationInput {
   annualInflation?: number;
   months: number;
   thisMonth: string;
+  /** What the plan's own debts do, from `getDebtProjection`. */
+  extraIn?: ProjectionInput["extraIn"];
+  owedAt?: ProjectionInput["owedAt"];
 }
 
 export interface Simulation {
@@ -216,11 +219,19 @@ export function simulate(input: SimulationInput): Simulation {
   const owedAt = (month: number) =>
     -timelines.reduce((sum, timeline) => sum + timeline.equity[month], 0);
 
-  const plan = { start, monthly, annualReturn, annualInflation, months };
-  const baseline = projectNetWorth(plan);
-  const values = projectNetWorth({ ...plan, extraIn: cashAt, owedAt });
+  const planExtra = input.extraIn ?? (() => 0);
+  const planOwed = input.owedAt ?? (() => 0);
+  const plan = { start, monthly, annualReturn, annualInflation, months, extraIn: planExtra };
+  const extraIn = (month: number) => planExtra(month) + cashAt(month);
+  const baseline = projectNetWorth({ ...plan, owedAt: planOwed });
+  const values = projectNetWorth({
+    ...plan,
+    extraIn,
+    owedAt: (month) => planOwed(month) + owedAt(month),
+  });
   // Without resale value or debts: what could actually be spent.
-  const cash = projectNetWorth({ ...plan, extraIn: cashAt });
+  const cashNow = projectNetWorth(plan);
+  const cash = projectNetWorth({ ...plan, extraIn });
 
   const projected = Array.from({ length: months }, (_, index) => index + 1);
   const spent = -projected.reduce((sum, month) => sum + cashAt(month), 0);
@@ -232,7 +243,7 @@ export function simulate(input: SimulationInput): Simulation {
     months,
     extraIn: cashAt,
   })[months];
-  const shortMonth = projected.find((month) => cash[month] < -0.005 && baseline[month] >= 0);
+  const shortMonth = projected.find((month) => cash[month] < -0.005 && cashNow[month] >= 0);
   const lastStart = Math.min(months, Math.max(1, ...timelines.map((timeline) => timeline.start + 1)));
 
   const tightest = projected.reduce(

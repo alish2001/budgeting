@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useBudget } from "@/lib/budget-context";
 import { createId, getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
+import { getDebtProjection, getDebts } from "@/lib/debt";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import {
   addMonths,
@@ -137,9 +138,14 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
   const contribution = getMonthlyContribution(state);
   const monthly = contribution.total;
 
+  const hasDebts = getDebts(state).length > 0;
+  const { extraIn, owedAt } = useMemo(
+    () => getDebtProjection(state, 720, annualInflation),
+    [state, annualInflation],
+  );
   const assumptions = useMemo(
-    () => ({ start, monthly, annualReturn, annualInflation, months, thisMonth }),
-    [start, monthly, annualReturn, annualInflation, months, thisMonth],
+    () => ({ start, monthly, annualReturn, annualInflation, months, thisMonth, extraIn, owedAt }),
+    [start, monthly, annualReturn, annualInflation, months, thisMonth, extraIn, owedAt],
   );
   const result = useMemo(
     () => simulate({ ...assumptions, scenarios: saved }),
@@ -456,7 +462,7 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
               ))}
               <div className="grid grid-cols-2 gap-2 pt-4">
                 <NumberField
-                  label="Net worth today"
+                  label={hasDebts ? "What you own today" : "Net worth today"}
                   value={start}
                   allowNegative
                   onChange={(currentNetWorth) => updateSettings({ currentNetWorth }, "lab:net-worth")}
@@ -600,10 +606,12 @@ function ScenarioRow({
         >
           <ScenarioIcon Icon={getScenarioIcon(scenario)} color={color} />
           <span className="min-w-0 flex-1">
-            <span className="block truncate font-medium">{name}</span>
-            <span className="block truncate text-xs tabular-nums text-muted-foreground">{details}</span>
+            <span className="flex justify-between gap-3 font-medium">
+              <span className="min-w-0 truncate">{name}</span>
+              <span className="shrink-0 tabular-nums">{signed(impact)}</span>
+            </span>
+            <span className="mt-0.5 block truncate text-xs tabular-nums text-muted-foreground">{details}</span>
           </span>
-          <span className="shrink-0 font-medium tabular-nums">{signed(impact)}</span>
         </span>
       </button>
       <label className="relative flex h-11 shrink-0 cursor-pointer items-center px-2">

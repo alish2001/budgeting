@@ -51,7 +51,7 @@ export const VIEW_OPTIONS: { value: DashboardView; label: string; hint: string }
   { value: "lab", label: "Lab", hint: "4" },
 ];
 
-export type DashboardDialog = "share" | "import" | "plans" | "targets" | "shortcuts" | "add";
+export type DashboardDialog = "share" | "import" | "plans" | "targets" | "shortcuts" | "add" | "pay" | "debt";
 
 interface TopBarProps {
   /** The hero has scrolled away, so keep its figures in reach here. */

@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useMemo, useState } from "react";
+import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { EmptyView } from "@/components/dashboard/flow-view";
 import { Money } from "@/components/dashboard/money";
 import { Segmented } from "@/components/dashboard/segmented";
@@ -8,6 +9,7 @@ import { ValueChart } from "@/components/dashboard/value-chart";
 import { Slider } from "@/components/ui/slider";
 import { useBudget } from "@/lib/budget-context";
 import { getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
+import { getDebtProjection, getDebts, getTotalOwed, monthsToDebtFree } from "@/lib/debt";
 import { parseAmount } from "@/lib/money-input";
 import {
   DEFAULT_ANNUAL_INFLATION,
@@ -19,21 +21,18 @@ import {
   monthsToReach,
   projectNetWorth,
 } from "@/lib/projection";
-import { cn, formatCompactMoney, formatMoney, formatWholeMoney } from "@/lib/utils";
+import { cn, formatCompactMoney, formatMoney, formatMonth, formatWholeMoney } from "@/lib/utils";
 
 const HORIZONS = ["1", "3", "5", "10", "20", "30"] as const;
 type Horizon = (typeof HORIZONS)[number];
 
-function monthName(offset: number): string {
-  const now = new Date();
-  return new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(
-    new Date(now.getFullYear(), now.getMonth() + offset, 1),
-  );
-}
+/** How far ahead milestones are searched for. */
+const SEARCH_MONTHS = 720;
 
 /** Where today's plan leads, and what changing it would do. */
 export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
   const { state, updateSettings } = useBudget();
+  const { openDebt } = useDetailDialogs();
   const [horizon, setHorizon] = useState<Horizon>("10");
   const [scrubbed, setScrubbed] = useState<number | null>(null);
   const [extra, setExtra] = useState(0);
@@ -47,21 +46,37 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
   const months = Number(horizon) * 12;
   const monthly = contribution.total + extra;
 
+  const hasDebts = getDebts(state).length > 0;
+  const { owedAt, extraIn } = useMemo(
+    () => getDebtProjection(state, SEARCH_MONTHS, annualInflation),
+    [state, annualInflation],
+  );
+
   const values = useMemo(
-    () => projectNetWorth({ start, monthly, annualReturn, annualInflation, months }),
-    [start, monthly, annualReturn, annualInflation, months],
+    () => projectNetWorth({ start, monthly, annualReturn, annualInflation, months, extraIn, owedAt }),
+    [start, monthly, annualReturn, annualInflation, months, extraIn, owedAt],
   );
   const baseline = useMemo(
-    () => projectNetWorth({ start, monthly: contribution.total, annualReturn, annualInflation, months }),
-    [start, contribution.total, annualReturn, annualInflation, months],
+    () =>
+      projectNetWorth({
+        start,
+        monthly: contribution.total,
+        annualReturn,
+        annualInflation,
+        months,
+        extraIn,
+        owedAt,
+      }),
+    [start, contribution.total, annualReturn, annualInflation, months, extraIn, owedAt],
   );
 
   const index = Math.min(scrubbed ?? months, months);
   const value = values[index];
-  const putIn = start + monthly * index;
-  const growth = value - putIn;
+  let putIn = start + monthly * index;
+  for (let month = 1; month <= index; month += 1) putIn += extraIn(month);
+  const growth = value + owedAt(index) - putIn;
   const difference = value - baseline[index];
-  const isGrowing = values[months] >= start;
+  const isGrowing = values[months] >= values[0];
 
   const milestones = [
     { label: "3 months of expenses", detail: "A basic emergency fund", amount: spending * 3 },
@@ -78,11 +93,24 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
     .sort((a, b) => a.amount - b.amount)
     .map((milestone) => ({
       ...milestone,
-      months: monthsToReach(milestone.amount, { start, monthly, annualReturn, annualInflation }),
+      months: monthsToReach(
+        milestone.amount,
+        { start, monthly, annualReturn, annualInflation, extraIn, owedAt },
+        SEARCH_MONTHS,
+      ),
     }));
+  if (hasDebts) {
+    milestones.unshift({
+      label: "Debt-free",
+      detail: "Every debt in your plan paid off",
+      amount: 0,
+      months: monthsToDebtFree(state),
+    });
+  }
+
 
   const habits = state.budgetItems
-    .filter((item) => item.amount > 0 && !isSavingsCategory(state, item.categoryId))
+    .filter((item) => item.amount > 0 && !item.debt && !item.fromPay && !isSavingsCategory(state, item.categoryId))
     .sort((a, b) => b.amount - a.amount)
     .slice(0, 8)
     .map((item) => ({
@@ -98,7 +126,7 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
     <>
       <div ref={heroRef}>
         <p className="text-sm text-muted-foreground">
-          {index === 0 ? "Today you have" : `${monthName(index)}, in today’s dollars`}
+          {index === 0 ? "Today you have" : `${formatMonth(index)}, in today’s dollars`}
         </p>
         <Money
           whole
@@ -128,11 +156,11 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
         baselineLabel="Current plan"
         color={isGrowing ? "var(--positive)" : "var(--negative)"}
         onScrub={setScrubbed}
-        describe={(month) => `${monthName(month)}: ${formatWholeMoney(values[month])}`}
+        describe={(month) => `${formatMonth(month)}: ${formatWholeMoney(values[month])}`}
       />
       <div className="mt-2 flex justify-between text-xs text-muted-foreground">
         <span>Today</span>
-        <span>{monthName(months)}</span>
+        <span>{formatMonth(months)}</span>
       </div>
       <div className="mt-4">
         <Segmented
@@ -179,12 +207,27 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
           <h2 className="text-base font-semibold">Assumptions</h2>
           <div className="mt-3 divide-y divide-border text-sm">
             <Assumption
-              label="Net worth today"
+              label={hasDebts ? "What you own today" : "Net worth today"}
+              hint={hasDebts ? "Before taking off debts" : undefined}
               value={start}
               format={formatMoney}
               allowNegative
               onChange={(next, key) => updateSettings({ currentNetWorth: next }, key)}
             />
+            <div className="flex min-h-12 items-center justify-between gap-4">
+              <div className="text-muted-foreground">Debts today</div>
+              {hasDebts ? (
+                <div className="font-medium tabular-nums">−{formatMoney(getTotalOwed(state))}</div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => openDebt()}
+                  className="h-9 rounded-md font-medium underline decoration-border underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11"
+                >
+                  Add debt
+                </button>
+              )}
+            </div>
             <Assumption
               label="Yearly return"
               value={annualReturn}
@@ -235,7 +278,7 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
                 <div className="min-w-0">
                   <p className="font-medium">
                     {milestone.label}
-                    {!milestone.label.startsWith("$") && (
+                    {milestone.amount > 0 && !milestone.label.startsWith("$") && (
                       <span className="ml-2 font-normal tabular-nums text-muted-foreground">
                         {formatCompactMoney(milestone.amount)}
                       </span>

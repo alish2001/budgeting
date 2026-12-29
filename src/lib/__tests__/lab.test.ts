@@ -207,3 +207,15 @@ describe("keeping scenarios", () => {
     expect(isUntouchedSample(withScenarios())).toBe(false);
   });
 });
+
+describe("the plan’s own debts", () => {
+  test("are in both lines, and don't change what a scenario costs", () => {
+    const debts = { owedAt: (month: number) => Math.max(0, 600 - month * 100), extraIn: (month: number) => (month > 6 ? 100 : 0) };
+    const { baseline, opportunityCost, monthlyShares } = simulate({ ...base, ...debts, scenarios: [cash()] });
+    expect(baseline[0]).toBe(9_400);
+    expect(baseline[12]).toBe(22_600);
+    expect(effect(cash(), debts)).toEqual(effect(cash()));
+    expect(opportunityCost).toBeCloseTo(0);
+    expect(monthlyShares).toEqual({ c: -500 });
+  });
+});

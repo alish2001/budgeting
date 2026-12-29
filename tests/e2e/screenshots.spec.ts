@@ -143,7 +143,7 @@ for (const { name, options } of [
       await page.waitForTimeout(400);
       const flow = page.getByRole("dialog");
       const next = async (label = "Next", shot?: string) => {
-        if (shot) {
+        if (shot && name === "lab-phone") {
           await page.waitForTimeout(1300);
           await page.screenshot({ path: path.join(SCREENSHOTS_DIR, `${name}-${shot}.png`) });
         }
@@ -166,8 +166,6 @@ for (const { name, options } of [
       await next("Next", "name");
       await flow.getByLabel("Amount").pressSequentially("4500");
       await next("Next", "amount");
-      await page.waitForTimeout(700);
-      await page.screenshot({ path: path.join(SCREENSHOTS_DIR, `${name}-pay.png`) });
       await flow.getByRole("button", { name: /finance it/i }).click();
       await next();
       await next("See what happens", "when");

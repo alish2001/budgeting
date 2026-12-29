@@ -87,6 +87,15 @@ export function parseAmount(input: string): number | null {
   return Math.round(value * perMonth * 100) / 100;
 }
 
+/** Like parseAmount, but a number without a period is already yearly. */
+export function parseYearlyAmount(input: string): number | null {
+  const amount = parseAmount(input);
+  if (amount === null) return null;
+  const text = input.trim();
+  const hasPeriod = PERIODS.some(({ pattern }) => (text.match(pattern)?.index ?? 0) > 0);
+  return hasPeriod ? Math.round(amount * 12) : amount;
+}
+
 /** Whether the text is a sum or conversion rather than a plain number. */
 export function isCalculation(input: string): boolean {
   return parseAmount(input) !== null && !/^\s*\$?[\d,]*\.?\d*\s*$/.test(input);

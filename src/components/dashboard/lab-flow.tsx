@@ -181,7 +181,7 @@ export function LabFlow({
           <motion.div
             ref={contentRef}
             // Clipped, not hidden: focusing a field as it slides in must not scroll this
-            className="fixed inset-0 z-50 overflow-clip bg-background text-foreground outline-none"
+            className="fixed inset-0 z-[70] overflow-clip bg-background text-foreground outline-none"
             initial={reduceMotion ? { opacity: 0 } : { clipPath: toClip(origin), opacity: 0.4 }}
             animate={
               isLeaving
@@ -252,7 +252,7 @@ export function LabFlow({
                     animate="center"
                     exit="exit"
                     transition={{ duration: 0.32, ease: EASE_OUT }}
-                    className="absolute inset-0 flex flex-col items-center gap-4 overflow-y-auto overflow-x-hidden overscroll-contain px-3 py-4 text-center sm:gap-6 sm:py-6"
+                    className="absolute inset-0 flex flex-col items-center gap-4 overflow-y-auto overflow-x-hidden overscroll-contain px-3 py-4 text-center sm:gap-5 sm:py-4"
                   >
                     <DialogPrimitive.Title asChild>
                       <h2
@@ -429,7 +429,7 @@ function describeAmount(draft: Scenario, template: ScenarioTemplate, income: num
     return `About ${rounded} ${rounded === 1 ? "month" : "months"} of what you have left over`;
   }
   const years = income > 0 ? amount / (income * 12) : 0;
-  return years > 0 ? `${years.toFixed(1)}× what you bring in a year` : "";
+  return years > 0 ? `${Number(years.toFixed(1))}× what you bring in a year` : "";
 }
 
 function AmountStep({
@@ -678,7 +678,7 @@ function WhenStep({
   const setSince = (next: number) => onChange({ ...draft, startMonth: addMonths(thisMonth, next) });
 
   const worth = useMemo(
-    () => simulate({ ...assumptions, months: since, scenarios: [] }).baseline[since],
+    () => simulate({ ...assumptions, owedAt: undefined, months: since, scenarios: [] }).baseline[since],
     [assumptions, since],
   );
   const needed = draft.kind === "cash" ? 0 : draft.loan ? draft.loan.downPayment : draft.price;
@@ -756,7 +756,7 @@ function ResultStep({
         <div className="mt-3">
           <BigMoney value={Math.abs(difference)} max={12} share={16} />
         </div>
-        <Verdict difference={difference} className="mt-2 text-2xl sm:text-4xl" />
+        <Verdict difference={difference} className="mt-1 text-2xl sm:text-4xl" />
       </div>
       <ValueChart
         className="h-[clamp(6rem,20dvh,15rem)] w-full shrink-0"
