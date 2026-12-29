@@ -161,6 +161,38 @@ test("try a purchase, finance it, and find it after a reload", async ({ page }) 
   await expect(headline(page)).toHaveText("$4,800");
 });
 
+test("any month can be picked, kept, and changed later", async ({ page }) => {
+  await openLab(page);
+  await page.getByRole("button", { name: "Simulate it" }).click();
+  await page.keyboard.type("Couch");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("3500");
+  await page.keyboard.press("Enter");
+  await flow(page).getByRole("button", { name: /^pay in full/i }).click();
+
+  const later = new Date().getFullYear() + 2;
+  const year = flow(page).getByLabel("Year", { exact: true });
+  const month = flow(page).getByLabel("Month", { exact: true });
+  await flow(page).getByRole("button", { name: "3 months" }).click();
+  await year.selectOption(String(later));
+  await month.selectOption("08");
+  // None of the quick picks fits
+  await expect(flow(page).getByRole("button", { pressed: true })).toHaveCount(0);
+  await flow(page).getByRole("button", { name: "A month later" }).click();
+  await expect(month).toHaveValue("09");
+  await flow(page).getByRole("button", { name: "See what happens" }).click();
+  await flow(page).getByRole("button", { name: "Save to Lab" }).click();
+
+  const row = page.getByRole("button", { name: /edit couch/i });
+  await expect(row).toHaveAccessibleName(new RegExp(`Sep ${later}`));
+  await page.reload();
+  await row.click();
+  await expect(page.getByLabel("When", { exact: true })).toHaveValue("09");
+  await page.getByLabel("When, year").selectOption(String(later + 1));
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(row).toHaveAccessibleName(new RegExp(`Sep ${later + 1}`));
+});
+
 test("financing is weighed against saving up for it", async ({ page }) => {
   await openLab(page);
   await page.getByRole("button", { name: "Simulate it" }).click();
