@@ -6,11 +6,12 @@ import { AllocationBar } from "@/components/dashboard/allocation-bar";
 import { EditingProvider } from "@/components/dashboard/ledger-row";
 import { PlanGrid } from "@/components/dashboard/plan-grid";
 import { PlanHero } from "@/components/dashboard/plan-hero";
+import { PlanOpening } from "@/components/dashboard/plan-opening";
 import { PlanOrderProvider, usePlanOrderValue } from "@/components/dashboard/plan-order";
 import { SpendingSoFar } from "@/components/dashboard/transactions-view";
 import { Button } from "@/components/ui/button";
 import { useBudget } from "@/lib/budget-context";
-import { areTargetsShown, hasPlanData } from "@/lib/budget-plan";
+import { areTargetsShown, getTotalIncome, hasPlanData } from "@/lib/budget-plan";
 import { setCollapsed } from "@/lib/collapsed-sections";
 
 interface PlanViewProps {
@@ -27,6 +28,9 @@ export function PlanView({ heroRef, onEditTargets, onStartTour }: PlanViewProps)
   const editing = useMemo(() => ({ editingId, setEditingId }), [editingId]);
   const order = usePlanOrderValue(state, editingId !== null);
 
+  // Without income there is no month to put into a sentence yet
+  const hasIncome = getTotalIncome(state) > 0;
+
   const goToCategory = (id: string) => {
     setCollapsed([id], false);
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -39,16 +43,28 @@ export function PlanView({ heroRef, onEditTargets, onStartTour }: PlanViewProps)
     <EditingProvider value={editing}>
       <PlanOrderProvider value={order}>
         <div ref={heroRef} className="pb-8">
-          <PlanHero plan={state} />
+          {hasIncome ? (
+            <PlanOpening
+              plan={state}
+              order={order.topLevel}
+              activeId={hoveredId}
+              onHover={setHoveredId}
+              onSelect={goToCategory}
+            />
+          ) : (
+            <PlanHero plan={state} />
+          )}
           {hasPlanData(state) ? (
             <div className="mt-8">
-              <AllocationBar
-                plan={state}
-                order={order.topLevel}
-                activeId={hoveredId}
-                onHover={setHoveredId}
-                onSelect={goToCategory}
-              />
+              {!hasIncome && (
+                <AllocationBar
+                  plan={state}
+                  order={order.topLevel}
+                  activeId={hoveredId}
+                  onHover={setHoveredId}
+                  onSelect={goToCategory}
+                />
+              )}
               {areTargetsShown(state) && (
                 <div className="mt-2 flex justify-end">
                   <Button
