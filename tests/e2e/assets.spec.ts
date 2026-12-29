@@ -35,8 +35,9 @@ test("assets and debts add up to a net worth that survives a reload", async ({ p
   await page.reload();
   await assets.getByRole("button", { name: /^Net worth after debts/ }).click();
   const today = page.getByRole("region", { name: "Net worth today" });
-  await expect(today).toContainText("Property$500,000");
-  await expect(today).toContainText("Debts−$400,000");
+  await expect(today).toContainText("$512,000 owned, $400,000 owed");
+  await expect(today.getByRole("button", { name: /^Edit asset Condo: \$500,000/ })).toBeVisible();
+  await expect(today.getByRole("button", { name: /^Edit debt Mortgage: \$400,000/ })).toBeVisible();
   await expect(today.locator("header")).toContainText("$112,000");
 });
 
@@ -58,7 +59,7 @@ test("listing an asset takes it out of the net worth typed in earlier", async ({
   await dialog.getByRole("button", { name: "Add asset" }).click();
 
   const today = page.getByRole("region", { name: "Net worth today" });
-  await expect(today).toContainText("Retirement$40,000");
+  await expect(today.getByRole("button", { name: /^Edit asset RRSP: \$40,000/ })).toBeVisible();
   await expect(today).not.toContainText("Not listed yet");
   // Money locked in an RRSP isn't an emergency fund.
   await expect(page.getByRole("listitem").filter({ hasText: "3 months of expenses" })).not.toContainText("Already there");
@@ -106,7 +107,7 @@ test("Lab pays from cash, and never from an RRSP", async ({ page }) => {
   await page.getByTestId("opportunity-cost").locator("summary").click();
   await expect(page.getByTestId("opportunity-cost")).toContainText("where it is now");
   await page.getByRole("button", { name: "What you own today $130,000" }).click();
-  await expect(page.getByRole("region", { name: "Net worth today" })).toContainText("Cash$40,000");
+  await expect(page.getByRole("region", { name: "Net worth today" }).getByRole("button", { name: /^Edit asset Savings account: \$40,000/ })).toBeVisible();
 });
 
 test("clearing the plan keeps assets", async ({ page }) => {
