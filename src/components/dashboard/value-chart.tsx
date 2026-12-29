@@ -15,6 +15,10 @@ interface ValueChartProps {
   /** Same length, drawn dashed underneath. */
   baseline?: number[];
   baselineLabel?: string;
+  /** Shade the space between the two lines instead of the area below. */
+  showsGap?: boolean;
+  gapColor?: string;
+  label?: string;
   color: string;
   describe: (index: number) => string;
   onScrub: (index: number | null) => void;
@@ -33,6 +37,9 @@ export function ValueChart({
   values,
   baseline,
   baselineLabel,
+  showsGap = false,
+  gapColor = "var(--muted-foreground)",
+  label = "Projected net worth over time",
   color,
   describe,
   onScrub,
@@ -58,14 +65,13 @@ export function ValueChart({
 
   const shape = useTweened(target, 0.15);
 
-  const toPath = (prefix: string) => {
-    let path = "";
-    for (let step = 0; step <= SAMPLES; step += 1) {
-      const x = (step / SAMPLES) * WIDTH;
-      path += `${step === 0 ? "M" : "L"}${x.toFixed(1)},${shape[`${prefix}${step}`].toFixed(2)}`;
-    }
-    return path;
-  };
+  const toPoints = (prefix: string) =>
+    Array.from(
+      { length: SAMPLES + 1 },
+      (_, step) =>
+        `${((step / SAMPLES) * WIDTH).toFixed(1)},${shape[`${prefix}${step}`].toFixed(2)}`,
+    );
+  const toPath = (prefix: string) => `M${toPoints(prefix).join("L")}`;
   const line = toPath("v");
 
   const scrubTo = (index: number | null) => {
@@ -109,7 +115,7 @@ export function ValueChart({
     <div
       role="slider"
       tabIndex={0}
-      aria-label="Projected net worth over time"
+      aria-label={label}
       aria-valuemin={0}
       aria-valuemax={lastIndex}
       aria-valuenow={shownIndex}
@@ -137,7 +143,27 @@ export function ValueChart({
             <stop offset="100%" stopColor={color} stopOpacity={0} />
           </linearGradient>
         </defs>
-        <path d={`${line}L${WIDTH},${HEIGHT}L0,${HEIGHT}Z`} fill={`url(#${gradientId})`} />
+        {showsGap && baseline ? (
+          // The same ribbon twice, each kept to its own side of the plan's line.
+          (["above", "below"] as const).map((side) => (
+            <g key={side}>
+              <clipPath id={`${gradientId}-${side}`}>
+                <path d={`${toPath("b")}V${side === "above" ? 0 : HEIGHT}H0Z`} />
+              </clipPath>
+              <linearGradient id={`${gradientId}-${side}-fill`}>
+                <stop offset="0%" stopColor={gapColor} stopOpacity={0.06} />
+                <stop offset="100%" stopColor={gapColor} stopOpacity={0.34} />
+              </linearGradient>
+              <path
+                d={`${line}L${toPoints("b").reverse().join("L")}Z`}
+                clipPath={`url(#${gradientId}-${side})`}
+                fill={`url(#${gradientId}-${side}-fill)`}
+              />
+            </g>
+          ))
+        ) : (
+          <path d={`${line}L${WIDTH},${HEIGHT}L0,${HEIGHT}Z`} fill={`url(#${gradientId})`} />
+        )}
         <line
           x1={0}
           x2={WIDTH}

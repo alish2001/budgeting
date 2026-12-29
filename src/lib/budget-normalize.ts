@@ -7,6 +7,9 @@ import type {
   DebtDetails,
   FromPay,
   IncomeItem,
+  PurchaseScenario,
+  Scenario,
+  ScenarioLoan,
   PayDetails,
   SerializedBudgetItem,
   SerializedBudgetV4,
@@ -42,6 +45,72 @@ export function normalizeAmount(amount: unknown): number | null {
 
 export function normalizeLabel(label: unknown): string {
   return typeof label === "string" ? label.trim() : "";
+}
+
+function isMonthKey(value: unknown): value is string {
+  return typeof value === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+}
+
+function normalizeLoan(raw: unknown): ScenarioLoan | null {
+  if (!isRecord(raw)) return null;
+  const downPayment = normalizeAmount(raw.downPayment);
+  const annualRate = normalizeAmount(raw.annualRate);
+  const months = normalizeAmount(raw.months);
+  if (downPayment === null || annualRate === null || months === null || months < 1) return null;
+  return { downPayment, annualRate, months: Math.min(Math.round(months), 600) };
+}
+
+function normalizeScenario(raw: unknown): Scenario | null {
+  if (!isRecord(raw)) return null;
+  if (!isMonthKey(raw.startMonth)) return null;
+  const base = {
+    id: typeof raw.id === "string" && raw.id.trim() ? raw.id : createId(),
+    label: normalizeLabel(raw.label) || "Untitled",
+    startMonth: raw.startMonth,
+    ...(raw.isOff === true ? { isOff: true } : {}),
+    ...(typeof raw.tint === "number" && raw.tint >= 0 && raw.tint <= 1
+      ? { tint: raw.tint }
+      : {}),
+  };
+
+  if (raw.kind === "cash") {
+    const { amount, repeats } = raw;
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount === 0) return null;
+    if (repeats !== "once" && repeats !== "monthly") return null;
+    return { ...base, kind: "cash", amount, repeats };
+  }
+
+  if (raw.kind !== "purchase" && raw.kind !== "home") return null;
+  const price = normalizeAmount(raw.price);
+  if (!price) return null;
+  const scenario: PurchaseScenario = { ...base, kind: raw.kind, price };
+  const loan = normalizeLoan(raw.loan);
+  if (loan) scenario.loan = loan;
+  if (typeof raw.yearlyValueChange === "number" && Number.isFinite(raw.yearlyValueChange)) {
+    scenario.yearlyValueChange = Math.max(-100, raw.yearlyValueChange);
+  }
+  const monthlyCosts = normalizeAmount(raw.monthlyCosts);
+  if (monthlyCosts) scenario.monthlyCosts = monthlyCosts;
+  const monthlySavings = normalizeAmount(raw.monthlySavings);
+  if (monthlySavings) scenario.monthlySavings = monthlySavings;
+  if (isRecord(raw.savingUp) && isRecord(raw.savingUp.otherwise) && !loan) {
+    const share = normalizeAmount(raw.savingUp.share);
+    const { startMonth } = raw.savingUp.otherwise;
+    const otherLoan = normalizeLoan(raw.savingUp.otherwise.loan);
+    if (share && share <= 100 && isMonthKey(startMonth)) {
+      scenario.savingUp = { share, otherwise: { startMonth, ...(otherLoan && { loan: otherLoan }) } };
+    }
+  }
+  return scenario;
+}
+
+/** Undefined when there are none, so plans without any stay as they were. */
+export function normalizeScenarios(value: unknown): Scenario[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const scenarios = value
+    .map(normalizeScenario)
+    .filter((scenario): scenario is Scenario => scenario !== null);
+  return scenarios.length > 0 ? scenarios : undefined;
 }
 
 export function normalizePay(value: unknown): PayDetails | null {
@@ -218,6 +287,7 @@ export function normalizePlan(value: unknown): BudgetPlan | null {
     typeof value.name === "string" && value.name.trim()
       ? value.name.trim()
       : undefined;
+  const scenarios = normalizeScenarios(value.scenarios);
 
   // Salaries are worked out again, so a plan picks up a new year's tax rates.
   return syncPay({
@@ -228,6 +298,7 @@ export function normalizePlan(value: unknown): BudgetPlan | null {
     categories: repairCategoryTree(categories),
     budgetItems,
     settings,
+    ...(scenarios ? { scenarios } : {}),
     selectedCategoryId: null,
     createdAt: normalizeIsoDate(value.createdAt, now),
     updatedAt: normalizeIsoDate(value.updatedAt, now),

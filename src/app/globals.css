@@ -3,6 +3,17 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Registered, so a change of colour can blend instead of jump. */
+@property --lab-color {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+.lab-color {
+  transition: --lab-color 0.45s ease-out;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -301,6 +312,42 @@ html.dark[data-design-language="delight"] {
     line-height: 1;
   }
 
+  /* The words that change in Lab's headline: the new ones, the old, the new dithered, and loose blocks */
+  .dissolve {
+    position: relative;
+    display: block;
+    white-space: pre;
+  }
+
+  .dissolve > * {
+    position: absolute;
+    top: 0;
+    left: 0;
+  }
+
+  .dissolve > :not(:first-child) {
+    visibility: hidden;
+  }
+
+  .dissolve[data-changing] > * {
+    visibility: visible;
+  }
+
+  .dissolve > :nth-child(3) {
+    /* Room for what hangs below the line */
+    padding-bottom: 0.3em;
+    background: conic-gradient(currentColor 25%, transparent 0 50%, currentColor 0 75%, transparent 0) 0 0 / 0.05em 0.05em;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .dissolve > :nth-child(4) {
+    width: 100%;
+    height: 1.35em;
+    background: currentColor;
+    opacity: 0.55;
+  }
+
   .delight-grid-background {
     position: relative;
     isolation: isolate;
@@ -345,6 +392,7 @@ html[data-boot="plan"] .boot-shell [data-boot-in]:not([data-boot-in~="plan"]),
 html[data-boot="empty"] .boot-shell [data-boot-in]:not([data-boot-in~="empty"]),
 html[data-boot="flow"] .boot-shell [data-boot-in]:not([data-boot-in~="flow"]),
 html[data-boot="future"] .boot-shell [data-boot-in]:not([data-boot-in~="future"]),
+html[data-boot="lab"] .boot-shell [data-boot-in]:not([data-boot-in~="lab"]),
 html[data-boot="bare"] .boot-shell [data-boot-in]:not([data-boot-in~="bare"]),
 html[data-boot="shared"] .boot-shell [data-boot-in]:not([data-boot-in~="shared"]) {
   display: none;
@@ -358,6 +406,7 @@ html:not([data-returning]) .boot-shell {
 }
 
 html:not([data-sample]) .boot-sample,
+html[data-view="lab"] .boot-sample,
 html[data-boot="shared"] .boot-sample {
   display: none;
 }
@@ -368,11 +417,11 @@ html[data-boot="shared"] .boot-sample {
 }
 
 @media (width < 40rem) {
-  html:is([data-boot="plan"], [data-boot="future"]) .boot-wordmark {
+  html:is([data-boot="plan"], [data-boot="future"], [data-boot="lab"]) .boot-wordmark {
     display: none;
   }
 
-  html:is([data-boot="plan"], [data-boot="future"]) .boot-plan-name {
+  html:is([data-boot="plan"], [data-boot="future"], [data-boot="lab"]) .boot-plan-name {
     display: block;
   }
 }
@@ -380,6 +429,7 @@ html[data-boot="shared"] .boot-sample {
 html[data-view="plan"] [data-boot-option="view-plan"],
 html[data-view="flow"] [data-boot-option="view-flow"],
 html[data-view="future"] [data-boot-option="view-future"],
+html[data-view="lab"] [data-boot-option="view-lab"],
 html:not([data-period="year"]) [data-boot-option="period-month"],
 html[data-period="year"] [data-boot-option="period-year"] {
   background: var(--boot-thumb, var(--card));

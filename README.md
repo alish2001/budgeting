@@ -10,6 +10,7 @@ A modern budgeting web application that helps you track expenses using the **50/
 - Track debts and see when they’re paid off
 - List what you own, from a TFSA to a car, and see your net worth and where it’s heading
 - **Plan**, **Flow** and **Future** views of the same numbers
+- **Lab** to try a decision first: buy a car or a home, finance something, take a pay cut
 - Undo anything, download backups
 - Share a link that never sends your numbers to the server
 - Try it with a sample plan; a short tour points out the rest

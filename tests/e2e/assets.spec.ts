@@ -77,3 +77,45 @@ test("an asset can be changed, removed and brought back", async ({ page }) => {
   await page.getByRole("button", { name: "Undo" }).last().click();
   await expect(assets).toContainText("Old car");
 });
+
+test("Lab pays from cash, and never from an RRSP", async ({ page }) => {
+  await addAsset(page, "RRSP", "90000");
+  const lab = async () => {
+    await page.keyboard.press("4");
+    await page.getByRole("button", { name: "Simulate it" }).click();
+    const flow = page.getByRole("dialog");
+    await page.keyboard.type("Boat trip");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("20000");
+    await page.keyboard.press("Enter");
+    await flow.getByRole("button", { name: /^pay in full/i }).click();
+    return flow;
+  };
+  const flow = await lab();
+  // One month of the $3,000 left over, and none of the RRSP.
+  await expect(flow).toContainText("You’d have about $3,000 by then");
+  await flow.getByRole("button", { name: "See what happens" }).click();
+  await flow.getByRole("button", { name: "Save to Lab" }).click();
+  await expect(flow).toHaveCount(0);
+  await expect(page.getByText(/\$17,000 more than you’d have by/).first()).toBeVisible();
+
+  await page.keyboard.press("1");
+  await addAsset(page, "Savings account", "40000");
+  await page.keyboard.press("4");
+  await expect(page.getByText(/more than you’d have by/)).toHaveCount(0);
+  await page.getByTestId("opportunity-cost").locator("summary").click();
+  await expect(page.getByTestId("opportunity-cost")).toContainText("where it is now");
+  await page.getByRole("button", { name: "What you own today $130,000" }).click();
+  await expect(page.getByRole("region", { name: "Net worth today" })).toContainText("Cash$40,000");
+});
+
+test("clearing the plan keeps assets", async ({ page }) => {
+  await addAsset(page, "TFSA", "15000");
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("clear");
+  await page.getByRole("option", { name: /clear/i }).first().click();
+  await expect(page.getByText("Saved plans, assets and net worth settings are kept")).toBeVisible();
+  await page.getByRole("button", { name: /^clear/i }).last().click();
+  await expect(page.getByRole("button", { name: /^Edit Rent/ })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Assets" })).toContainText("TFSA");
+});

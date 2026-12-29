@@ -103,6 +103,23 @@ test.describe("trust", () => {
     await expect(headline(page)).toHaveText("$2,000");
   });
 
+  test("clearing the plan keeps net worth settings", async ({ page }) => {
+    const openFuture = () => page.getByRole("radio", { name: "Future", exact: true }).first().click();
+    await openFuture();
+    const netWorth = page.getByLabel(/net worth today/i);
+    await netWorth.fill("40000");
+    await netWorth.press("Enter");
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: /clear plan/i }).click();
+    // An empty plan has no forecast, so start the next one.
+    await page.getByRole("radio", { name: "Plan", exact: true }).first().click();
+    const savings = page.getByLabel("Add to Savings");
+    await savings.fill("Fund 500");
+    await savings.press("Enter");
+    await openFuture();
+    await expect(netWorth).toHaveValue(/40,?000/);
+  });
+
   test("a downloaded backup restores the plan", async ({ page }) => {
     await page.getByRole("button", { name: "More", exact: true }).click();
     const download = page.waitForEvent("download");
@@ -180,9 +197,10 @@ test.describe("phone", () => {
     await page.keyboard.press("Escape");
     await expect(headline(page)).toHaveText("$2,200");
 
-    for (const view of ["Flow", "Future", "Plan"]) {
+    for (const view of ["Flow", "Future", "Lab", "Plan"]) {
       await page.getByRole("navigation").getByRole("radio", { name: view }).tap();
-      await expect(headline(page)).toBeVisible();
+      if (view === "Lab") await expect(page.getByRole("heading", { name: /what if/i })).toBeVisible();
+      else await expect(headline(page)).toBeVisible();
       const overflow = await page.evaluate(
         // Not innerWidth: phones zoom out to fit content that overflows
         (width) => document.documentElement.scrollWidth - width,

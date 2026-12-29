@@ -117,6 +117,8 @@ export interface NetWorthOutlook {
   money: Outlook;
   /** Money you could spend this week: no RRSP, and nothing taken off for debts. */
   reachable: Outlook;
+  /** How much of what's saved each month goes somewhere out of reach. */
+  lockedIn: number;
 }
 
 /** What the plan's assets, savings and debts add up to over time, for `projectNetWorth`. */
@@ -161,5 +163,6 @@ export function getNetWorthOutlook(plan: BudgetPlan, months: number): NetWorthOu
       holdings: money.filter((holding) => holding.isReachable),
       monthly: monthly - lockedIn,
     },
+    lockedIn,
   };
 }

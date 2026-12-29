@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { clearBudgetFromUrl, getBudgetCodeFromUrl } from "@/lib/budget-serialization";
 
-export type DashboardView = "plan" | "flow" | "future";
-export const DASHBOARD_VIEWS: DashboardView[] = ["plan", "flow", "future"];
+export type DashboardView = "plan" | "flow" | "future" | "lab";
+export const DASHBOARD_VIEWS: DashboardView[] = ["plan", "flow", "future", "lab"];
 
 const CHANGE_EVENT = "oversight:urlchange";
 

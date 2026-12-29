@@ -85,8 +85,10 @@ test("the outline never shows the wrong screen", async ({ page }) => {
   await expect(page.getByText("You spend")).toBeHidden();
   await expect(page.getByText("Type a name and an amount below")).toBeHidden();
 
-  await openOutline(page, "/?view=future");
-  await expect(page.getByText("You spend")).toBeHidden();
+  for (const view of ["future", "lab"]) {
+    await openOutline(page, `/?view=${view}`);
+    await expect(page.getByText("You spend")).toBeHidden();
+  }
 });
 
 test("the outline offers nothing to press", async ({ page }) => {
