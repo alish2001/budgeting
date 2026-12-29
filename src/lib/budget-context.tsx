@@ -39,6 +39,7 @@ import {
   getTotalForCategory,
   getTotalIncome as selectTotalIncome,
   hasPlanData,
+  isBalanceOnly,
   nextIncomeSortOrder,
   nextItemSortOrder,
   planFromSerialized,
@@ -575,9 +576,10 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
     case "REMOVE_DEBT":
       return withPlan(state, (plan) => ({
         ...plan,
-        budgetItems: plan.budgetItems.map((item) =>
-          item.id === action.id ? { ...item, debt: undefined } : item,
-        ),
+        budgetItems: plan.budgetItems
+          // Without a payment there's nothing left to keep
+          .filter((item) => item.id !== action.id || !isBalanceOnly(item))
+          .map((item) => (item.id === action.id ? { ...item, debt: undefined } : item)),
       }));
 
     case "SET_ASSET":
@@ -1208,7 +1210,7 @@ interface BudgetContextType {
   setSalary: (id: string | null, label: string, pay: PayDetails) => void;
   /** Track what's owed on a new payment, or on the budget item `id`. */
   setDebt: (id: string | null, payment: DebtPayment) => void;
-  /** Forget what's owed but keep the payment. */
+  /** Forget what's owed but keep the payment, if there is one. */
   removeDebt: (id: string) => void;
   /**
    * Add something you own, or change the asset `id`. `isUnlisted` takes a new
@@ -1300,8 +1302,8 @@ export interface DebtPayment {
   /** Monthly payment. */
   amount: number;
   debt: DebtDetails;
-  /** Where a new payment goes. Ignored for one already in the plan. */
-  categoryId: string | null;
+  /** Where the payment goes. Unset keeps the category of one already in the plan. */
+  categoryId?: string | null;
 }
 
 const BudgetContext = createContext<BudgetContextType | undefined>(undefined);
@@ -1591,15 +1593,16 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     ) => {
       const plan = latestStoreStateRef.current.currentPlan;
       const existing = plan.budgetItems.find((item) => item.id === id);
+      const nextCategoryId =
+        payment.amount === 0 ? null : categoryId === undefined ? (existing?.categoryId ?? null) : categoryId;
+      const hasMoved = !existing || existing.categoryId !== nextCategoryId;
       dispatch({
         type: "SET_DEBT",
         item: {
-          ...(existing ?? {
-            id: createId(),
-            categoryId,
-            sortOrder: nextItemSortOrder(plan, categoryId),
-          }),
+          ...(existing ?? { id: createId() }),
           ...payment,
+          categoryId: nextCategoryId,
+          sortOrder: hasMoved ? nextItemSortOrder(plan, nextCategoryId) : existing.sortOrder,
         },
       });
     },

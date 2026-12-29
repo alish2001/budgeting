@@ -82,7 +82,10 @@ export function CategoryLookDialog({ category, open, onOpenChange }: CategoryLoo
           <legend className="mb-1 text-sm font-medium">Color</legend>
           <div className="grid grid-cols-6 sm:grid-cols-12">
             {getCategoryPalette(designLanguage).map((swatch) => (
-              <label key={swatch} className="relative flex h-11 cursor-pointer items-center justify-center">
+              <label
+                key={swatch}
+                className="relative flex h-11 cursor-pointer items-center justify-center"
+              >
                 <input
                   type="radio"
                   name="category-color"
@@ -106,7 +109,11 @@ export function CategoryLookDialog({ category, open, onOpenChange }: CategoryLoo
           <legend className="mb-1 text-sm font-medium">Icon</legend>
           <div className="grid grid-cols-6 sm:grid-cols-8">
             {CATEGORY_ICON_IDS.map((id) => (
-              <label key={id} title={getCategoryIconLabel(id)} className="relative cursor-pointer p-0.5">
+              <label
+                key={id}
+                title={getCategoryIconLabel(id)}
+                className="relative cursor-pointer p-0.5"
+              >
                 <input
                   type="radio"
                   name="category-icon"

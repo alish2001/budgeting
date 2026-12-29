@@ -11,9 +11,8 @@ import {
   PlanSection,
 } from "@/components/dashboard/plan-section";
 import { useBudget } from "@/lib/budget-context";
-import { getDebts, getTotalOwed, toLoan } from "@/lib/debt";
-import { loanPayoff } from "@/lib/loan";
-import { cn, formatMonth, formatWholeMoney, formatPercent } from "@/lib/utils";
+import { describeDebt, getDebts, getTotalOwed } from "@/lib/debt";
+import { cn, formatPercent, formatWholeMoney } from "@/lib/utils";
 
 /** What's owed. The payments themselves sit in their categories. */
 export function DebtSection() {
@@ -27,10 +26,7 @@ export function DebtSection() {
       <div className="divide-y divide-border/60">
         <AnimatePresence initial={false}>
           {debts.map((item) => {
-            const payoff = loanPayoff(toLoan(item));
-            const outlook = payoff
-              ? `Paid off ${formatMonth(payoff.months)}`
-              : "Payment doesn’t cover the interest";
+            const { text: outlook, isProblem } = describeDebt(item);
             return (
               <Reveal key={item.id}>
                 <button
@@ -47,9 +43,12 @@ export function DebtSection() {
                   <span className="min-w-0">
                     <span className="block truncate">{item.label}</span>
                     <span
-                      className={`block truncate text-xs ${payoff ? "text-muted-foreground" : "text-negative"}`}
+                      className={cn(
+                        "block truncate text-xs",
+                        isProblem ? "text-negative" : "text-muted-foreground",
+                      )}
                     >
-                      {item.debt.annualRate}% · {outlook}
+                      {outlook}
                     </span>
                   </span>
                   <Figures

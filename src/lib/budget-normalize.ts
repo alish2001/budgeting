@@ -8,6 +8,7 @@ import type {
   FromPay,
   IncomeItem,
   PurchaseScenario,
+  Repayment,
   Scenario,
   ScenarioLoan,
   PayDetails,
@@ -132,7 +133,32 @@ export function normalizeDebt(value: unknown): DebtDetails | null {
   if (!isRecord(value)) return null;
   const balance = normalizeAmount(value.balance);
   if (balance === null) return null;
-  return { balance, annualRate: Math.min(100, normalizeAmount(value.annualRate) ?? 0) };
+  const repayment = normalizeRepayment(value.repayment);
+  return {
+    balance,
+    annualRate: Math.min(100, normalizeAmount(value.annualRate) ?? 0),
+    ...(repayment ? { repayment } : {}),
+  };
+}
+
+/** Undefined for a payment made every month, or anything that can't be read. */
+function normalizeRepayment(value: unknown): Repayment | undefined {
+  if (!isRecord(value)) return undefined;
+  switch (value.kind) {
+    case "statement":
+      return { kind: "statement" };
+    case "interest":
+      return { kind: "interest", ...normalizeExtra(value.extra, value.everyMonths) };
+    case "once":
+      return isMonthKey(value.month) ? { kind: "once", month: value.month } : undefined;
+  }
+}
+
+export function normalizeExtra(extra: unknown, everyMonths: unknown) {
+  return {
+    extra: normalizeAmount(extra) ?? 0,
+    everyMonths: Math.min(120, Math.max(1, Math.round(normalizeAmount(everyMonths) ?? 1))),
+  };
 }
 
 export function normalizeAsset(raw: unknown): Asset | null {
@@ -212,6 +238,8 @@ export function normalizePlan(value: unknown): BudgetPlan | null {
           ? raw.categoryId
           : null;
       const debt = normalizeDebt(raw.debt);
+      // Older plans filed debts under a category even when nothing was paid
+      const isUncounted = debt !== null && amount === 0;
       const fromPay =
         isRecord(raw.fromPay) &&
         typeof raw.fromPay.incomeId === "string" &&
@@ -222,7 +250,7 @@ export function normalizePlan(value: unknown): BudgetPlan | null {
         id: typeof raw.id === "string" && raw.id.trim() ? raw.id : createId(),
         label,
         amount,
-        categoryId,
+        categoryId: isUncounted ? null : categoryId,
         sortOrder:
           typeof raw.sortOrder === "number" && Number.isFinite(raw.sortOrder)
             ? raw.sortOrder

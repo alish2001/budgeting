@@ -11,7 +11,7 @@ import { Slider } from "@/components/ui/slider";
 import { getNetWorthOutlook, getTotalOwned } from "@/lib/assets";
 import { useBudget } from "@/lib/budget-context";
 import { getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
-import { getDebts, getTotalOwed, monthsToDebtFree } from "@/lib/debt";
+import { getDebts, getTotalOwed, monthsToDebtFree, needsRepayment } from "@/lib/debt";
 import { parseAmount } from "@/lib/money-input";
 import {
   DEFAULT_ANNUAL_INFLATION,
@@ -49,7 +49,8 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
   const months = Number(horizon) * 12;
   const monthly = contribution.total + extra;
 
-  const hasDebts = getDebts(state).length > 0;
+  const debts = getDebts(state);
+  const hasDebts = debts.length > 0;
   const { netWorth, money, reachable } = useMemo(
     () => getNetWorthOutlook(state, SEARCH_MONTHS),
     [state],
@@ -90,10 +91,17 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
         SEARCH_MONTHS,
       ),
     }));
-  if (hasDebts) {
+  const paidInFull = debts.filter((item) => item.debt.repayment?.kind === "statement");
+  // Paying a card in full every statement isn't being in debt
+  if (debts.length > paidInFull.length) {
+    const undecided = debts.find(needsRepayment);
     milestones.unshift({
       label: "Debt-free",
-      detail: "Every debt in your plan paid off",
+      detail: undecided
+        ? `Choose how you’ll pay ${undecided.label} to see when`
+        : paidInFull.length > 0
+          ? "Besides cards you pay in full"
+          : "Every debt in your plan paid off",
       amount: 0,
       months: monthsToDebtFree(state),
     });

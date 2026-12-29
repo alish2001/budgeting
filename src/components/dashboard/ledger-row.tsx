@@ -16,7 +16,7 @@ import { usePlanOrder } from "@/components/dashboard/plan-order";
 import { Reveal } from "@/components/dashboard/reveal";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
-import type { FromPay, PayDetails } from "@/types/budget";
+import type { DebtDetails, FromPay, PayDetails } from "@/types/budget";
 import { useBudget } from "@/lib/budget-context";
 import { getCategoriesInTreeOrder, getCategoryPathLabel } from "@/lib/budget-plan";
 import { getMonthlyPay } from "@/lib/pay";
@@ -54,6 +54,7 @@ export interface LedgerItem {
   categoryId?: string | null;
   pay?: PayDetails;
   fromPay?: FromPay;
+  debt?: DebtDetails;
 }
 
 interface LedgerRowProps {
@@ -125,8 +126,9 @@ function RowSummary({
   const { removeBudgetItem } = useBudget();
   const { barFor, percentOf } = usePlanOrder();
   const period = usePeriod();
-  const { openPay } = useDetailDialogs();
+  const { openPay, openDebt } = useDetailDialogs();
   // What comes out of a salary is worked out, so it opens the salary's form.
+  // So is a payment made of interest and extras.
   const salaryId = item.fromPay?.incomeId;
   const shown = item.amount * (period === "year" ? 12 : 1);
 
@@ -138,7 +140,11 @@ function RowSummary({
         data-row=""
         data-row-id={item.id}
         data-tour={item.categoryId ? "row" : undefined}
-        onClick={() => (salaryId ? openPay(salaryId) : setEditingId(item.id))}
+        onClick={() => {
+          if (salaryId) openPay(salaryId);
+          else if (item.debt?.repayment?.kind === "interest") openDebt(item.id);
+          else setEditingId(item.id);
+        }}
         onKeyDown={(event) => {
           if (event.key === "Backspace" || event.key === "Delete") {
             event.preventDefault();

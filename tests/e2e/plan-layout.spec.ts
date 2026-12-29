@@ -120,8 +120,13 @@ test("a category's icon follows its name until one is picked, along with a color
 
   await glyph("Pets").click();
   const dialog = page.getByRole("dialog", { name: "Pets" });
-  await dialog.getByRole("radio", { name: "Star" }).check({ force: true });
-  await dialog.getByRole("radio", { name: "Leaf" }).check({ force: true });
+  const pick = async (name: string) => {
+    const radio = page.getByRole("radio", { name, exact: true });
+    await dialog.locator("label").filter({ has: radio }).click();
+    await expect(radio).toBeChecked();
+  };
+  await pick("Star");
+  await pick("Leaf");
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(glyph("Pets")).toHaveClass(/lucide-star/);
   await expect(glyph("Pets")).toHaveCSS("color", "rgb(111, 158, 46)");
