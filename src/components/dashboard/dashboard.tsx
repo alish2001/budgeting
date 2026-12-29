@@ -78,7 +78,12 @@ export function Dashboard() {
       setDetailId(id ?? null);
       setDialog(name);
     };
-    return { openPay: open("pay"), openDebt: open("debt"), openBank: () => open("bank")() };
+    return {
+      openPay: open("pay"),
+      openDebt: open("debt"),
+      openAsset: open("asset"),
+      openBank: () => open("bank")(),
+    };
   }, []);
 
   const openPalette = useCallback(() => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { AddDialog } from "@/components/dashboard/add-dialog";
+import { AssetDialog } from "@/components/dashboard/asset-dialog";
 import { BankDialog } from "@/components/dashboard/bank-dialog";
 import { DebtDialog } from "@/components/dashboard/debt-dialog";
 import { ImportDialog } from "@/components/dashboard/import-dialog";
@@ -15,7 +16,7 @@ import { CommandPalette } from "@/components/command-palette";
 
 interface DashboardOverlaysProps {
   dialog: DashboardDialog | null;
-  /** What the pay or debt dialog is about; null adds something new. */
+  /** What the pay, debt or asset dialog is about; null adds something new. */
   detailId: string | null;
   onDialogChange: (dialog: DashboardDialog | null) => void;
   isTouring: boolean;
@@ -44,6 +45,7 @@ export function DashboardOverlays({
       <PayDialog {...dialogProps("pay")} incomeId={detailId} />
       <DebtDialog {...dialogProps("debt")} itemId={detailId} />
       <BankDialog {...dialogProps("bank")} />
+      <AssetDialog {...dialogProps("asset")} assetId={detailId} />
       <ShareDialog {...dialogProps("share")} />
       <ImportDialog {...dialogProps("import")} />
       <PlansDialog {...dialogProps("plans")} />

@@ -119,7 +119,7 @@ export function TransactionsView() {
           >
             <ChevronLeft />
           </Button>
-          <p aria-live="polite" className="min-w-32 text-center text-sm font-medium">
+          <p aria-live="polite" className="min-w-32 text-center text-sm font-medium max-[374px]:min-w-0 max-[374px]:text-xs">
             {formatIsoDate(month, { month: "long", year: "numeric" })}
           </p>
           <Button

@@ -2,6 +2,9 @@
 
 import { createContext, useContext } from "react";
 
+/** Stands for the part of a typed-in net worth that isn't listed as an asset. */
+export const UNLISTED = "unlisted";
+
 export interface DetailDialogs {
   /** Enter a salary before tax. With an id, change that income item. */
   openPay: (incomeId?: string) => void;
@@ -9,6 +12,8 @@ export interface DetailDialogs {
   openDebt: (itemId?: string) => void;
   /** Bring in transactions from a bank's CSV file. */
   openBank: () => void;
+  /** Add something you own. With an id, change it; with `UNLISTED`, sort out the rest. */
+  openAsset: (assetId?: string) => void;
 }
 
 const DetailDialogsContext = createContext<DetailDialogs | null>(null);

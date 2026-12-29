@@ -4,7 +4,7 @@ import { normalizePlan, normalizeScenarios, normalizeSerializedBudget } from "@/
 import { planFromSerialized } from "@/lib/budget-plan";
 import { decodeBudget, encodeBudget } from "@/lib/budget-serialization";
 import {
-  addMonths, createScenario, getAnswer, buyNow, getMonthsToSave, getSmallestShare, getWait, keepSavingUp, saveUpFor, fromSemiAnnualRate, getAmortization, guessTemplate, monthsBetween, simulate, summarizeLoan,
+  addMonths, createScenario, getAnswer, buyNow, getMonthsToSave, getSmallestShare, getWait, getMoneyBy, keepSavingUp, saveUpFor, fromSemiAnnualRate, getAmortization, guessTemplate, monthsBetween, simulate, summarizeLoan,
 } from "@/lib/lab";
 import { avoidTints, getTint } from "@/lib/lab-colors";
 import { isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
@@ -223,6 +223,39 @@ describe("the plan’s own debts", () => {
     expect(effect(cash(), debts)).toEqual(effect(cash()));
     expect(opportunityCost).toBeCloseTo(0);
     expect(monthlyShares).toEqual({ c: -500 });
+  });
+});
+
+describe("the plan’s assets", () => {
+  const cashPile = { value: 20_000, annualRate: 0, isReachable: true };
+  const rrsp = { value: 90_000, annualRate: 0, isReachable: false };
+  const input = { ...base, start: 0, monthly: 0 };
+  const laptop = purchase({ price: 10_000 });
+
+  test("money sitting in cash misses less growth than investments", () => {
+    const at = (patch: object) =>
+      simulate({ ...input, months: 121, annualReturn: 6, ...patch, scenarios: [laptop] });
+    expect(at({ start: 20_000 }).opportunityCost).toBeCloseTo(10_000 * 1.005 ** 120 - 10_000, 4);
+    expect(at({ holdings: [cashPile] }).opportunityCost).toBeCloseTo(0, 6);
+    // Both on hand: cash goes first, and the investments keep growing
+    const both = at({ start: 20_000, holdings: [cashPile] });
+    expect(both.opportunityCost).toBeCloseTo(0, 6);
+    expect(both.baseline[121] - both.values[121]).toBeCloseTo(10_000, 6);
+  });
+
+  test("what's locked in counts as net worth, but can't pay for anything", () => {
+    const stuck = simulate({ ...input, holdings: [rrsp], scenarios: [laptop] });
+    expect(stuck.baseline[0]).toBe(90_000);
+    expect(stuck.shortfall).toEqual({ month: 1, amount: 10_000 });
+    expect(getMoneyBy(3, { ...input, holdings: [rrsp, cashPile] })).toBe(20_000);
+    expect(simulate({ ...input, holdings: [rrsp, cashPile], scenarios: [laptop] }).shortfall).toBeNull();
+  });
+
+  test("RRSP contributions don't pay for anything either", () => {
+    const saving = { ...input, monthly: 1_000, scenarios: [purchase({ price: 3_000, startMonth: "2027-06" })] };
+    expect(simulate(saving).shortfall).toBeNull();
+    expect(simulate({ ...saving, lockedIn: 800 }).shortfall).toEqual({ month: 6, amount: 1_800 });
+    expect(simulate({ ...saving, lockedIn: 800 }).baseline).toEqual(simulate(saving).baseline);
   });
 });
 

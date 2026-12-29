@@ -4,12 +4,14 @@ import { useId, useMemo, useState } from "react";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { EmptyView } from "@/components/dashboard/flow-view";
 import { Money } from "@/components/dashboard/money";
+import { NetWorthBreakdown } from "@/components/dashboard/net-worth-breakdown";
 import { Segmented } from "@/components/dashboard/segmented";
 import { ValueChart } from "@/components/dashboard/value-chart";
 import { Slider } from "@/components/ui/slider";
+import { getNetWorthOutlook, getTotalOwned } from "@/lib/assets";
 import { useBudget } from "@/lib/budget-context";
 import { getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
-import { getDebtProjection, getDebts, getTotalOwed, monthsToDebtFree } from "@/lib/debt";
+import { getDebts, getTotalOwed, monthsToDebtFree } from "@/lib/debt";
 import { parseAmount } from "@/lib/money-input";
 import {
   DEFAULT_ANNUAL_INFLATION,
@@ -32,12 +34,13 @@ const SEARCH_MONTHS = 720;
 /** Where today's plan leads, and what changing it would do. */
 export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
   const { state, updateSettings } = useBudget();
-  const { openDebt } = useDetailDialogs();
+  const { openAsset, openDebt } = useDetailDialogs();
   const [horizon, setHorizon] = useState<Horizon>("10");
   const [scrubbed, setScrubbed] = useState<number | null>(null);
   const [extra, setExtra] = useState(0);
 
-  const start = state.settings.currentNetWorth ?? 0;
+  const start = getTotalOwned(state);
+  const hasAssets = (state.settings.assets?.length ?? 0) > 0;
   const annualReturn = state.settings.annualReturn ?? DEFAULT_ANNUAL_RETURN;
   const annualInflation = state.settings.annualInflation ?? DEFAULT_ANNUAL_INFLATION;
   const keepsUnplanned = state.settings.keepUnplanned !== false;
@@ -47,55 +50,43 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
   const monthly = contribution.total + extra;
 
   const hasDebts = getDebts(state).length > 0;
-  const { owedAt, extraIn } = useMemo(
-    () => getDebtProjection(state, SEARCH_MONTHS, annualInflation),
-    [state, annualInflation],
+  const { netWorth, money, reachable } = useMemo(
+    () => getNetWorthOutlook(state, SEARCH_MONTHS),
+    [state],
   );
-
+  const baseline = useMemo(() => projectNetWorth({ ...netWorth, months }), [netWorth, months]);
   const values = useMemo(
-    () => projectNetWorth({ start, monthly, annualReturn, annualInflation, months, extraIn, owedAt }),
-    [start, monthly, annualReturn, annualInflation, months, extraIn, owedAt],
-  );
-  const baseline = useMemo(
-    () =>
-      projectNetWorth({
-        start,
-        monthly: contribution.total,
-        annualReturn,
-        annualInflation,
-        months,
-        extraIn,
-        owedAt,
-      }),
-    [start, contribution.total, annualReturn, annualInflation, months, extraIn, owedAt],
+    () => projectNetWorth({ ...netWorth, monthly: netWorth.monthly + extra, months }),
+    [netWorth, extra, months],
   );
 
   const index = Math.min(scrubbed ?? months, months);
   const value = values[index];
   let putIn = start + monthly * index;
-  for (let month = 1; month <= index; month += 1) putIn += extraIn(month);
-  const growth = value + owedAt(index) - putIn;
+  for (let month = 1; month <= index; month += 1) putIn += netWorth.extraIn?.(month) ?? 0;
+  const growth = value + (netWorth.owedAt?.(index) ?? 0) - putIn;
   const difference = value - baseline[index];
   const isGrowing = values[months] >= values[0];
 
   const milestones = [
-    { label: "3 months of expenses", detail: "A basic emergency fund", amount: spending * 3 },
-    { label: "$100,000", detail: "Returns start to pull their weight", amount: 100_000 },
-    { label: "A year off", detail: "12 months of expenses", amount: spending * 12 },
-    { label: "$1 million", detail: "In today’s dollars", amount: 1_000_000 },
+    { label: "3 months of expenses", detail: "A basic emergency fund", amount: spending * 3, from: reachable },
+    { label: "$100,000", detail: "Returns start to pull their weight", amount: 100_000, from: money },
+    { label: "A year off", detail: "12 months of expenses", amount: spending * 12, from: reachable },
+    { label: "$1 million", detail: "In today’s dollars", amount: 1_000_000, from: netWorth },
     {
       label: "Work is optional",
       detail: "25× yearly spending, a common rule of thumb",
       amount: spending * 12 * 25,
+      from: money,
     },
   ]
     .filter((milestone) => milestone.amount > 0)
     .sort((a, b) => a.amount - b.amount)
-    .map((milestone) => ({
+    .map(({ from, ...milestone }) => ({
       ...milestone,
       months: monthsToReach(
         milestone.amount,
-        { start, monthly, annualReturn, annualInflation, extraIn, owedAt },
+        { ...from, monthly: from.monthly + extra },
         SEARCH_MONTHS,
       ),
     }));
@@ -118,7 +109,7 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
       total: projectNetWorth({ start: 0, monthly: item.amount, annualReturn, annualInflation, months })[months],
     }));
 
-  if (!hasPlanData(state)) {
+  if (!hasPlanData(state) && !hasAssets) {
     return <EmptyView text="Add some income and spending to see where it leads." />;
   }
 
@@ -173,6 +164,7 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
       </div>
 
       <div className="mt-10 grid grid-cols-[minmax(0,1fr)] gap-px overflow-hidden rounded-2xl border border-border bg-border lg:grid-cols-[repeat(2,minmax(0,1fr))]">
+        {hasAssets && <NetWorthBreakdown />}
         <section className="bg-card p-4 sm:p-6">
           <h2 className="text-base font-semibold">What if you kept more?</h2>
           <div className="mt-4 flex items-baseline justify-between gap-3">
@@ -206,30 +198,48 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
         <section className="bg-card p-4 sm:p-6">
           <h2 className="text-base font-semibold">Assumptions</h2>
           <div className="mt-3 divide-y divide-border text-sm">
-            <Assumption
-              label={hasDebts ? "What you own today" : "Net worth today"}
-              hint={hasDebts ? "Before taking off debts" : undefined}
-              value={start}
-              format={formatMoney}
-              allowNegative
-              onChange={(next, key) => updateSettings({ currentNetWorth: next }, key)}
-            />
-            <div className="flex min-h-12 items-center justify-between gap-4">
-              <div className="text-muted-foreground">Debts today</div>
-              {hasDebts ? (
-                <div className="font-medium tabular-nums">−{formatMoney(getTotalOwed(state))}</div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => openDebt()}
-                  className="h-9 rounded-md font-medium underline decoration-border underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11"
-                >
-                  Add debt
-                </button>
-              )}
-            </div>
+            {!hasAssets && (
+              <>
+                <Assumption
+                  label={hasDebts ? "What you own today" : "Net worth today"}
+                  hint={hasDebts ? "Before taking off debts" : undefined}
+                  value={start}
+                  format={formatMoney}
+                  allowNegative
+                  onChange={(next, key) => updateSettings({ currentNetWorth: next }, key)}
+                />
+                <div className="flex min-h-12 items-center justify-between gap-4">
+                  <div className="text-muted-foreground">Or list what you own</div>
+                  <button
+                    type="button"
+                    onClick={() => openAsset()}
+                    className="h-9 rounded-md font-medium underline decoration-border underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11"
+                  >
+                    Add asset
+                  </button>
+                </div>
+              </>
+            )}
+            {/* With both, the breakdown above has the total */}
+            {!(hasAssets && hasDebts) && (
+              <div className="flex min-h-12 items-center justify-between gap-4">
+                <div className="text-muted-foreground">Debts today</div>
+                {hasDebts ? (
+                  <div className="font-medium tabular-nums">−{formatMoney(getTotalOwed(state))}</div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => openDebt()}
+                    className="h-9 rounded-md font-medium underline decoration-border underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11"
+                  >
+                    Add debt
+                  </button>
+                )}
+              </div>
+            )}
             <Assumption
               label="Yearly return"
+              hint={hasAssets ? "On savings and investments" : undefined}
               value={annualReturn}
               format={(amount) => `${amount}%`}
               onChange={(next, key) => updateSettings({ annualReturn: Math.min(next, MAX_ANNUAL_RATE) }, key)}

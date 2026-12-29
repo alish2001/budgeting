@@ -101,6 +101,27 @@ test("naming a home or a car asks what they need", async ({ page }) => {
   await expect(page.getByRole("button", { name: /edit lake house/i })).toBeFocused();
 });
 
+test("a car turned into a home before its price has left asks for a home’s down payment", async ({ page }) => {
+  await openLab(page);
+  await page.getByRole("button", { name: "Simulate it" }).click();
+  await page.keyboard.type("A truck");
+  await page.keyboard.press("Enter");
+  await expect(flow(page).getByRole("heading", { name: "How much for the truck?" })).toBeVisible();
+  // In the page, so nothing waits for the screens to finish moving
+  await flow(page).evaluate(async (dialog) => {
+    dialog.querySelector<HTMLElement>("[aria-label=Back]")!.click();
+    const name = dialog.querySelector<HTMLInputElement>('[data-step="name"] input')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Lake house");
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve));
+    [...dialog.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Next")!.click();
+  });
+  await expect(flow(page).getByLabel("Amount")).toBeFocused();
+  await page.keyboard.type("500000");
+  await page.keyboard.press("Enter");
+  await expect(flow(page).getByText("$100,000 (20%)")).toBeVisible();
+});
+
 test("try a purchase, finance it, and find it after a reload", async ({ page }) => {
   await openLab(page);
   await page.getByRole("button", { name: "Simulate it" }).click();
@@ -203,6 +224,8 @@ test("edit, switch off, remove and undo a pay cut; the plan stays as it was", as
   await expect(leftOver(page)).toContainText("$2,100");
   await page.keyboard.press("Escape");
   await expect(row).toBeVisible();
+  // The editor eases shut. Opened again before then, there are briefly two.
+  await expect(page.getByRole("group", { name: "Edit Pay cut" })).toHaveCount(0);
 
   await page.getByRole("checkbox", { name: "Include Pay cut" }).uncheck();
   await expect(headline(page)).toHaveText("$3,000");

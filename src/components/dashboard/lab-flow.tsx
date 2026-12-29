@@ -21,6 +21,7 @@ import {
   createBlankScenario,
   describeInLeftover,
   getAnswer,
+  getMoneyBy,
   getStart,
   getWait,
   guessTemplate,
@@ -407,6 +408,9 @@ export function LabFlow({
 
                     {step === "amount" && (
                       <AmountStep
+                        // Going back and on again before this has left would bring back
+                        // the last template's down payment share
+                        key={template}
                         template={template}
                         draft={draft}
                         color={color}
@@ -733,7 +737,7 @@ function WhenStep({
   const setSince = (next: number) => onChange({ ...draft, startMonth: addMonths(thisMonth, next) });
 
   const worth = useMemo(
-    () => simulate({ ...assumptions, owedAt: undefined, months: since, scenarios: [] }).baseline[since],
+    () => getMoneyBy(since, assumptions),
     [assumptions, since],
   );
   const needed = draft.kind === "cash" ? 0 : draft.loan ? draft.loan.downPayment : draft.price;

@@ -31,6 +31,7 @@ import {
   Inbox,
   Signpost,
   Landmark,
+  PiggyBank,
   Receipt,
 } from "lucide-react";
 import type { BudgetLineItem, IncomeItem } from "@/types/budget";
@@ -78,7 +79,7 @@ interface CommandPaletteProps {
 }
 
 export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
-  const { openPay, openDebt, openBank } = useDetailDialogs();
+  const { openPay, openDebt, openAsset, openBank } = useDetailDialogs();
   const [open, setOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [mode, setMode] = useState<PaletteMode>({ type: "default" });
@@ -223,6 +224,10 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           closePalette();
           setTimeout(() => openPay(), 170);
           break;
+        case "add-asset":
+          closePalette();
+          setTimeout(() => openAsset(), 170);
+          break;
         case "add-debt":
           closePalette();
           setTimeout(() => openDebt(), 170);
@@ -284,7 +289,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           break;
       }
     },
-    [theme, setTheme, closePalette, setDesignLanguage, onOpen, openPay, openDebt, openBank, onStartTour, openSamplePlan],
+    [theme, setTheme, closePalette, setDesignLanguage, onOpen, openPay, openDebt, openAsset, openBank, onStartTour, openSamplePlan],
   );
 
   const handleClearConfirm = useCallback(() => {
@@ -555,6 +560,10 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                         <Command.Item value="Add Salary Before Tax" keywords={["pre-tax", "gross", "rrsp", "take-home", "net pay", "canada"]} onSelect={() => handleSelect("add-salary")} className={itemClass}>
                           <Receipt className="size-4" />
                           <span className="flex-1">Add salary before tax…</span>
+                        </Command.Item>
+                        <Command.Item value="Add Asset" keywords={["net worth", "own", "tfsa", "rrsp", "investments", "savings", "house", "car"]} onSelect={() => handleSelect("add-asset")} className={itemClass}>
+                          <PiggyBank className="size-4" />
+                          <span className="flex-1">Add asset…</span>
                         </Command.Item>
                         <Command.Item value="Add Debt" keywords={["loan", "mortgage", "credit card", "owe"]} onSelect={() => handleSelect("add-debt")} className={itemClass}>
                           <Landmark className="size-4" />

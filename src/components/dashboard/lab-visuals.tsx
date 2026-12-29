@@ -273,7 +273,8 @@ export function OpportunityCost({
 }: {
   spent: number;
   missed: number;
-  annualReturn: number;
+  /** Unset when some of it would have sat in cash, which earns less. */
+  annualReturn?: number;
   years: string;
 }) {
   const share = spent / (spent + missed);
@@ -281,7 +282,7 @@ export function OpportunityCost({
   return (
     <details className="group/invest py-3" data-testid="opportunity-cost">
       <summary className="flex h-8 cursor-pointer list-none items-center gap-1 rounded font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11 [&::-webkit-details-marker]:hidden">
-        If you invested it instead
+        {annualReturn === undefined ? "If you kept it instead" : "If you invested it instead"}
         <ChevronDown
           className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-open/invest:rotate-180"
           aria-hidden="true"
@@ -309,8 +310,8 @@ export function OpportunityCost({
       </div>
       <p className="mt-2.5 text-xs text-muted-foreground">
         {formatWholeMoney(spent)} could grow by{" "}
-        <span className="font-medium text-foreground">{formatWholeMoney(missed)}</span> in {years} at{" "}
-        {annualReturn}%, after inflation. Something to weigh for a big decision, not a reason to skip
+        <span className="font-medium text-foreground">{formatWholeMoney(missed)}</span> in {years}
+        {annualReturn === undefined ? " where it is now" : ` at ${annualReturn}%`}, after inflation. Something to weigh for a big decision, not a reason to skip
         what makes life good.
       </p>
     </details>
