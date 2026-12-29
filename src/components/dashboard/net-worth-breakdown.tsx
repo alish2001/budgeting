@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { ChevronDown, Landmark, PiggyBank, type LucideIcon } from "lucide-react";
 import { UNLISTED, useDetailDialogs } from "@/components/dashboard/detail-dialogs";
-import { Reveal } from "@/components/dashboard/ledger-row";
+import { Reveal } from "@/components/dashboard/reveal";
 import { Money } from "@/components/dashboard/money";
 import {
   ASSET_KINDS,
