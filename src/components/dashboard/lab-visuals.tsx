@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, Car, House, Repeat, ShoppingBag, TrendingDown, TrendingUp } from "lucide-react";
 import { Money } from "@/components/dashboard/money";
 import { getCategoryColorByIndex, getGradientEnd, type DesignLanguage } from "@/lib/design-language";
+import { VOICES, type Voice } from "@/lib/lab";
 import { useElementWidth } from "@/lib/use-element-width";
 import { useTweened } from "@/lib/use-tweened";
 import { cn, formatWholeMoney } from "@/lib/utils";
@@ -148,6 +149,7 @@ export function MonthBar({
   leftNow,
   leftThen,
   shares,
+  voice = "you",
 }: {
   income: number;
   spending: number;
@@ -155,6 +157,7 @@ export function MonthBar({
   leftNow: number;
   leftThen: number;
   shares: MonthPart[];
+  voice?: Voice;
 }) {
   const hatchId = useId().replace(/\W/g, "");
   const [ref, width] = useElementWidth<HTMLDivElement>();
@@ -253,7 +256,7 @@ export function MonthBar({
           </li>
         ))}
         {isOver && (
-          <li className="text-negative">Past the line is more than you bring in</li>
+          <li className="text-negative">Past the line is more than {VOICES[voice].bring} in</li>
         )}
       </ul>
     </section>

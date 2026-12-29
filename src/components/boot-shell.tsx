@@ -31,7 +31,7 @@ export function BootShell() {
             />
           </div>
         </div>
-        <div data-boot-in="shared">
+        <div data-boot-in="shared shared-lab">
           <div className="mx-auto flex h-14 max-w-6xl items-center px-4 sm:px-6">
             <Wordmark />
           </div>
@@ -88,7 +88,7 @@ export function BootShell() {
             numbers first.
           </p>
 
-          <div data-boot-in="future">
+          <div data-boot-in="future shared-lab">
             <Block className="h-5 w-48" />
             <Figure className="mt-3 w-[2.6em] text-[clamp(3rem,13vw,6.5rem)]" />
           </div>

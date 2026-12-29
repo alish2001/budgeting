@@ -25,7 +25,8 @@ export const BOOT_SCRIPT = `(() => {
       hasScenarios = plan.scenarios?.length > 0;
       if (hasPlan && plan.name === ${JSON.stringify(SAMPLE_PLAN.name)}) root.dataset.sample = "";
     }
-    if (query.has("budget") || new URLSearchParams(location.hash.slice(1)).has("budget")) boot = "shared";
+    if (new URLSearchParams(location.hash.slice(1)).has("lab")) boot = "shared-lab";
+    else if (query.has("budget") || new URLSearchParams(location.hash.slice(1)).has("budget")) boot = "shared";
     else if (view === "flow") boot = "flow";
     else if (view === "future") boot = hasPlan ? "future" : "bare";
     else if (view === "transactions") boot = "bare";

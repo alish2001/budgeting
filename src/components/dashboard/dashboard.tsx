@@ -201,7 +201,7 @@ export function Dashboard() {
             )}
             {view === "flow" && <FlowView heroRef={heroRef} />}
             {view === "future" && <FutureView heroRef={heroRef} />}
-            {view === "lab" && <LabView heroRef={heroRef} />}
+            {view === "lab" && <LabView heroRef={heroRef} onShare={() => setDialog("share")} />}
           </motion.div>
         </AnimatePresence>
         <footer className="mt-12 flex flex-wrap justify-between gap-x-6 gap-y-1 text-xs text-muted-foreground">

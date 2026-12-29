@@ -11,6 +11,11 @@ export function getStartTint(index: number): number {
   return STARTS[index % STARTS.length];
 }
 
+/** Ones made before colours were kept go by their place in the list. */
+export function tintOf(scenario: { tint?: number }, index: number): number {
+  return scenario.tint ?? getStartTint(index);
+}
+
 /** From -1 to 1, never too close to 0 to notice, and the same for the same text. */
 function sway(text: string): number {
   let hash = 0x811c9dc5;
