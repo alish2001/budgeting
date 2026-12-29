@@ -4,7 +4,7 @@ import { normalizePlan, normalizeScenarios, normalizeSerializedBudget } from "@/
 import { planFromSerialized } from "@/lib/budget-plan";
 import { decodeBudget, encodeBudget } from "@/lib/budget-serialization";
 import {
-  addMonths, createScenario, getAnswer, getMonthsToSave, getWait, fromSemiAnnualRate, getAmortization, guessTemplate, monthsBetween, simulate, summarizeLoan,
+  addMonths, createScenario, getAnswer, buyNow, getMonthsToSave, getSmallestShare, getWait, keepSavingUp, saveUpFor, fromSemiAnnualRate, getAmortization, guessTemplate, monthsBetween, simulate, summarizeLoan,
 } from "@/lib/lab";
 import { avoidTints, getTint } from "@/lib/lab-colors";
 import { isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
@@ -279,17 +279,38 @@ describe("answers", () => {
     expect(getMonthsToSave(1200, 400)).toBe(3);
     expect(getMonthsToSave(1201, 400)).toBe(4);
     expect(getMonthsToSave(1200, 0)).toBeNull();
-    const wait = getWait(purchase({ loan }), 400, input);
-    expect(wait).toMatchObject({ months: 3, scenario: { startMonth: "2027-03", loan: undefined } });
-    expect(wait?.saves).toBeCloseTo(summarizeLoan(purchase(), loan).interest, 6);
-    // Too soon to pay for in full, then nothing left to suggest
-    expect(getWait(purchase(), 400, { ...input, monthly: 400 })?.months).toBe(3);
-    expect(getWait(wait!.scenario, 400, { ...input, monthly: 400 })).toBeNull();
+    expect(getWait(purchase({ loan }), 400, input)).toEqual({ now: purchase({ loan }), shortBy: 0 });
+    // Too soon to pay for in full
+    expect(getWait(purchase(), 400, { ...input, monthly: 400 })?.shortBy).toBeGreaterThan(0);
     expect(getWait(purchase(), 400, base)).toBeNull();
     // Free credit, next month's money, and a lifetime of saving
     expect(getWait(purchase({ loan: { ...loan, annualRate: 0 } }), 400, input)).toBeNull();
     expect(getWait(purchase({ loan }), 5000, input)).toBeNull();
     expect(getWait(purchase({ loan }), 1, input)).toBeNull();
+  });
+
+  test("setting aside less takes longer, and can be undone", () => {
+    const now = purchase({ loan });
+    const saving = saveUpFor(now, 400, base.thisMonth);
+    expect(saving).toMatchObject({ startMonth: "2027-03", loan: undefined, savingUp: { share: 100 } });
+    expect(saveUpFor(now, 400, base.thisMonth, 50).startMonth).toBe("2027-06");
+    expect(buyNow(saving)).toEqual(now);
+    // Both ways stay on offer once it's chosen
+    expect(getWait(saving, 400, input)?.now).toEqual(now);
+    expect(getSmallestShare(1200, 400)).toBe(10);
+    expect(getSmallestShare(24_000, 400)).toBe(50);
+    expect(normalizeScenarios([saving])).toEqual([saving]);
+    expect(normalizeScenarios([{ ...saving, savingUp: { share: 0 } }])?.[0]).not.toHaveProperty("savingUp");
+  });
+
+  test("editing what's being saved for moves the day, or ends the saving", () => {
+    const saving = saveUpFor(purchase({ loan }), 400, base.thisMonth);
+    const edit = (patch: Partial<PurchaseScenario>) =>
+      keepSavingUp(saving, { ...saving, ...patch }, 400, base.thisMonth) as PurchaseScenario;
+    expect(edit({ price: 2400 })).toMatchObject({ startMonth: "2027-06", savingUp: { share: 100 } });
+    expect(edit({ startMonth: "2028-01" }).savingUp).toBeUndefined();
+    expect(edit({ loan }).savingUp).toBeUndefined();
+    expect(edit({ label: "Bed" }).savingUp).toBeDefined();
   });
 
   test("a purchase answers with its cost, and a change with what's left", () => {

@@ -45,6 +45,7 @@ import {
   getStart,
   getWait,
   hasAmount,
+  keepSavingUp,
   simulate,
   summarizeLoan,
   toMonthKey,
@@ -236,7 +237,9 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
 
   const change = (scenario: Scenario) => {
     // Nothing to work out while the amount is being retyped.
-    if (hasAmount(scenario)) saveScenario(scenario, editing?.coalesceKey);
+    if (!hasAmount(scenario)) return;
+    const before = saved.find(({ id }) => id === scenario.id);
+    saveScenario(keepSavingUp(before, scenario, contribution.unplanned, thisMonth), editing?.coalesceKey);
   };
 
   const close = () => {
@@ -430,14 +433,12 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
             <section key={scenario.id}>
               <h3 className="mb-3 font-medium">{nameOf(scenario)}: now or later?</h3>
               <WaysToBuy
-                now={scenario}
-                wait={wait}
-                isWaiting={false}
+                {...wait}
+                scenario={scenario}
                 leftNow={leftNow}
-                shortBy={result.shortfall?.amount ?? 0}
                 thisMonth={thisMonth}
                 color={colorOf(scenario.id)}
-                onChoose={saveScenario}
+                onChoose={(next) => saveScenario(next, `scenario-saving:${scenario.id}`)}
               />
             </section>
           ))}

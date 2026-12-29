@@ -124,7 +124,7 @@ budgeting/
 │   │   ├── projection.ts          # Net worth maths
 │   │   ├── canada-tax.ts, pay.ts  # Yearly tax tables; salary → take-home and RRSP lines
 │   │   ├── loan.ts, debt.ts       # Payoff maths; the plan’s debts
-│   │   ├── lab.ts                 # Lab simulation: scenarios on a timeline, what they cost, when to wait
+│   │   ├── lab.ts                 # Lab simulation: scenarios on a timeline, what they cost, when to wait, how much to set aside
 │   │   ├── lab-colors.ts          # A scenario’s colour, closing in as it’s described
 │   │   ├── plan-summary.ts        # Headline figures and the shareable text
 │   │   ├── flow-layout.ts         # Geometry for the flow diagram

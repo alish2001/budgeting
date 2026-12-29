@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { useReducedMotion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
 import { getTintColor } from "@/components/dashboard/lab-visuals";
 import { Money } from "@/components/dashboard/money";
 import { getBend, SimulationField } from "@/components/dashboard/simulation-field";
+import { SplitFlap } from "@/components/dashboard/split-flap";
 import { getStartTint } from "@/lib/lab-colors";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { addMonths, createScenario, describeInLeftover, simulate, summarizeLoan, type SimulationInput } from "@/lib/lab";
@@ -34,63 +35,15 @@ const IDEAS: Idea[] = [
   { item: "?????" },
 ];
 
-const IDEA_SECONDS = 2.8;
+const IDEA_SECONDS = 3.4;
 
 function getExample({ template, price }: Idea, base: Parameters<typeof createScenario>[1]): Scenario {
   const scenario = createScenario(template ?? "purchase", base);
   return price !== undefined && scenario.kind !== "cash" ? { ...scenario, price } : scenario;
 }
 
-/** The letters of one idea bounce in as the last one's fly off. */
-function Item({ text, color }: { text: string; color: string }) {
-  const reduceMotion = useReducedMotion();
-  if (reduceMotion) return <span style={{ color }}>{text}</span>;
-  return (
-    <AnimatePresence initial={false}>
-      <motion.span
-        key={text}
-        // Its own colour, so the old letters leave in theirs
-        style={{ color }}
-        className="absolute left-0 top-0 whitespace-pre transition-colors duration-500"
-        initial="below"
-        animate="here"
-        exit="above"
-      >
-        {Array.from(text, (letter, index) => (
-          <motion.span
-            key={index}
-            className="inline-block origin-bottom"
-            variants={{
-              below: { y: "0.7em", rotate: index % 2 === 0 ? -14 : 14, scale: 0.4, opacity: 0 },
-              here: {
-                y: "0em",
-                rotate: 0,
-                scale: 1,
-                opacity: 1,
-                transition: {
-                  type: "spring",
-                  stiffness: 460,
-                  damping: 17,
-                  delay: 0.12 + index * 0.035,
-                  opacity: { duration: 0.12, delay: 0.12 + index * 0.035 },
-                },
-              },
-              above: {
-                y: "-0.5em",
-                rotate: index % 2 === 0 ? 10 : -10,
-                scale: 0.7,
-                opacity: 0,
-                transition: { duration: 0.18, ease: "easeIn", delay: index * 0.014 },
-              },
-            }}
-          >
-            {letter}
-          </motion.span>
-        ))}
-      </motion.span>
-    </AnimatePresence>
-  );
-}
+/** Room for the longest idea. */
+const COLUMNS = Math.max(...IDEAS.map(({ item }) => item.length));
 
 /** The first thing in Lab: ideas going by, each already running on your own plan. */
 export function LabStart({
@@ -180,10 +133,15 @@ export function LabStart({
           <span aria-hidden="true">
             What if I <br className="md:hidden" />
             bought
-            <span className="relative block h-[1.15em]">
-              <Item text={item} color={color} />
-            </span>
           </span>
+          <SplitFlap
+            text={item}
+            columns={COLUMNS}
+            isRestless={isMystery && !isPaused}
+            // As wide as a phone, and in step with the words above on anything wider
+            className="mt-[0.2em] text-[min(calc((100vw-2rem)/8.25),11svh)] transition-colors duration-500 md:text-[min(8.4vw,13svh,6.75rem)]"
+            style={{ color }}
+          />
         </h2>
         <button
           type="button"

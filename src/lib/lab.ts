@@ -305,12 +305,56 @@ export function describeInLeftover(amount: number, left: number): string {
 /** Longer than this and saving up first isn't much of a suggestion. */
 const LONGEST_WAIT = 60;
 
+/** Setting aside less can take longer, up to this. */
+const LONGEST_SAVING = 120;
+
 export interface Wait {
-  months: number;
-  /** The same purchase, paid in full once the money is there. */
-  scenario: PurchaseScenario;
-  /** Interest it avoids. */
-  saves: number;
+  /** The purchase without waiting. */
+  now: PurchaseScenario;
+  /** What's missing if it's paid in full now. */
+  shortBy: number;
+}
+
+/** The smallest share of what's left over worth offering, in percent. */
+export function getSmallestShare(price: number, left: number): number {
+  return Math.min(100, Math.max(10, Math.ceil(((price / left / LONGEST_SAVING) * 100) / 5 - 1e-9) * 5));
+}
+
+/** The same purchase, paid in full once enough of the money left over is set aside. */
+export function saveUpFor(
+  now: PurchaseScenario,
+  left: number,
+  thisMonth: string,
+  share = 100,
+): PurchaseScenario {
+  const months = getMonthsToSave(now.price, (left * share) / 100) ?? 1;
+  const { startMonth, loan } = now;
+  return {
+    ...now,
+    loan: undefined,
+    startMonth: addMonths(thisMonth, months),
+    savingUp: { share, otherwise: { startMonth, ...(loan && { loan }) } },
+  };
+}
+
+/** Undoes `saveUpFor`. */
+export function buyNow({ savingUp, ...scenario }: PurchaseScenario): PurchaseScenario {
+  return savingUp
+    ? { ...scenario, loan: savingUp.otherwise.loan, startMonth: savingUp.otherwise.startMonth }
+    : scenario;
+}
+
+/** A new price moves the day it's saved up for. A new day or a loan ends the saving. */
+export function keepSavingUp(
+  before: Scenario | undefined,
+  after: Scenario,
+  left: number,
+  thisMonth: string,
+): Scenario {
+  if (after.kind === "cash" || !after.savingUp || !before || before.kind === "cash") return after;
+  if (after.loan || after.startMonth !== before.startMonth) return { ...after, savingUp: undefined };
+  if (after.price === before.price || left <= 0) return after;
+  return saveUpFor(buyNow(after), left, thisMonth, after.savingUp.share);
 }
 
 /**
@@ -324,18 +368,13 @@ export function getWait(
 ): Wait | null {
   if (scenario.kind !== "purchase") return null;
   const months = getMonthsToSave(scenario.price, left);
-  if (months === null || months > LONGEST_WAIT) return null;
-  if (months <= getStart(scenario, input.thisMonth)) return null;
-  const { interest } = getCost(scenario);
-  const isWorthIt = scenario.loan
-    ? interest > 0.5
-    : simulate({ ...input, scenarios: [scenario] }).shortfall !== null;
-  if (!isWorthIt) return null;
-  return {
-    months,
-    saves: interest,
-    scenario: { ...scenario, loan: undefined, startMonth: addMonths(input.thisMonth, months) },
-  };
+  if (months === null) return null;
+  const now = buyNow(scenario);
+  const shortBy = now.loan ? 0 : (simulate({ ...input, scenarios: [now] }).shortfall?.amount ?? 0);
+  // Once chosen, both stay on offer
+  if (scenario.savingUp) return { now, shortBy };
+  if (months > LONGEST_WAIT || months <= getStart(now, input.thisMonth)) return null;
+  return (now.loan ? getCost(now).interest > 0.5 : shortBy > 0) ? { now, shortBy } : null;
 }
 
 /** The one figure that matters most about what is switched on. */
@@ -357,13 +396,20 @@ export function getAnswer(scenarios: Scenario[], left: number, monthlyChange: nu
   const total = bought.reduce((sum, cost) => sum + cost.total, 0) - Math.min(0, once);
   if (total > 0) {
     const interest = bought.reduce((sum, cost) => sum + cost.interest, 0);
+    const avoided = active.reduce(
+      (sum, scenario) =>
+        scenario.kind !== "cash" && scenario.savingUp ? sum + getCost(buyNow(scenario)).interest : sum,
+      0,
+    );
     return {
       label: "Total cost",
       amount: total,
       detail:
         interest > 0.5
           ? `${formatWholeMoney(interest)} more than buying outright`
-          : describeInLeftover(total, left) || "Nothing added for interest",
+          : avoided > 0.5
+            ? `${formatWholeMoney(avoided)} less than financing it`
+            : describeInLeftover(total, left) || "Nothing added for interest",
       isShort: false,
     };
   }

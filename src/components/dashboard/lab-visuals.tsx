@@ -193,10 +193,12 @@ export function MonthBar({
           {isOver ? "Short each month" : "Left over each month"}
         </h2>
         <p className="text-sm tabular-nums">
-          <span className="text-muted-foreground">
-            {formatWholeMoney(leftNow)} <span aria-hidden="true">→</span>
-            <span className="sr-only">becomes</span>{" "}
-          </span>
+          {Math.abs(leftThen - leftNow) > 0.5 && (
+            <span className="text-muted-foreground">
+              {formatWholeMoney(leftNow)} <span aria-hidden="true">→</span>
+              <span className="sr-only">becomes</span>{" "}
+            </span>
+          )}
           <Money
             whole
             value={leftThen}

@@ -137,10 +137,22 @@ test("financing is weighed against saving up for it", async ({ page }) => {
   await expect(flow(page).getByText("$440 more than buying outright")).toBeVisible();
   await expect(flow(page).getByRole("radio", { name: /finance it.*\$8,440.*\$2,297 left over/i })).toBeChecked();
   await flow(page).getByRole("radio", { name: /save up for 3 months.*\$8,000/i }).click();
-  await expect(flow(page).getByText("About 3 months of what you have left over")).toBeVisible();
+  await expect(flow(page).getByText("$440 less than financing it")).toBeVisible();
+  // Setting aside less keeps some of it for you, and takes longer
+  const share = page.getByRole("slider", { name: /leftover money/i });
+  await share.focus();
+  for (let press = 0; press < 10; press++) await page.keyboard.press("ArrowLeft");
+  await expect(flow(page).getByRole("radio", { name: /save up for 6 months/i })).toBeChecked();
+  await expect(flow(page).getByText("$1,500 still yours")).toBeVisible();
   await flow(page).getByRole("button", { name: "Save to Lab" }).click();
   await expect(headline(page)).toHaveText("$8,000");
   await expect(page.getByText(/behind/i)).toHaveCount(0);
+  // Still a choice after it's saved
+  await expect(page.getByRole("radio", { name: /save up for 6 months/i })).toBeChecked();
+  await page.getByRole("radio", { name: /finance it/i }).click();
+  await expect(headline(page)).toHaveText("$8,440");
+  await page.getByRole("radio", { name: /save up for 6 months/i }).click();
+  await expect(headline(page)).toHaveText("$8,000");
 });
 
 test("opportunity cost shows what the money could have earned", async ({ page }) => {

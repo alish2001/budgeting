@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { widthInEms } from "@/components/dashboard/lab-flow-inputs";
 import { EASE_OUT } from "@/components/dashboard/lab-visuals";
-import { addMonths, DEFAULT_LOAN, describeInLeftover, getMonthsToSave, summarizeLoan } from "@/lib/lab";
+import { DEFAULT_LOAN, describeInLeftover, getMonthsToSave, saveUpFor, summarizeLoan } from "@/lib/lab";
 import { cn, formatWholeMoney } from "@/lib/utils";
 import type { PurchaseScenario, ScenarioLoan } from "@/types/budget";
 
@@ -48,8 +48,8 @@ export function PayPaths({
       downPayment: initialLoan ? Math.round(draft.price / 7) : 0,
     };
     const { payment, interest } = summarizeLoan(draft, loan);
-    const inFull = { ...draft, loan: undefined };
-    const financed = { ...draft, loan };
+    const inFull = { ...draft, loan: undefined, savingUp: undefined };
+    const financed = { ...draft, loan, savingUp: undefined };
     return [
       {
         title: "Pay in full",
@@ -195,7 +195,8 @@ export function PayPaths({
           type="button"
           disabled={chosen !== null}
           onClick={() =>
-            onChoose({ ...draft, loan: undefined, startMonth: addMonths(thisMonth, waitMonths) })
+            // Next to financing it, which the result can switch to
+            onChoose(saveUpFor(paths[1].scenario, leftNow, thisMonth))
           }
           className="min-h-14 w-full max-w-md shrink-0 touch-manipulation rounded-full px-5 py-2 text-sm font-medium outline-none transition-transform duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring sm:text-base"
           style={{ background: `color-mix(in oklab, ${color} 16%, var(--card))` }}

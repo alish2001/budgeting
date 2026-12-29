@@ -17,6 +17,7 @@ import { getBend, NO_BEND, SimulationField } from "@/components/dashboard/simula
 import { ValueChart } from "@/components/dashboard/value-chart";
 import {
   addMonths,
+  buyNow,
   createBlankScenario,
   describeInLeftover,
   getAnswer,
@@ -44,6 +45,8 @@ function getSteps(asked: ScenarioTemplate, template: ScenarioTemplate, draft: Sc
   switch (template) {
     case "purchase":
     case "car":
+      // Saving up says when by itself
+      if (draft.kind !== "cash" && draft.savingUp) return [...name, "amount", "pay", "result"];
       return [...name, "amount", "pay", ...loan, "when", "result"];
     case "home":
       return [...name, "amount", "loan", "living", "when", "result"];
@@ -58,7 +61,9 @@ function getAmount(scenario: Scenario): number {
 }
 
 /** What has been said about it so far. Suggestions left alone say nothing. */
-function describeForTint(draft: Scenario, initial: Scenario): Description {
+function describeForTint(said: Scenario, initial: Scenario): Description {
+  // Weighing up how to pay doesn't change what it is
+  const draft = said.kind === "cash" ? said : buyNow(said);
   const details: string[] = [];
   if (draft.kind !== "cash" && initial.kind !== "cash") {
     const { loan } = draft;
@@ -594,9 +599,11 @@ function AmountStep({
   );
 }
 
-/** Figure above controls, or beside them on a phone held sideways. */
+/** Figure above controls, or beside them on a short window or a phone held sideways. */
 const SPLIT =
-  "flex w-full flex-1 flex-col items-center gap-4 [@media(max-height:30rem)]:flex-row [@media(max-height:30rem)]:gap-8";
+  "flex w-full flex-1 flex-col items-center gap-4 [@media(max-height:30rem)]:flex-row [@media(max-height:30rem)]:gap-8 [@media(min-width:64rem)_and_(max-height:46rem)]:flex-row [@media(min-width:64rem)_and_(max-height:46rem)]:gap-12";
+const SPLIT_CONTROLS =
+  "w-full max-w-2xl shrink-0 [@media(max-height:30rem)]:min-w-0 [@media(max-height:30rem)]:shrink [@media(min-width:64rem)_and_(max-height:46rem)]:max-w-xl";
 
 function LoanStep({
   draft,
@@ -622,7 +629,7 @@ function LoanStep({
           a month, with {formatWholeMoney(interest)} of interest in all
         </p>
       </div>
-      <div className="w-full max-w-2xl shrink-0 [@media(max-height:30rem)]:min-w-0 [@media(max-height:30rem)]:shrink space-y-3 text-base sm:text-lg">
+      <div className={cn(SPLIT_CONTROLS, "space-y-3 text-base sm:text-lg")}>
         <Dial
           label="Down payment"
           shown={`${formatWholeMoney(loan.downPayment)} (${formatPercent((loan.downPayment / price) * 100)})`}
@@ -676,7 +683,7 @@ function LivingStep({
           {change >= 0 ? "more" : "less"} a month than you pay now
         </p>
       </div>
-      <div className="w-full max-w-2xl shrink-0 [@media(max-height:30rem)]:min-w-0 [@media(max-height:30rem)]:shrink space-y-4 text-base sm:text-lg">
+      <div className={cn(SPLIT_CONTROLS, "space-y-4 text-base sm:text-lg")}>
         <Dial
           label="Rent you’d stop paying"
           shown={formatWholeMoney(saved)}
@@ -790,13 +797,7 @@ function ResultStep({
 
   const { months, thisMonth } = assumptions;
   const result = useMemo(() => simulate({ ...assumptions, scenarios: [draft] }), [assumptions, draft]);
-  // As it was on arrival, so both ways stay on offer after switching
-  const [offer] = useState(() => {
-    const wait = getWait(draft, leftNow, assumptions);
-    return wait && draft.kind !== "cash"
-      ? { now: draft, wait, shortBy: result.shortfall?.amount ?? 0 }
-      : null;
-  });
+  const offer = getWait(draft, leftNow, assumptions);
   const answer = getAnswer([draft], leftNow, result.monthlyChange);
   const values = isShown ? result.values : result.baseline;
   const leftThen = leftNow + result.monthlyChange;
@@ -807,7 +808,7 @@ function ResultStep({
     );
 
   return (
-    <>
+    <div className={cn(offer ? SPLIT : "contents")}>
       <div className="flex w-full flex-1 flex-col items-center justify-center">
         <p className="text-base text-muted-foreground sm:text-xl">{answer.label}</p>
         <div className={cn("mt-3", answer.isShort && "text-negative")}>
@@ -822,11 +823,11 @@ function ResultStep({
           {answer.detail}
         </motion.p>
       </div>
-      {offer ? (
-        <div className="w-full max-w-2xl shrink-0">
+      {offer && draft.kind !== "cash" ? (
+        <div className={SPLIT_CONTROLS}>
           <WaysToBuy
             {...offer}
-            isWaiting={draft.kind === "purchase" && !draft.loan && draft.startMonth === offer.wait.scenario.startMonth}
+            scenario={draft}
             leftNow={leftNow}
             thisMonth={thisMonth}
             color={color}
@@ -865,7 +866,7 @@ function ResultStep({
         {draft.kind === "cash" && draft.repeats === "monthly" && <Fact label="A year" value={Math.abs(draft.amount) * 12} />}
       </dl>
       )}
-    </>
+    </div>
   );
 }
 

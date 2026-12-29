@@ -166,6 +166,15 @@ export interface PurchaseScenario extends ScenarioBase {
   monthlyCosts?: number;
   /** What it saves a month, such as rent you stop paying. */
   monthlySavings?: number;
+  /** Set when it's bought with money left over each month, once there's enough. */
+  savingUp?: SavingUp;
+}
+
+export interface SavingUp {
+  /** Percent of what's left over that goes toward it. */
+  share: number;
+  /** How it would be bought without waiting. */
+  otherwise: { startMonth: string; loan?: ScenarioLoan };
 }
 
 export interface ScenarioLoan {
