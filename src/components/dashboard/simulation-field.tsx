@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useReducedMotion } from "framer-motion";
+import { createLightLook, createWallLook, getLook } from "@/components/dashboard/field-looks";
 
 const STRANDS = 22;
 /** Of the height: how far the furthest what-if can bend away. */
@@ -35,6 +36,19 @@ function toRgb(hex: string): Rgb {
   const value = parseInt(hex.slice(1), 16);
   return [value >> 16, (value >> 8) & 255, value & 255];
 }
+
+/** Whatever the theme's notation, as the canvas would paint it. */
+function toRgbFromCss(color: string): Rgb {
+  const context = (inkContext ??= document.createElement("canvas").getContext("2d", { willReadFrequently: true })!);
+  if (inkCache.has(color)) return inkCache.get(color)!;
+  context.fillStyle = color;
+  context.fillRect(0, 0, 1, 1);
+  const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+  inkCache.set(color, [red, green, blue]);
+  return [red, green, blue];
+}
+let inkContext: CanvasRenderingContext2D | null = null;
+const inkCache = new Map<string, Rgb>();
 
 /** The plan and the what-if as a stream of possible paths, bending apart. */
 export function SimulationField({
@@ -95,7 +109,20 @@ export function SimulationField({
       }
     };
 
+    const look = getLook();
+    const drawLook = look === "light" ? createLightLook() : look === "wall" ? createWallLook() : null;
     const draw = (time: number) => {
+      if (drawLook) {
+        const ink = toRgbFromCss(getComputedStyle(canvas).color);
+        return drawLook({
+          context, width, height, time, ink,
+          rgb: now.rgb,
+          certainty: now.certainty,
+          isDark: ink[0] > 128,
+          isStill: Boolean(reduceMotion),
+          pathAt: (x, blend) => pathAt(x, blend, time),
+        });
+      }
       const color = `rgb(${now.rgb.map(Math.round).join(" ")})`;
       const ink = getComputedStyle(canvas).color;
       context.clearRect(0, 0, width, height);

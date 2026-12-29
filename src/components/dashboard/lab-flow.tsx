@@ -13,6 +13,7 @@ import type { Suggestion } from "@/components/dashboard/lab-start";
 import { Money } from "@/components/dashboard/money";
 import { lengthOptions } from "@/components/dashboard/scenario-editor";
 import { Segmented } from "@/components/dashboard/segmented";
+import { getLook } from "@/components/dashboard/field-looks";
 import { getBend, NO_BEND, SimulationField } from "@/components/dashboard/simulation-field";
 import { ValueChart } from "@/components/dashboard/value-chart";
 import {
@@ -318,12 +319,12 @@ export function LabFlow({
               animate={{ opacity: isLeaving ? 0 : 1 }}
               transition={{ duration: 0.14 }}
             >
-              <Glow certainty={certainty} />
+              {getLook() === "now" && <Glow certainty={certainty} />}
               <motion.div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-y-0 left-1/2 w-screen -translate-x-1/2"
                 initial={false}
-                animate={FIELD[step]}
+                animate={step === "result" && getLook() !== "now" ? { opacity: 0.3, y: "-32%" } : FIELD[step]}
                 transition={{ duration: 0.6, ease: EASE_OUT }}
               >
                 <SimulationField bend={bend} color={accent} certainty={certainty} className="size-full" />
