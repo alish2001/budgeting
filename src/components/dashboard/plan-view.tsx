@@ -9,6 +9,7 @@ import { SpendingSoFar } from "@/components/dashboard/transactions-view";
 import { Button } from "@/components/ui/button";
 import { useBudget } from "@/lib/budget-context";
 import { areTargetsShown, hasPlanData } from "@/lib/budget-plan";
+import { setCollapsed } from "@/lib/collapsed-sections";
 
 interface PlanViewProps {
   heroRef: React.Ref<HTMLDivElement>;
@@ -22,6 +23,7 @@ export function PlanView({ heroRef, onEditTargets, onStartTour }: PlanViewProps)
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const goToCategory = (id: string) => {
+    setCollapsed([id], false);
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     document
       .getElementById(`category-${id}`)

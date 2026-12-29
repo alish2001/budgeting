@@ -1,14 +1,13 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { AnimatePresence } from "framer-motion";
+import { SortableContext, rectSortingStrategy } from "@dnd-kit/sortable";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import {
   ArrowLeft,
   ArrowRight,
   Check,
-  ChevronDown,
   CornerDownRight,
   GripVertical,
   MoreHorizontal,
@@ -25,8 +24,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { LedgerRow, Reveal } from "@/components/dashboard/ledger-row";
+import { LedgerRow } from "@/components/dashboard/ledger-row";
+import { Reveal } from "@/components/dashboard/reveal";
 import { Money } from "@/components/dashboard/money";
+import {
+  ROWS_CLASS,
+  SECTION_CLASS,
+  SectionToggle,
+  ShareRule,
+  toggleFromHeader,
+} from "@/components/dashboard/plan-section";
 import { QuickEntry } from "@/components/dashboard/quick-entry";
 import type { BudgetCategory } from "@/types/budget";
 import { useBudget } from "@/lib/budget-context";
@@ -34,11 +41,11 @@ import {
   getChildCategories,
   getDescendantCategoryIds,
   getItemsForCategory,
-  getTotalForCategory,
   areTargetsShown,
   hasChildTargetOverflow,
   isSavingsCategory,
 } from "@/lib/budget-plan";
+import { setCollapsed, useCollapsedSections } from "@/lib/collapsed-sections";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { getGradientEnd, resolveCategoryColor } from "@/lib/design-language";
 import { loadLater } from "@/lib/load-later";
@@ -137,7 +144,8 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
   const period = usePeriod();
   const [mode, setMode] = useState<"idle" | "rename" | "target" | "subcategory">("idle");
   const openedFieldRef = useRef(false);
-  const [isExpanded, setIsExpanded] = useState(true);
+  const isExpanded = !useCollapsedSections().includes(category.id);
+  const toggle = () => setCollapsed([category.id], isExpanded);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
 
   const isNested = depth > 0;
@@ -147,8 +155,8 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
   const items = getItemsForCategory(state, category.id);
   const children = getChildCategories(state, category.id);
   const total = getSubtreeTotalForCategory(category.id);
-  const directTotal = getTotalForCategory(state, category.id);
-  const largest = Math.max(...items.map((item) => item.amount), 1);
+  // Folded, a section still says what's in it.
+  const contents = [...items.map((item) => item.label), ...children.map((child) => child.name)].join(", ");
   const income = getTotalIncome();
   const share = income > 0 ? (total / income) * 100 : 0;
   const showsTargets = areTargetsShown(state);
@@ -188,14 +196,36 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
           }`;
 
   const body = (
-    <div className={cn(isNested ? "pb-1 pl-3" : "flex flex-1 flex-col")}>
-      {children.length > 0 && (
-        <div className="space-y-1 pb-1">
-          {children.map((child) => (
-            <CategorySection key={child.id} category={child} depth={depth + 1} />
-          ))}
-        </div>
-      )}
+    <div className={cn(depth > 1 && "ml-2.5 border-l border-border pl-1.5")}>
+      <div className={ROWS_CLASS}>
+        <SortableContext items={items.map((item) => item.id)} strategy={rectSortingStrategy}>
+          <AnimatePresence initial={false}>
+            {items.map((item) => (
+              <Reveal key={item.id}>
+                <LedgerRow item={item} color={color} weight={total > 0 ? item.amount / total : 0} />
+              </Reveal>
+            ))}
+          </AnimatePresence>
+        </SortableContext>
+
+        <QuickEntry
+          isRow
+          label={`Add to ${category.name}`}
+          data-tour="expense"
+          className="py-0.5"
+          placeholder={
+            items.length === 0 && children.length === 0
+              ? exampleFor(category.name)
+              : "Add…"
+          }
+          onAdd={(label, amount) => addBudgetItem(category.id, label, amount)}
+        />
+      </div>
+
+      {/* After the direct items, so it’s plain which heading each row is under. */}
+      {children.map((child) => (
+        <CategorySection key={child.id} category={child} depth={depth + 1} />
+      ))}
 
       {mode === "subcategory" && (
         <div className="flex items-center gap-2 px-2.5 py-1">
@@ -204,34 +234,12 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
             label="New subcategory name"
             initialValue=""
             placeholder="Subcategory name…"
-            className="flex-1"
+            className="w-full max-w-64"
             onCommit={(name) => addCategory(name, { parentCategoryId: category.id })}
             onClose={() => setMode("idle")}
           />
         </div>
       )}
-
-      <SortableContext items={items.map((item) => item.id)} strategy={verticalListSortingStrategy}>
-        <AnimatePresence initial={false}>
-          {items.map((item) => (
-            <Reveal key={item.id}>
-              <LedgerRow item={item} color={color} weight={item.amount / largest} />
-            </Reveal>
-          ))}
-        </AnimatePresence>
-      </SortableContext>
-
-      <QuickEntry
-        isRow
-        label={`Add to ${category.name}`}
-        data-tour="expense"
-        placeholder={
-          items.length === 0 && children.length === 0
-            ? exampleFor(category.name)
-            : "Add…"
-        }
-        onAdd={(label, amount) => addBudgetItem(category.id, label, amount)}
-      />
     </div>
   );
 
@@ -250,70 +258,47 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
       aria-label={category.name}
       style={{
         opacity: isDragging ? 0.35 : 1,
-        boxShadow:
-          isOver || isHighlighted ? `inset 0 0 0 2px ${color}` : "inset 0 0 0 2px transparent",
+        boxShadow: `inset 0 0 0 2px ${isOver ? color : "transparent"}`,
+        backgroundColor: isHighlighted ? `color-mix(in oklab, ${color} 7%, transparent)` : undefined,
       }}
       className={cn(
-        "relative transition-[box-shadow,opacity] duration-150",
-        isNested ? "rounded-xl bg-muted/40" : "flex h-full scroll-mt-20 flex-col bg-card p-4 sm:p-6",
+        SECTION_CLASS,
+        isNested && "pt-2",
+        "relative scroll-mt-20 transition-[box-shadow,background-color,opacity] duration-150",
       )}
     >
-      <header className={cn("group/head relative", isNested ? "px-2.5 py-1.5" : "pb-4")}>
+      <header
+        className="group/head relative cursor-pointer px-2.5"
+        onClick={(event) => toggleFromHeader(event, toggle)}
+      >
         <button
           type="button"
           aria-label={`Drag ${category.name} ${kindLabel}`}
-          className={cn(
-            "absolute flex w-5 cursor-grab touch-none items-center justify-center rounded text-muted-foreground opacity-0 outline-none transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover/head:opacity-100 active:cursor-grabbing pointer-coarse:hidden",
-            isNested ? "-left-3 top-2 h-7" : "-left-5 top-0 h-8",
-          )}
+          className="absolute -left-3 top-2 flex h-7 w-5 cursor-grab touch-none items-center justify-center rounded text-muted-foreground opacity-0 outline-none transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover/head:opacity-100 active:cursor-grabbing pointer-coarse:hidden"
           {...attributes}
           {...listeners}
         >
           <GripVertical className="size-3.5" />
         </button>
 
-        <div className="flex items-center gap-2">
-          {isNested ? (
-            <button
-              type="button"
-              onClick={() => setIsExpanded((current) => !current)}
-              aria-expanded={isExpanded}
-              aria-label={`${isExpanded ? "Collapse" : "Expand"} ${category.name}`}
-              className="-ml-1 flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-10"
-            >
-              <ChevronDown className={cn("size-4 transition-transform duration-200", !isExpanded && "-rotate-90")} />
-            </button>
-          ) : (
-            <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden="true" />
+        <div className="flex min-h-11 items-center gap-1">
+          {!isNested && (
+            <span className="mr-1.5 size-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden="true" />
           )}
 
-          <div className="min-w-0 flex-1">
-            {mode === "rename" ? (
-              <InlineField
-                label="Category name"
-                initialValue={category.name}
-                className="w-full max-w-56"
-                onCommit={(name) => renameCategory(category.id, name)}
-                onClose={() => setMode("idle")}
-              />
-            ) : (
-              <h2 className={cn("min-w-0 font-semibold", isNested ? "text-sm" : "text-base")}>
-                <button
-                  type="button"
-                  onClick={() => setMode("rename")}
-                  aria-label={`Rename ${category.name}`}
-                  className="max-w-full truncate rounded outline-none hover:underline hover:decoration-dotted hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {category.name}
-                </button>
-              </h2>
-            )}
-          </div>
-
-          <Money
-            value={total * multiplier}
-            className={cn("shrink-0 font-semibold tabular-nums", isNested ? "text-sm" : "text-xl tracking-tight")}
-          />
+          {mode === "rename" ? (
+            <InlineField
+              label="Category name"
+              initialValue={category.name}
+              className="w-full max-w-56"
+              onCommit={(name) => renameCategory(category.id, name)}
+              onClose={() => setMode("idle")}
+            />
+          ) : (
+            <h2 className={cn("min-w-0 font-semibold", isNested ? "text-sm" : "text-lg tracking-tight")}>
+              <SectionToggle name={category.name} isExpanded={isExpanded} onToggle={toggle} />
+            </h2>
+          )}
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -321,13 +306,13 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
                 size="icon-sm"
                 variant="ghost"
                 aria-label={`${category.name} options`}
-                className="-mr-2 text-muted-foreground pointer-coarse:size-11"
+                className="text-muted-foreground pointer-coarse:size-11"
               >
                 <MoreHorizontal />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent
-              align="end"
+              align="start"
               // Let the field that a menu item opened keep the focus, even when
               // it was filled in before the menu finished closing.
               onCloseAutoFocus={(event) => {
@@ -343,7 +328,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
               </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={() => {
-                  setIsExpanded(true);
+                  setCollapsed([category.id], false);
                   openField("subcategory");
                 }}
               >
@@ -374,20 +359,32 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+
+          <span className="ml-auto flex shrink-0 items-baseline gap-3 pl-2 tabular-nums">
+            {!isNested && !showsTargets && mode !== "target" && income > 0 && (
+              <span className="text-xs text-muted-foreground">
+                {formatPercent(share)}
+                <span className="max-sm:sr-only"> of income</span>
+              </span>
+            )}
+            <Money
+              value={total * multiplier}
+              className={cn("font-semibold", isNested ? "text-sm" : "text-lg tracking-tight")}
+            />
+          </span>
         </div>
 
-        {((isNested ? target > 0 : showsTargets || income > 0) || mode === "target") && (
+        {((isNested ? target > 0 : showsTargets) || mode === "target") && (
           <div
             className={cn(
-              "flex min-h-6 items-center justify-between gap-3 text-xs text-muted-foreground",
-              isNested ? "pl-7" : "pl-[1.125rem]",
+              "flex min-h-6 items-center pb-1.5 justify-between gap-3 text-xs text-muted-foreground",
+              !isNested && "pl-5",
             )}
           >
             <span className="flex items-center gap-1.5 whitespace-nowrap">
               {income > 0 && (
                 <span className="tabular-nums">
                   {formatPercent(share)}
-                  {!showsTargets && mode !== "target" && " of income"}
                 </span>
               )}
               {income > 0 && (showsTargets || mode === "target") && <span aria-hidden="true">/</span>}
@@ -428,33 +425,33 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
         )}
 
         {showsTargets && hasChildTargetOverflow(state, category.id) && (
-          <p className={cn("text-xs text-negative", isNested ? "pl-7" : "pl-[1.125rem]")}>
+          <p className={cn("pb-1.5 text-xs text-negative", !isNested && "pl-5")}>
             Subcategory targets add up to more than {category.targetPercentage}%.
           </p>
         )}
-        {total > directTotal && !isNested && (
-          <p className="pl-[1.125rem] text-xs text-muted-foreground">
-            Direct: {formatMoney(directTotal)} · Subcategories: {formatMoney(total - directTotal)}
-          </p>
-        )}
 
-        {!isNested && (
-          <div className="relative mt-2.5 h-1 rounded-full bg-muted" aria-hidden="true">
-            <div className="absolute inset-0 overflow-hidden rounded-full">
-              <motion.div
-                className="h-full w-full rounded-full"
-                style={{
-                  background: `linear-gradient(90deg, ${color}, ${getGradientEnd(color)})`,
-                  originX: 0,
-                }}
-                initial={{ scaleX: 0 }}
-                animate={{ scaleX: Math.min(share, 100) / 100 }}
-                transition={{ type: "spring", stiffness: 260, damping: 32 }}
-              />
-            </div>
+        <AnimatePresence initial={false}>
+          {!isExpanded && contents && (
+            <Reveal key="contents">
+              <p className={cn("truncate pb-2 text-xs text-muted-foreground", !isNested && "pl-5")}>
+                {contents}
+              </p>
+            </Reveal>
+          )}
+        </AnimatePresence>
+
+        {isNested ? (
+          <span aria-hidden="true" className="block h-px bg-border" />
+        ) : (
+          <div className="relative">
+            <ShareRule
+              share={share / 100}
+              color={`linear-gradient(90deg, ${color}, ${getGradientEnd(color)})`}
+            />
             {target > 0 && (
               <div
-                className="absolute -inset-y-1 w-0.5 rounded-full bg-foreground"
+                aria-hidden="true"
+                className="absolute -top-1 h-2 w-0.5 rounded-full bg-foreground"
                 style={{ left: `calc(${Math.min(target, 100)}% - 1px)` }}
               />
             )}
@@ -462,11 +459,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
         )}
       </header>
 
-      {isNested ? (
-        <AnimatePresence initial={false}>{isExpanded && <Reveal key="body">{body}</Reveal>}</AnimatePresence>
-      ) : (
-        body
-      )}
+      <AnimatePresence initial={false}>{isExpanded && <Reveal key="body">{body}</Reveal>}</AnimatePresence>
 
       <DeleteCategoryDialog
         open={isConfirmingDelete}

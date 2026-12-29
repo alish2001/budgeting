@@ -1,11 +1,13 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion";
+import { AnimatePresence, useIsPresent } from "framer-motion";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { GripVertical, Trash2 } from "lucide-react";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
+import { ShareRule } from "@/components/dashboard/plan-section";
+import { Reveal } from "@/components/dashboard/reveal";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import type { FromPay, PayDetails } from "@/types/budget";
@@ -28,31 +30,10 @@ interface EditingState {
 const EditingContext = createContext<EditingState | null>(null);
 export const EditingProvider = EditingContext.Provider;
 
-function useEditing(): EditingState {
+export function useEditing(): EditingState {
   const context = useContext(EditingContext);
   if (!context) throw new Error("Ledger rows must be inside an EditingProvider");
   return context;
-}
-
-const EASE = [0.22, 1, 0.36, 1] as const;
-
-/**
- * Opens and closes height so neighbours are pushed along smoothly. This is a
- * layout animation on purpose: transforms would leave the panel edge jumping.
- */
-export function Reveal({ children, className }: { children: React.ReactNode; className?: string }) {
-  const reduceMotion = useReducedMotion();
-  return (
-    <motion.div
-      initial={{ height: 0, opacity: 0, overflow: "hidden" }}
-      animate={{ height: "auto", opacity: 1, transitionEnd: { overflow: "visible" } }}
-      exit={{ height: 0, opacity: 0, overflow: "hidden" }}
-      transition={{ duration: reduceMotion ? 0 : 0.22, ease: EASE }}
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -72,7 +53,7 @@ export interface LedgerItem {
 interface LedgerRowProps {
   item: LedgerItem;
   color: string;
-  /** Share of the largest item in the list, 0–1. Drives the bar behind. */
+  /** Share of the section’s total, 0–1. Lights up the rule below. */
   weight: number;
 }
 
@@ -172,16 +153,9 @@ function RowSummary({
           }
         }}
         aria-label={`Edit ${item.label}: ${formatMoney(shown)} a ${period}`}
-        className="relative flex min-h-10 w-full items-center justify-between gap-4 overflow-hidden rounded-lg px-2.5 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-12"
+        className="relative flex min-h-11 w-full items-center justify-between gap-4 rounded-lg px-2.5 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-12"
       >
-        <motion.span
-          aria-hidden="true"
-          className="absolute inset-y-1 left-0 w-full rounded-md"
-          style={{ backgroundColor: color, opacity: 0.11, originX: 0 }}
-          initial={false}
-          animate={{ scaleX: weight }}
-          transition={{ type: "spring", stiffness: 300, damping: 34 }}
-        />
+        <ShareRule share={weight} color={color} className="absolute inset-x-2.5 bottom-0" isQuiet />
         <span className={cn("relative min-w-0", payDetail && "py-2")}>
           <span className="block truncate">{item.label}</span>
           {payDetail && (
@@ -195,7 +169,7 @@ function RowSummary({
 }
 
 /** How a salary's amount is made up, when it's more than take-home. */
-function describePay(pay: PayDetails, multiplier: number): string {
+export function describePay(pay: PayDetails, multiplier: number): string {
   const { takeHome, ownRrsp, employerRrsp } = getMonthlyPay(pay);
   const rrsp = ownRrsp + employerRrsp;
   return rrsp > 0
@@ -222,7 +196,7 @@ function sliderMax(amount: number): number {
   return Math.ceil(goal / magnitude) * magnitude;
 }
 
-function RowEditor({ item, color }: { item: LedgerItem; color: string }) {
+export function RowEditor({ item, color }: { item: LedgerItem; color: string }) {
   const { openPay } = useDetailDialogs();
   const { setEditingId } = useEditing();
   const {

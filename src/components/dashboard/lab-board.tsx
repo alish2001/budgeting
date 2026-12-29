@@ -13,7 +13,7 @@ import {
   Timeline,
   type Lane,
 } from "@/components/dashboard/lab-visuals";
-import { Reveal } from "@/components/dashboard/ledger-row";
+import { Reveal } from "@/components/dashboard/reveal";
 import { Money } from "@/components/dashboard/money";
 import { WaysToBuy } from "@/components/dashboard/lab-ways";
 import { ScenarioEditor } from "@/components/dashboard/scenario-editor";
