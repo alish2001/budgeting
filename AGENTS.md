@@ -442,6 +442,20 @@ The sharing system uses compression and URL-safe encoding:
 - Chart transitions: 0.15s
 - Theme toggle: 0.15s
 
+### Permanent Storage (`src/backend/`, optional)
+
+Off unless the app is built with `NEXT_PUBLIC_BACKEND=on` and runs with `DATABASE_URL`. Plain SQL on Postgres 16+, no ORM.
+
+- **One idea**: you hold *units* of an *asset* in an *account*. Cash is units of CAD, a card is negative units, a condo is one unit. Value is units × price
+- **Three separate parts**: imports (`imports/`) turn a source into one `Batch` and `writeBatch` stores it; storage is `migrations/*.sql`; anything that works out a price or balance (`prices/`) only writes rows to `prices` or `balances`
+- **Recorded beats worked out**: rows with `is_estimate` can be deleted and rebuilt at any time, and never replace a recorded one
+- **Reading**: `holding_history(since, until, step_days)` answers net worth on any day; the `holdings` and `spending` views cover today
+- **Privacy**: every table has row-level security. Go through `Database.asUser`, which sets who is asking for one transaction. `asSystem` skips it: migrations and shared prices only
+- **Same SQL in the browser**: `/rewind` runs it in PGlite in a worker when there is no backend, so migrations must work in both
+- **App sync** (`src/lib/backend-sync.tsx`): the app still works from localStorage. `/api/state` refuses a save made from an old revision (409); the other copy is kept as a saved plan
+- **Changing the schema**: add a new numbered migration, never edit one that has run on real data
+- Never put real finances or keys in this public repo. `sample.ts` is invented
+
 ### Data Persistence
 
 **Keys**: `oversight-current-plan-v3`, `oversight-saved-plans-v3`, `oversight-app-meta-v3` (monotonic `revision` for cross-tab ordering). v2 keys are read once and migrated.

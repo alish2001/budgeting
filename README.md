@@ -44,6 +44,25 @@ bun run build
 bun run start
 ```
 
+### Permanent storage (optional)
+
+Without the settings below, everything stays in the browser as before.
+
+```bash
+docker compose up --build        # Postgres, login and the app on http://localhost:3000/rewind
+```
+
+Sign in as `demo@example.com` with `oversight-demo` to look around ten made-up years. To use another Postgres, build with
+`NEXT_PUBLIC_BACKEND=on`, and set `DATABASE_URL`, `BETTER_AUTH_URL` and `BETTER_AUTH_SECRET` when it runs.
+
+```bash
+bun run db migrate               # create or update the tables
+bun run db prices                # fetch exchange rates and work out loans and values again
+LUNCH_MONEY_KEY=... bun run db lunch-money you@example.com   # the key is used once and never saved
+```
+
+`/rewind` on a site without a database runs the same Postgres tables inside the page, on made-up money.
+
 ## Tech Stack
 
 - **Framework**: Next.js 16 (App Router, Turbopack)

@@ -3,6 +3,7 @@ import type {
 } from "@/types/budget";
 import { insertRows, type Db } from "@/backend/db";
 import type { AccountKind } from "@/backend/imports/batch";
+import { isCategoryIconId } from "@/lib/category-icons";
 import { getUsualRate } from "@/lib/assets";
 import { guessRepayment } from "@/lib/debt";
 import { NOT_SPENDING, type SpendingLog, type Transaction } from "@/lib/spending";
@@ -146,7 +147,7 @@ async function savePlan(db: Db, userId: string, planId: string, plan: BudgetPlan
       id: toUuid(category.id), user_id: userId,
       parent_id: category.parentCategoryId ? toUuid(category.parentCategoryId) : null,
       name: category.name, kind: category.kind ?? null, color: category.colorToken,
-      icon: (category as { icon?: string }).icon ?? null, sort_order: category.sortOrder, is_archived: false,
+      icon: category.icon ?? null, sort_order: category.sortOrder, is_archived: false,
     })),
     `on conflict (id) do update set parent_id = excluded.parent_id, name = excluded.name, kind = excluded.kind,
        color = excluded.color, icon = excluded.icon, sort_order = excluded.sort_order, is_archived = false`);
@@ -438,7 +439,7 @@ export async function loadState(db: Db): Promise<StoredState | null> {
     categories: inPlan.map((category): BudgetCategory => ({
       id: category.id, name: category.name, targetPercentage: category.target!, colorToken: category.color ?? "#64748b",
       sortOrder: category.sort_order, parentCategoryId: category.parent_id,
-      ...(category.kind ? { kind: category.kind } : {}), ...(category.icon ? { icon: category.icon } : {}),
+      ...(category.kind ? { kind: category.kind } : {}), ...(isCategoryIconId(category.icon) ? { icon: category.icon } : {}),
     })),
     budgetItems,
     settings: { ...settings, ...(assets.length > 0 ? { assets } : {}) },
