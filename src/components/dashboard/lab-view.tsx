@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AnimatePresence, motion, useInView } from "framer-motion";
-import { Car, ChevronDown, House, Plus, Repeat, ShoppingBag, TrendingDown } from "lucide-react";
+import { Car, ChevronDown, ChevronRight, House, Plus, Repeat, ShoppingBag, TrendingDown } from "lucide-react";
 import { EmptyView } from "@/components/dashboard/flow-view";
 import { NumberField } from "@/components/dashboard/lab-fields";
 import type { Box, LabFlowProps } from "@/components/dashboard/lab-flow";
@@ -31,9 +31,10 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { getNetWorthOutlook, getTotalOwned } from "@/lib/assets";
 import { useBudget } from "@/lib/budget-context";
 import { createId, getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
-import { getDebtProjection, getDebts } from "@/lib/debt";
+import { getDebts } from "@/lib/debt";
 import { avoidTints, getStartTint } from "@/lib/lab-colors";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import {
@@ -59,6 +60,7 @@ import {
   getMonthlySpending,
   MAX_ANNUAL_RATE,
 } from "@/lib/projection";
+import { setDashboardView } from "@/lib/url-state";
 import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
 import type { PurchaseScenario, Scenario, ScenarioLoan } from "@/types/budget";
 
@@ -149,21 +151,18 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
   const saved = state.scenarios ?? NO_SCENARIOS;
   const thisMonth = toMonthKey(new Date());
   const months = Number(horizon) * 12;
-  const start = state.settings.currentNetWorth ?? 0;
+  const hasAssets = (state.settings.assets?.length ?? 0) > 0;
   const annualReturn = state.settings.annualReturn ?? DEFAULT_ANNUAL_RETURN;
   const annualInflation = state.settings.annualInflation ?? DEFAULT_ANNUAL_INFLATION;
   const contribution = getMonthlyContribution(state);
-  const monthly = contribution.total;
 
   const hasDebts = getDebts(state).length > 0;
-  const { extraIn, owedAt } = useMemo(
-    () => getDebtProjection(state, 720, annualInflation),
-    [state, annualInflation],
-  );
+  const { netWorth, lockedIn } = useMemo(() => getNetWorthOutlook(state, 720), [state]);
   const assumptions = useMemo(
-    () => ({ start, monthly, annualReturn, annualInflation, months, thisMonth, extraIn, owedAt }),
-    [start, monthly, annualReturn, annualInflation, months, thisMonth, extraIn, owedAt],
+    () => ({ ...netWorth, lockedIn, months, thisMonth }),
+    [netWorth, lockedIn, months, thisMonth],
   );
+  const hasCash = state.settings.assets?.some((asset) => asset.kind === "cash");
   const result = useMemo(
     () => simulate({ ...assumptions, scenarios: saved }),
     [assumptions, saved],
@@ -491,17 +490,31 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
                 <OpportunityCost
                   spent={result.spent}
                   missed={result.opportunityCost}
-                  annualReturn={annualReturn}
+                  annualReturn={hasCash ? undefined : annualReturn}
                   years={yearsLabel(horizon)}
                 />
               )}
               <div className="grid grid-cols-2 gap-2 pt-4">
-                <NumberField
-                  label={hasDebts ? "What you own today" : "Net worth today"}
-                  value={start}
-                  allowNegative
-                  onChange={(currentNetWorth) => updateSettings({ currentNetWorth }, "lab:net-worth")}
-                />
+                {hasAssets ? (
+                  <button
+                    type="button"
+                    onClick={() => setDashboardView("future")}
+                    className="group/own min-w-0 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span className="mb-1 block truncate text-xs text-muted-foreground">What you own today</span>
+                    <span className="flex h-10 items-center justify-between gap-2 rounded-md border border-border px-3 text-base tabular-nums transition-colors group-hover/own:bg-muted/60 md:text-sm pointer-coarse:h-11">
+                      <span className="truncate">{formatWholeMoney(getTotalOwned(state))}</span>
+                      <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    </span>
+                  </button>
+                ) : (
+                  <NumberField
+                    label={hasDebts ? "What you own today" : "Net worth today"}
+                    value={state.settings.currentNetWorth ?? 0}
+                    allowNegative
+                    onChange={(currentNetWorth) => updateSettings({ currentNetWorth }, "lab:net-worth")}
+                  />
+                )}
                 <NumberField
                   label="Yearly return"
                   unit="percent"

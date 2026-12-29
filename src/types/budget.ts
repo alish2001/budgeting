@@ -116,11 +116,27 @@ export interface BudgetLineItem {
 /** Whether money in a category is spent, or kept and grows net worth. */
 export type CategoryKind = "spend" | "save";
 
+export type AssetKind = "cash" | "invested" | "retirement" | "home" | "vehicle" | "other";
+
+/** Something you own. */
+export interface Asset {
+  id: string;
+  label: string;
+  kind: AssetKind;
+  /** What it's worth today. */
+  value: number;
+  /** Yearly change in value, in percent. Unset follows what's usual for its kind. */
+  annualRate?: number;
+}
+
 export interface BudgetPlanSettings {
   /** What happens to a category's items when the category is deleted. */
   unassignedBehavior: "keep" | "delete";
   /** Projection assumptions. Private: never part of a share link. */
+  /** What you own beyond the assets listed below; all of it when there are none. */
   currentNetWorth?: number;
+  /** Yours rather than the plan's, so opening another plan keeps them. */
+  assets?: Asset[];
   annualReturn?: number;
   annualInflation?: number;
   /** Assume income without a job gets kept. Defaults to true. */

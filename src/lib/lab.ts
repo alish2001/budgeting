@@ -172,9 +172,13 @@ export function getTimeline(
 
 export interface SimulationInput {
   scenarios: Scenario[];
+  /** From `getNetWorthOutlook`, like everything else about the plan. */
   start: number;
+  holdings?: ProjectionInput["holdings"];
   /** What the current plan adds each month. */
   monthly: number;
+  /** The part of `monthly` that can't be spent, such as RRSP contributions. */
+  lockedIn?: number;
   annualReturn: number;
   annualInflation?: number;
   months: number;
@@ -197,7 +201,7 @@ export interface Simulation {
   upfront: number;
   loanPayments: number;
   interest: number;
-  /** Growth, after inflation, missed by spending the money instead of investing it. */
+  /** Growth, after inflation, missed by spending the money instead of leaving it where it was. */
   opportunityCost: number;
   /** What goes out over the whole projection, less anything that comes in. */
   spent: number;
@@ -205,8 +209,25 @@ export interface Simulation {
   shortfall: { month: number; amount: number } | null;
 }
 
+type PlanInput = Omit<SimulationInput, "scenarios">;
+
+/** Only money that could be spent: no RRSP, no home, and nothing taken off for debts. */
+function toReachable({ holdings, lockedIn = 0, ...input }: PlanInput): PlanInput {
+  return {
+    ...input,
+    holdings: holdings?.filter((holding) => holding.isReachable),
+    monthly: input.monthly - lockedIn,
+    owedAt: undefined,
+  };
+}
+
+/** What you could spend some months from now, if nothing changes. */
+export function getMoneyBy(month: number, input: PlanInput): number {
+  return projectNetWorth({ ...toReachable(input), months: month })[month];
+}
+
 export function simulate(input: SimulationInput): Simulation {
-  const { start, monthly, annualReturn, annualInflation, months } = input;
+  const { start, holdings, monthly, annualReturn, annualInflation, months } = input;
   const scenarios = input.scenarios.filter((scenario) => !scenario.isOff);
   const timelines = scenarios.map((scenario) => getTimeline(scenario, input));
 
@@ -222,7 +243,7 @@ export function simulate(input: SimulationInput): Simulation {
 
   const planExtra = input.extraIn ?? (() => 0);
   const planOwed = input.owedAt ?? (() => 0);
-  const plan = { start, monthly, annualReturn, annualInflation, months, extraIn: planExtra };
+  const plan = { start, holdings, monthly, annualReturn, annualInflation, months, extraIn: planExtra };
   const extraIn = (month: number) => planExtra(month) + cashAt(month);
   const baseline = projectNetWorth({ ...plan, owedAt: planOwed });
   const values = projectNetWorth({
@@ -231,19 +252,12 @@ export function simulate(input: SimulationInput): Simulation {
     owedAt: (month) => planOwed(month) + owedAt(month),
   });
   // Without resale value or debts: what could actually be spent.
-  const cashNow = projectNetWorth(plan);
-  const cash = projectNetWorth({ ...plan, extraIn });
+  const reachable = toReachable({ ...input, extraIn: planExtra });
+  const cashNow = projectNetWorth(reachable);
+  const cash = projectNetWorth({ ...reachable, extraIn });
 
   const projected = Array.from({ length: months }, (_, index) => index + 1);
   const spent = -projected.reduce((sum, month) => sum + cashAt(month), 0);
-  const couldBeWorth = -projectNetWorth({
-    start: 0,
-    monthly: 0,
-    annualReturn,
-    annualInflation,
-    months,
-    extraIn: cashAt,
-  })[months];
   const shortMonth = projected.find((month) => cash[month] < -0.005 && cashNow[month] >= 0);
   const lastStart = Math.min(months, Math.max(1, ...timelines.map((timeline) => timeline.start + 1)));
 
@@ -268,7 +282,7 @@ export function simulate(input: SimulationInput): Simulation {
     upfront: -sum(timelines.map((timeline) => Math.min(0, timeline.once))),
     loanPayments: sum(loans.map((loan) => loan.payment)),
     interest: sum(loans.map((loan) => loan.interest)),
-    opportunityCost: couldBeWorth - spent,
+    opportunityCost: cashNow[months] - cash[months] - spent,
     spent,
     shortfall: shortMonth ? { month: shortMonth, amount: -cash[shortMonth] } : null,
   };

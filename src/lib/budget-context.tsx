@@ -19,6 +19,7 @@ import {
   BudgetPlan,
   BudgetPlanSettings,
   CategoryKind,
+  Asset,
   DebtDetails,
   IncomeItem,
   PayDetails,
@@ -124,6 +125,12 @@ type BudgetAction =
   /** Adds the payment with its debt, or updates the item with the same id. */
   | { type: "SET_DEBT"; item: BudgetLineItem & { debt: DebtDetails } }
   | { type: "REMOVE_DEBT"; id: string }
+  /**
+   * Adds the asset, or replaces the one with the same id. `isUnlisted` means
+   * the net worth typed in earlier already counts it.
+   */
+  | { type: "SET_ASSET"; asset: Asset; isUnlisted?: boolean }
+  | { type: "REMOVE_ASSET"; id: string }
   | { type: "ADD_CATEGORY"; category: BudgetCategory }
   | { type: "RENAME_CATEGORY"; categoryId: string; name: string }
   | { type: "UPDATE_CATEGORY_TARGET"; categoryId: string; targetPercentage: number }
@@ -544,6 +551,33 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
         ),
       }));
 
+    case "SET_ASSET":
+      return withPlan(state, (plan) => {
+        const { assets = [], currentNetWorth = 0 } = plan.settings;
+        const isNew = !assets.some((asset) => asset.id === action.asset.id);
+        return {
+          ...plan,
+          settings: {
+            ...plan.settings,
+            assets: isNew
+              ? [...assets, action.asset]
+              : assets.map((asset) => (asset.id === action.asset.id ? action.asset : asset)),
+            ...(isNew && action.isUnlisted
+              ? { currentNetWorth: Math.max(0, currentNetWorth - action.asset.value) }
+              : {}),
+          },
+        };
+      });
+
+    case "REMOVE_ASSET":
+      return withPlan(state, (plan) => ({
+        ...plan,
+        settings: {
+          ...plan.settings,
+          assets: plan.settings.assets?.filter((asset) => asset.id !== action.id),
+        },
+      }));
+
     case "ADD_CATEGORY":
       return withPlan(state, (plan) => ({
         ...plan,
@@ -943,6 +977,14 @@ function describeAction(
       );
     case "REMOVE_DEBT":
       return loud(`Stopped tracking what’s owed on ${itemLabel(action.id)}`);
+    case "SET_ASSET":
+      return quiet(
+        `${plan.settings.assets?.some((asset) => asset.id === action.asset.id) ? "Changed" : "Added"} ${action.asset.label}`,
+      );
+    case "REMOVE_ASSET":
+      return loud(
+        `Removed ${plan.settings.assets?.find((asset) => asset.id === action.id)?.label ?? "asset"}`,
+      );
     case "REMOVE_INCOME_ITEM":
     case "REMOVE_BUDGET_ITEM":
       return loud(`Removed ${itemLabel(action.id)}`);
@@ -1100,6 +1142,12 @@ interface BudgetContextType {
   setDebt: (id: string | null, payment: DebtPayment) => void;
   /** Forget what's owed but keep the payment. */
   removeDebt: (id: string) => void;
+  /**
+   * Add something you own, or change the asset `id`. `isUnlisted` takes a new
+   * one out of the net worth typed in earlier, so it isn't counted twice.
+   */
+  setAsset: (id: string | null, asset: Omit<Asset, "id">, isUnlisted?: boolean) => void;
+  removeAsset: (id: string) => void;
 
   // categories
   addCategory: (
@@ -1474,6 +1522,14 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
 
   const removeDebt = useCallback((id: string) => dispatch({ type: "REMOVE_DEBT", id }), []);
 
+  const setAsset = useCallback(
+    (id: string | null, asset: Omit<Asset, "id">, isUnlisted?: boolean) =>
+      dispatch({ type: "SET_ASSET", asset: { ...asset, id: id ?? createId() }, isUnlisted }),
+    [],
+  );
+
+  const removeAsset = useCallback((id: string) => dispatch({ type: "REMOVE_ASSET", id }), []);
+
   // --- categories ---
   const addCategory = useCallback(
     (
@@ -1754,6 +1810,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         setSalary,
         setDebt,
         removeDebt,
+        setAsset,
+        removeAsset,
         addCategory,
         renameCategory,
         deleteCategory,
