@@ -11,8 +11,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useBudget } from "@/lib/budget-context";
-import { getCategoriesInTreeOrder, getCategoryPathLabel } from "@/lib/budget-plan";
-import { getDebtCategoryId } from "@/lib/debt";
+import {
+  getCategoriesInTreeOrder,
+  getCategoryPathLabel,
+  isSavingsCategory,
+} from "@/lib/budget-plan";
 import { loanPayoff } from "@/lib/loan";
 import { parseAmount } from "@/lib/money-input";
 import { formatDuration } from "@/lib/projection";
@@ -43,11 +46,13 @@ export function DebtDialog({ open, onOpenChange, itemId }: DebtDialogProps) {
 }
 
 const ADD_NEW = "new";
+const LOOKS_LIKE_DEBT = /debt|loan|credit/i;
 
 function DebtForm({ itemId, onClose }: { itemId: string | null; onClose: () => void }) {
   const { state, setDebt, removeDebt } = useBudget();
   const editing = state.budgetItems.find((item) => item.id === itemId);
   const categories = getCategoriesInTreeOrder(state).map(({ category }) => category);
+  const spending = categories.filter((category) => !isSavingsCategory(state, category.id));
   // A payment that's already in the plan shouldn't be counted twice.
   const payments = editing
     ? []
@@ -58,7 +63,11 @@ function DebtForm({ itemId, onClose }: { itemId: string | null; onClose: () => v
   const [balanceText, setBalanceText] = useState(() => String(editing?.debt?.balance ?? ""));
   const [rateText, setRateText] = useState(() => String(editing?.debt?.annualRate ?? ""));
   const [amountText, setAmountText] = useState(() => String(editing?.amount ?? ""));
-  const [categoryId, setCategoryId] = useState(() => getDebtCategoryId(state) ?? "");
+  const [categoryId, setCategoryId] = useState(
+    () =>
+      (spending.find((category) => LOOKS_LIKE_DEBT.test(category.name)) ?? spending[0] ?? categories[0])
+        ?.id ?? "",
+  );
 
   const balance = parseAmount(balanceText);
   const annualRate = rateText.trim() ? parseAmount(rateText.replace(/%\s*$/, "")) : 0;

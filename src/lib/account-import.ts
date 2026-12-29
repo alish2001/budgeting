@@ -1,7 +1,6 @@
 import type { Asset, AssetKind, BudgetLineItem, BudgetPlan } from "@/types/budget";
 import { getUnlisted } from "@/lib/assets";
 import { createDefaultPlan, hasPlanData, nextItemSortOrder } from "@/lib/budget-plan";
-import { getDebtCategoryId } from "@/lib/debt";
 import { isSamplePlan } from "@/lib/sample-plan";
 import { syncTransactions, type SpendingLog } from "@/lib/spending";
 
@@ -123,13 +122,13 @@ function setAccount(plan: BudgetPlan, account: ImportedAccount): BudgetPlan {
     budgetItems = budgetItems.flatMap((item) => {
       if (item !== debt) return [item];
       if (isOwed) {
-        return [{ ...item, debt: { annualRate: item.debt?.annualRate ?? 0, balance: value } }];
+        // Only the balance follows. Everything else about the debt was filled in here.
+        return [{ ...item, debt: { annualRate: 0, ...item.debt, balance: value } }];
       }
       // Paid off. A payment is still in the plan until someone takes it out.
       return item.amount > 0 ? [{ ...item, debt: undefined }] : [];
     });
   } else if (isOwed) {
-    const categoryId = getDebtCategoryId(plan);
     budgetItems = [
       ...budgetItems,
       {
@@ -138,8 +137,8 @@ function setAccount(plan: BudgetPlan, account: ImportedAccount): BudgetPlan {
         // Neither is known. Until there's a payment, only the balance counts.
         amount: 0,
         debt: { balance: value, annualRate: 0 },
-        categoryId,
-        sortOrder: nextItemSortOrder(plan, categoryId),
+        categoryId: null,
+        sortOrder: nextItemSortOrder(plan, null),
       },
     ];
   }

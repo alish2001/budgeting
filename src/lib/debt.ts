@@ -1,5 +1,4 @@
 import type { BudgetLineItem, BudgetPlan, DebtDetails } from "@/types/budget";
-import { getCategoriesInTreeOrder, isSavingsCategory } from "@/lib/budget-plan";
 import { getMonthlyContribution, type ProjectionInput } from "@/lib/projection";
 import { loanBalances, loanPayoff, type Loan } from "@/lib/loan";
 
@@ -9,17 +8,6 @@ export function getDebts(plan: BudgetPlan): DebtItem[] {
   return plan.budgetItems
     .filter((item): item is DebtItem => item.debt !== undefined)
     .sort((a, b) => b.debt.balance - a.debt.balance);
-}
-
-const LOOKS_LIKE_DEBT = /debt|loan|credit/i;
-
-/** Where a new payment most likely belongs, or null in a plan without categories. */
-export function getDebtCategoryId(plan: BudgetPlan): string | null {
-  const categories = getCategoriesInTreeOrder(plan).map(({ category }) => category);
-  const spending = categories.filter((category) => !isSavingsCategory(plan, category.id));
-  const chosen =
-    spending.find((category) => LOOKS_LIKE_DEBT.test(category.name)) ?? spending[0] ?? categories[0];
-  return chosen?.id ?? null;
 }
 
 export function toLoan({ amount, debt }: Pick<DebtItem, "amount" | "debt">): Loan {

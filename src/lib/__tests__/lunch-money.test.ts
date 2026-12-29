@@ -217,10 +217,10 @@ describe("importing it", () => {
     const data = await load();
     const { plan } = applyImport(createDefaultPlan(), EMPTY_SPENDING, data, everything(data));
     expect(getNetWorth(plan)).toBeCloseTo(650000 + 5000.12 + 25 + 40000 + 1600 + 120.5 - 1200 - 80 - 800, 2);
-    expect(getDebts(plan).map(({ label, amount }) => [label, amount])).toEqual([
-      ["Owed to Sam", 0],
-      ["Visa", 0],
-      ["Overdrawn", 0],
+    expect(getDebts(plan).map(({ label, amount, categoryId }) => [label, amount, categoryId])).toEqual([
+      ["Owed to Sam", 0, null],
+      ["Visa", 0, null],
+      ["Overdrawn", 0, null],
     ]);
     // The account names of bare debts stay off a shared plan, but in a saved one.
     expect(JSON.stringify(serializePlan(plan))).not.toContain("Visa");
