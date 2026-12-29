@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { Delete } from "lucide-react";
 import { EASE_OUT } from "@/components/dashboard/lab-visuals";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
@@ -22,15 +21,14 @@ function toDisplay(text: string): string {
 }
 
 function toText(typed: string): string {
-  const [whole, ...rest] = typed.replace(/[^\d.]/g, "").split(".");
+  // Some keyboards offer a comma as the decimal point. Ours only group digits,
+  // so one at the end was typed.
+  const [whole, ...rest] = typed.replace(/,$/, ".").replace(/[^\d.]/g, "").split(".");
   const digits = whole.replace(/^0+(?=\d)/, "").slice(0, MAX_WHOLE_DIGITS);
   return rest.length > 0 ? `${digits || "0"}.${rest.join("").slice(0, 2)}` : digits;
 }
 
-/**
- * An amount as big as the space allows. A touch screen gets its own keypad, so
- * the system keyboard never pushes the figure around.
- */
+/** An amount as big as the space allows, drawn over a real text field. */
 export function BigAmount({
   label,
   value,
@@ -45,7 +43,6 @@ export function BigAmount({
   const [text, setText] = useState(() => (value > 0 ? String(value) : ""));
   // A suggested amount is replaced by the first digit typed, not added to.
   const [isSuggested, setIsSuggested] = useState(value > 0);
-  const [isTouch] = useState(() => window.matchMedia("(pointer: coarse)").matches);
   const stageRef = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState({ width: 0, height: 0 });
 
@@ -58,88 +55,72 @@ export function BigAmount({
     return () => observer.disconnect();
   }, []);
 
-  const commit = (next: string) => {
+  const shown = toDisplay(text);
+  const size = Math.min(stage.width / widthInEms(`$${shown}`), stage.height * 0.9, 340);
+  const characters = [...shown];
+
+  const handleChange = (typed: string) => {
+    let next = typed;
+    if (isSuggested) {
+      if (typed.length > shown.length && typed.startsWith(shown)) next = typed.slice(shown.length);
+      else if (shown.startsWith(typed)) next = "";
+    }
+    next = toText(next);
     setIsSuggested(false);
     setText(next);
     onChange(Number(next) || 0);
   };
-  const press = (key: string) => {
-    if (key === "Backspace") commit(isSuggested ? "" : text.slice(0, -1));
-    else commit(toText((isSuggested ? "" : text) + key));
-  };
-
-  const shown = toDisplay(text);
-  const size = Math.min(stage.width / widthInEms(`$${shown}`), stage.height * 0.85, 300);
-  const characters = [...shown];
 
   return (
-    <>
-      <div ref={stageRef} className="relative min-h-20 w-full flex-1 overflow-hidden">
-        {stage.width > 0 && (
-          <motion.div
-            aria-hidden="true"
-            className={cn(
-              "display-number absolute left-1/2 top-1/2 flex whitespace-nowrap font-semibold",
-              !text && "text-muted-foreground/40",
-            )}
-            style={{ fontSize: BASE_SIZE, x: "-50%", y: "-50%" }}
-            initial={{ scale: size / BASE_SIZE }}
-            animate={{ scale: size / BASE_SIZE }}
-            transition={{ type: "spring", stiffness: 380, damping: 32 }}
-          >
-            <span style={{ color }}>$</span>
-            {characters.map((character, index) => (
-              <motion.span
-                key={character === "," ? `comma-${characters.length - index}` : index}
-                initial={{ opacity: 0, y: "0.3em" }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.22, ease: EASE_OUT }}
-              >
-                {character}
-              </motion.span>
-            ))}
-            <span
-              className="ml-[0.05em] h-[0.78em] w-[0.035em] shrink-0 animate-pulse self-center rounded-full motion-reduce:animate-none"
-              style={{ background: color }}
-            />
-          </motion.div>
-        )}
-        <input
-          autoFocus
-          aria-label={label}
-          value={shown === "0" && !text ? "" : shown}
-          placeholder="0"
-          autoComplete="off"
-          enterKeyHint="next"
-          inputMode={isTouch ? "none" : "decimal"}
-          onChange={(event) => commit(toText(event.target.value))}
-          onKeyDown={(event) => {
-            if (event.metaKey || event.ctrlKey || event.altKey) return;
-            if (!/^[\d.]$/.test(event.key) && event.key !== "Backspace") return;
-            event.preventDefault();
-            press(event.key);
-          }}
-          className="absolute inset-0 size-full cursor-text text-base opacity-0 outline-none"
-        />
-      </div>
-      {isTouch && (
-        <div className="mx-auto grid w-full max-w-sm shrink-0 grid-cols-3 [@media(max-height:30rem)]:hidden">
-          {["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "Backspace"].map((key) => (
-            <button
-              key={key}
-              type="button"
-              aria-label={key === "Backspace" ? "Delete" : key === "." ? "Decimal point" : key}
-              // Leaves the figure focused
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={() => press(key)}
-              className="flex h-[clamp(2.75rem,7.5dvh,4rem)] touch-manipulation select-none items-center justify-center rounded-2xl text-2xl font-medium outline-none transition-[background-color,transform] duration-100 active:scale-90 active:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring"
+    <div ref={stageRef} className="relative min-h-16 w-full flex-1">
+      {stage.width > 0 && (
+        <motion.div
+          aria-hidden="true"
+          className={cn(
+            "display-number absolute left-1/2 top-1/2 flex whitespace-nowrap font-semibold transition-colors duration-200",
+            !text && "text-muted-foreground/50",
+          )}
+          style={{ fontSize: BASE_SIZE, x: "-50%", y: "-50%" }}
+          initial={{ scale: size / BASE_SIZE }}
+          animate={{ scale: size / BASE_SIZE }}
+          transition={{ type: "spring", stiffness: 380, damping: 32 }}
+        >
+          <span style={{ color }}>$</span>
+          {characters.map((character, index) => (
+            <motion.span
+              key={character === "," ? `comma-${characters.length - index}` : index}
+              initial={{ opacity: 0, y: "0.3em" }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.22, ease: EASE_OUT }}
             >
-              {key === "Backspace" ? <Delete className="size-6" /> : key}
-            </button>
+              {character}
+            </motion.span>
           ))}
-        </div>
+          <span
+            className="ml-[0.05em] h-[0.78em] w-[0.035em] shrink-0 animate-pulse self-center rounded-full motion-reduce:animate-none"
+            style={{ background: color }}
+          />
+        </motion.div>
       )}
-    </>
+      <input
+        autoFocus
+        aria-label={label}
+        value={text ? shown : ""}
+        placeholder="0"
+        autoComplete="off"
+        inputMode="decimal"
+        enterKeyHint="next"
+        onChange={(event) => handleChange(event.target.value)}
+        // The drawn caret is always at the end, so the real one is too
+        onSelect={({ currentTarget: field }) => {
+          const { selectionStart, selectionEnd, value } = field;
+          if (selectionStart === selectionEnd && selectionEnd !== value.length) {
+            field.setSelectionRange(value.length, value.length);
+          }
+        }}
+        className="absolute inset-0 size-full cursor-text text-base opacity-0 outline-none"
+      />
+    </div>
   );
 }
 
@@ -173,7 +154,7 @@ export function BigText({
       style={{
         caretColor: color,
         lineHeight: 1.25,
-        fontSize: `clamp(1.75rem, ${(150 / length).toFixed(1)}vw, 7rem)`,
+        fontSize: `clamp(2rem, ${(158 / length).toFixed(1)}vw, 9rem)`,
       }}
     />
   );
@@ -202,7 +183,7 @@ export function Dial({
     <div>
       <div className="flex items-baseline justify-between gap-4">
         <span className="text-muted-foreground">{label}</span>
-        <span className="text-lg font-semibold tabular-nums">{shown}</span>
+        <span className="text-xl font-semibold tabular-nums sm:text-2xl">{shown}</span>
       </div>
       <Slider
         className="mt-1"
@@ -230,14 +211,14 @@ export function Chips<T extends string | number>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex flex-wrap justify-center gap-2">
+    <div role="group" aria-label={label} className="flex shrink-0 flex-wrap justify-center gap-1.5 sm:gap-2">
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
           aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
-          className="h-11 rounded-full border border-border bg-card px-4 text-sm font-medium outline-none transition-[background-color,color,transform] duration-150 hover:bg-muted active:scale-95 focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-transparent aria-pressed:bg-foreground aria-pressed:text-background"
+          className="h-11 rounded-full bg-foreground/[0.07] px-3.5 text-sm font-medium outline-none backdrop-blur-sm transition-[background-color,color,transform] duration-150 hover:bg-foreground/[0.12] active:scale-95 focus-visible:ring-2 focus-visible:ring-ring sm:h-12 sm:px-5 sm:text-base aria-pressed:bg-foreground aria-pressed:text-background"
         >
           {option.label}
         </button>

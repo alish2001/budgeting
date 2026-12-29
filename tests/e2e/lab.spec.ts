@@ -24,6 +24,7 @@ async function openLab(page: Page) {
 
 async function add(page: Page, name: RegExp) {
   await page.getByRole("main").getByRole("button", { name }).click();
+  await page.getByRole("button", { name: "Simulate it" }).click();
 }
 
 const flow = (page: Page) => page.getByRole("dialog");
@@ -165,7 +166,7 @@ test("a backup brings its scenarios back", async ({ page }) => {
 test.describe("phone", () => {
   test.use({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
 
-  test("the keypad, every question and the card fit on the screen", async ({ page }) => {
+  test("every question and the card fit on the screen", async ({ page }) => {
     const expectNoOverflow = async () => {
       const overflow = await page.evaluate(
         (width) => document.documentElement.scrollWidth - width,
@@ -180,9 +181,13 @@ test.describe("phone", () => {
     };
     await page.getByRole("navigation").getByRole("radio", { name: "Lab" }).tap();
     await page.getByRole("button", { name: /buy a home/i }).tap();
-    for (const key of ["8", "5", "0", "0", "0", "0", "0", "Delete"]) {
-      await flow(page).getByRole("button", { name: key, exact: true }).tap();
-    }
+    await expectNoOverflow();
+    await page.getByRole("button", { name: "Simulate it" }).tap();
+    // Focused by the same tap, which is what lets a phone open its keyboard
+    await expect(flow(page).getByLabel("Amount")).toBeFocused();
+    await expect(flow(page).getByLabel("Amount")).toHaveAttribute("inputmode", "decimal");
+    await page.keyboard.type("8500000");
+    await page.keyboard.press("Backspace");
     await expect(flow(page).getByLabel("Amount")).toHaveValue("850,000");
     await tapNext();
     await expect(flow(page).getByText("$170,000 (20%)")).toBeVisible();

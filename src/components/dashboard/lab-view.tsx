@@ -35,6 +35,7 @@ import {
 import { useBudget } from "@/lib/budget-context";
 import { createId, getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
 import { getDebtProjection, getDebts } from "@/lib/debt";
+import { isSamplePlan } from "@/lib/sample-plan";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import {
   addMonths,
@@ -171,7 +172,8 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
 
   const add = (template: ScenarioTemplate, origin: Box) => {
     setEditing(null);
-    setFlow({
+    // Now, while the tap still counts: a phone only opens its keyboard then
+    flushSync(() => setFlow({
       template,
       origin,
       color: getScenarioColor(saved.length, designLanguage),
@@ -181,7 +183,7 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
         income,
         rent,
       }),
-    });
+    }));
   };
 
   const focusRow = (id: string | undefined) => {
@@ -243,7 +245,7 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
       <>
         {flowDialog}
         <div key="start" ref={heroRef}>
-          <LabStart assumptions={assumptions} income={income} rent={rent} onPick={add} />
+          <LabStart assumptions={assumptions} planName={isSamplePlan(state) ? "the sample plan" : "your plan"} income={income} rent={rent} onPick={add} />
         </div>
       </>
     );
@@ -290,7 +292,7 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
                 <Money
                   whole
                   value={Math.abs(difference)}
-                  className="display-number block text-[clamp(3rem,13vw,6.5rem)] font-semibold"
+                  className="display-number block text-[clamp(3rem,15vw,7.5rem)] font-semibold"
                 />
                 <Verdict difference={difference} className="text-xl sm:text-3xl" />
               </p>
@@ -308,7 +310,7 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
           </div>
 
           <ValueChart
-            className="mt-6 h-44 sm:h-60"
+            className="mt-6 h-52 sm:h-72"
             label="Net worth with these changes"
             values={values}
             baseline={baseline}
@@ -334,9 +336,9 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
           />
         </div>
 
-        <div className="min-w-0 space-y-4">
+        <div className="min-w-0 space-y-6">
           <section>
-            <h2 className="text-base font-semibold">What if…</h2>
+            <h2 className="text-xl font-semibold tracking-tight">What if…</h2>
             <div className="mt-1">
               <AnimatePresence initial={false}>
                 {saved.map((scenario) => (
@@ -402,7 +404,7 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
             </DropdownMenu>
           </section>
 
-          <section className="rounded-2xl border border-border bg-card p-4 text-sm sm:p-5">
+          <section className="border-t border-border pt-5 text-sm sm:text-base">
             <MonthBar
               income={income}
               spending={getMonthlySpending(state)}

@@ -1,20 +1,21 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowLeft, ChevronLeft, ChevronRight, X } from "lucide-react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { BigAmount, BigText, Chips, Dial, widthInEms } from "@/components/dashboard/lab-flow-inputs";
+import { PayPaths } from "@/components/dashboard/lab-paths";
 import { roomyMax } from "@/components/dashboard/lab-fields";
 import { EASE_OUT, Verdict } from "@/components/dashboard/lab-visuals";
 import { Money } from "@/components/dashboard/money";
 import { lengthOptions } from "@/components/dashboard/scenario-editor";
 import { Segmented } from "@/components/dashboard/segmented";
+import { getBend, NO_BEND, SimulationField } from "@/components/dashboard/simulation-field";
 import { ValueChart } from "@/components/dashboard/value-chart";
 import {
   addMonths,
-  DEFAULT_LOAN,
   getStart,
   hasAmount,
   monthsBetween,
@@ -66,13 +67,24 @@ function getQuestion(step: Step, template: ScenarioTemplate, draft: Scenario): s
     case "loan":
       return template === "home" ? "Your mortgage payment" : "Your loan payment";
     case "living":
-      return "Next to what you pay now";
+      return "What changes each month?";
     case "when":
       return template === "pay" || template === "monthly" ? "When would it start?" : "When?";
     case "result":
       return "The result";
   }
 }
+
+/** The simulation runs behind every question, kept clear of its controls. */
+const FIELD: Record<Step, { opacity: number; y: string }> = {
+  name: { opacity: 1, y: "-12%" },
+  amount: { opacity: 0.8, y: "-9%" },
+  pay: { opacity: 0, y: "-20%" },
+  loan: { opacity: 0.4, y: "-36%" },
+  living: { opacity: 0.4, y: "-34%" },
+  when: { opacity: 0.6, y: "-24%" },
+  result: { opacity: 0, y: "-10%" },
+};
 
 const FULL_CLIP = "inset(0px 0px 0px 0px round 0px)";
 
@@ -132,10 +144,22 @@ export function LabFlow({
   const isLeaving = leavingTo !== null;
   const canContinue = step !== "amount" || hasAmount(draft);
 
-  const goTo = (next: number, from = steps) => {
-    setDirection(next > from.indexOf(step) ? 1 : -1);
-    setStep(from[next]);
-  };
+  // Straight away, so a phone still counts the tap when the next field takes
+  // focus. Otherwise its keyboard stays shut.
+  const goTo = (next: number) =>
+    flushSync(() => {
+      setDirection(next > index ? 1 : -1);
+      setStep(steps[next]);
+    });
+  const choosePath = useCallback(
+    (chosen: PurchaseScenario) => {
+      const from = getSteps(template, chosen);
+      setDraft(chosen);
+      setDirection(1);
+      setStep(from[from.indexOf("pay") + 1]);
+    },
+    [template],
+  );
   const save = () => {
     if (isLeaving) return;
     let landed: Box | null = null;
@@ -159,6 +183,17 @@ export function LabFlow({
   }, [step]);
 
   const purchase = draft.kind === "cash" ? null : draft;
+  const { months, thisMonth } = assumptions;
+  const bend = useMemo(() => {
+    if (!hasAmount(draft)) return NO_BEND;
+    const { values, baseline } = simulate({ ...assumptions, scenarios: [draft] });
+    return getBend(
+      values[months] - baseline[months],
+      baseline[months] - baseline[0],
+      getStart(draft, thisMonth),
+      months,
+    );
+  }, [assumptions, draft, months, thisMonth]);
 
   return (
     <DialogPrimitive.Root open onOpenChange={(open) => !open && !isLeaving && setLeavingTo(origin)}>
@@ -202,14 +237,26 @@ export function LabFlow({
             }
             onAnimationComplete={() => isLeaving && onClosed()}
           >
-            <Glow color={color} step={index} />
             <motion.div
-              className="absolute inset-x-0 mx-auto flex max-w-5xl flex-col px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-8 sm:pb-8"
-              style={visible ? { top: visible.top, height: visible.height } : { top: 0, bottom: 0 }}
+              className="absolute inset-x-0 mx-auto flex max-w-6xl flex-col px-4 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-8"
+              style={
+                visible
+                  ? { top: visible.top, height: visible.height, paddingBottom: 12 }
+                  : { top: 0, bottom: 0, paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))" }
+              }
               animate={{ opacity: isLeaving ? 0 : 1 }}
               transition={{ duration: 0.14 }}
             >
-              <header className="flex h-11 shrink-0 items-center gap-3">
+              <motion.div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-1/2 w-screen -translate-x-1/2"
+                initial={false}
+                animate={FIELD[step]}
+                transition={{ duration: 0.6, ease: EASE_OUT }}
+              >
+                <SimulationField bend={bend} color={color} className="size-full" />
+              </motion.div>
+              <header className="relative flex h-11 shrink-0 items-center gap-3">
                 <IconButton
                   label="Back"
                   isHidden={index === 0}
@@ -252,14 +299,14 @@ export function LabFlow({
                     animate="center"
                     exit="exit"
                     transition={{ duration: 0.32, ease: EASE_OUT }}
-                    className="absolute inset-0 flex flex-col items-center gap-4 overflow-y-auto overflow-x-hidden overscroll-contain px-3 py-4 text-center sm:gap-5 sm:py-4"
+                    className="absolute inset-0 flex flex-col items-center gap-4 overflow-y-auto overflow-x-hidden overscroll-contain px-3 pb-3 pt-4 text-center sm:gap-6 sm:pt-6 [@media(max-height:30rem)]:gap-2 [@media(max-height:30rem)]:pt-1"
                   >
                     <DialogPrimitive.Title asChild>
                       <h2
                         data-question=""
                         tabIndex={-1}
                         className={cn(
-                          "shrink-0 text-balance text-xl font-medium outline-none sm:text-3xl",
+                          "shrink-0 text-balance text-2xl font-semibold tracking-tight outline-none sm:text-4xl [@media(max-height:30rem)]:text-xl",
                           step === "result" && "sr-only",
                         )}
                       >
@@ -301,14 +348,12 @@ export function LabFlow({
                     )}
 
                     {step === "pay" && purchase && (
-                      <PayStep
+                      <PayPaths
                         draft={purchase}
                         initialLoan={initial.kind === "cash" ? undefined : initial.loan}
                         color={color}
-                        onChoose={(chosen) => {
-                          setDraft(chosen);
-                          goTo(index + 1, getSteps(template, chosen));
-                        }}
+                        assumptions={assumptions}
+                        onChoose={choosePath}
                       />
                     )}
 
@@ -336,7 +381,9 @@ export function LabFlow({
                   type="button"
                   disabled={!canContinue}
                   onClick={next}
-                  className="mx-auto mt-2 h-14 w-full max-w-sm shrink-0 touch-manipulation rounded-2xl bg-foreground text-base font-semibold text-background outline-none transition-[opacity,transform] duration-150 active:scale-[0.98] disabled:opacity-25 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                  // Leaves the keyboard up between two typed answers
+                  onPointerDown={(event) => event.preventDefault()}
+                  className="relative mx-auto mt-2 h-14 w-full max-w-md shrink-0 touch-manipulation rounded-full sm:h-16 sm:text-lg [@media(max-height:30rem)]:h-11 bg-foreground text-base font-semibold text-background outline-none transition-[opacity,transform] duration-150 active:scale-[0.98] disabled:bg-foreground/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                 >
                   {step === "result"
                     ? "Save to Lab"
@@ -366,22 +413,6 @@ const STEP_VARIANTS = {
   }),
 };
 
-/** Light in the scenario's colour that drifts along with the questions. */
-function Glow({ color, step }: { color: string; step: number }) {
-  return (
-    <motion.div
-      aria-hidden="true"
-      className="pointer-events-none absolute -inset-x-1/4 -top-1/3 h-full"
-      style={{
-        background: `radial-gradient(closest-side, color-mix(in oklab, ${color} 26%, transparent), transparent)`,
-      }}
-      initial={false}
-      animate={{ x: `${step % 2 === 0 ? -14 : 14}%`, y: `${step * 5}%` }}
-      transition={{ duration: 0.9, ease: EASE_OUT }}
-    />
-  );
-}
-
 function IconButton({
   label,
   isHidden,
@@ -403,7 +434,7 @@ function IconButton({
 }
 
 /** A result that rolls, as large as it can be on one line. */
-function BigMoney({ value, max = 9, share = 20 }: { value: number; max?: number; share?: number }) {
+function BigMoney({ value, max = 14, share = 24 }: { value: number; max?: number; share?: number }) {
   const width = widthInEms(formatWholeMoney(value));
   return (
     <Money
@@ -486,71 +517,16 @@ function AmountStep({
           });
         }}
       />
-      <p className="min-h-6 shrink-0 text-sm tabular-nums text-muted-foreground sm:text-lg">
+      <p className="min-h-6 shrink-0 text-base tabular-nums text-muted-foreground sm:text-xl">
         {describeAmount(draft, template, income, leftNow)}
       </p>
     </>
   );
 }
 
-function PayStep({
-  draft,
-  initialLoan,
-  color,
-  onChoose,
-}: {
-  draft: PurchaseScenario;
-  initialLoan?: ScenarioLoan;
-  color: string;
-  onChoose: (draft: PurchaseScenario) => void;
-}) {
-  const loan = draft.loan ?? {
-    ...(initialLoan ?? DEFAULT_LOAN),
-    downPayment: initialLoan ? Math.round(draft.price / 7) : 0,
-  };
-  const { payment, interest } = summarizeLoan(draft, loan);
-  const options = [
-    {
-      title: "Pay in full",
-      figure: formatWholeMoney(draft.price),
-      detail: "All at once, no interest",
-      chosen: { ...draft, loan: undefined },
-    },
-    {
-      title: "Finance it",
-      figure: `${formatWholeMoney(payment)}/mo`,
-      detail: `${loan.months} months at ${loan.annualRate}%, ${formatWholeMoney(interest)} interest. You can change this next.`,
-      chosen: { ...draft, loan },
-    },
-  ];
-  return (
-    <div className="grid w-full flex-1 gap-3 sm:max-h-96 sm:grid-cols-2 sm:gap-4">
-      {options.map(({ title, figure, detail, chosen }, index) => (
-        <motion.button
-          key={title}
-          type="button"
-          onClick={() => onChoose(chosen)}
-          initial={{ opacity: 0, y: 24 }}
-          animate={{ opacity: 1, y: 0 }}
-          whileTap={{ scale: 0.98 }}
-          transition={{ duration: 0.35, ease: EASE_OUT, delay: 0.05 + index * 0.05 }}
-          className="flex min-h-36 min-w-0 flex-col items-start justify-end rounded-3xl border border-border bg-card/70 p-5 text-left outline-none transition-colors hover:border-foreground/30 focus-visible:ring-2 focus-visible:ring-ring sm:p-7"
-        >
-          <span className="text-base font-medium" style={{ color }}>
-            {title}
-          </span>
-          <span
-            className="display-number mt-2 max-w-full whitespace-nowrap font-semibold"
-            style={{ fontSize: `clamp(2rem, ${(68 / widthInEms(figure)).toFixed(1)}vw, 3.75rem)` }}
-          >
-            {figure}
-          </span>
-          <span className="mt-3 text-sm text-muted-foreground">{detail}</span>
-        </motion.button>
-      ))}
-    </div>
-  );
-}
+/** Figure above controls, or beside them on a phone held sideways. */
+const SPLIT =
+  "flex w-full flex-1 flex-col items-center gap-4 [@media(max-height:30rem)]:flex-row [@media(max-height:30rem)]:gap-8";
 
 function LoanStep({
   draft,
@@ -567,15 +543,16 @@ function LoanStep({
   const { payment, interest } = summarizeLoan(draft, loan);
   const setLoan = (patch: Partial<ScenarioLoan>) => onChange({ ...draft, loan: { ...loan, ...patch } });
   const { price } = draft;
+  const offered = price < 10_000 ? [6, 12, 24, 36] : [36, 48, 60, 84];
   return (
-    <>
+    <div className={SPLIT}>
       <div className="flex flex-1 flex-col items-center justify-center">
-        <BigMoney value={payment} />
-        <p className="mt-3 text-sm tabular-nums text-muted-foreground sm:text-lg">
+        <BigMoney value={payment} share={18} />
+        <p className="mt-3 text-base tabular-nums text-muted-foreground sm:text-xl">
           a month, with {formatWholeMoney(interest)} of interest in all
         </p>
       </div>
-      <div className="w-full max-w-xl shrink-0 space-y-3 text-sm sm:text-base">
+      <div className="w-full max-w-2xl shrink-0 [@media(max-height:30rem)]:min-w-0 [@media(max-height:30rem)]:shrink space-y-3 text-base sm:text-lg">
         <Dial
           label="Down payment"
           shown={`${formatWholeMoney(loan.downPayment)} (${formatPercent((loan.downPayment / price) * 100)})`}
@@ -598,12 +575,12 @@ function LoanStep({
           label={isHome ? "Amortization" : "Paid off over"}
           value={loan.months}
           options={lengthOptions(isHome, loan.months)
-            .filter(({ value }) => isHome || value === loan.months || ![3, 72, 96].includes(value))
+            .filter(({ value }) => isHome || value === loan.months || offered.includes(value))
             .map((option) => ({ ...option, label: option.label.replace(" months", " mo").replace(/ years?/, " yr") }))}
           onChange={(months) => setLoan({ months })}
         />
       </div>
-    </>
+    </div>
   );
 }
 
@@ -622,14 +599,14 @@ function LivingStep({
   const payment = draft.loan ? summarizeLoan(draft, draft.loan).payment : 0;
   const change = payment + costs - saved;
   return (
-    <>
+    <div className={SPLIT}>
       <div className="flex flex-1 flex-col items-center justify-center">
         <BigMoney value={Math.abs(change)} />
-        <p className="mt-3 text-sm text-muted-foreground sm:text-lg">
+        <p className="mt-3 text-base text-muted-foreground sm:text-xl">
           {change >= 0 ? "more" : "less"} a month than you pay now
         </p>
       </div>
-      <div className="w-full max-w-xl shrink-0 space-y-4 text-sm sm:text-base">
+      <div className="w-full max-w-2xl shrink-0 [@media(max-height:30rem)]:min-w-0 [@media(max-height:30rem)]:shrink space-y-4 text-base sm:text-lg">
         <Dial
           label="Rent you’d stop paying"
           shown={formatWholeMoney(saved)}
@@ -649,7 +626,7 @@ function LivingStep({
           onChange={(monthlyCosts) => onChange({ ...draft, monthlyCosts })}
         />
       </div>
-    </>
+    </div>
   );
 }
 
@@ -696,7 +673,7 @@ function WhenStep({
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.22, ease: EASE_OUT }}
-            className="text-[clamp(2.5rem,13.5vw,8rem)] font-semibold leading-none tracking-tight"
+            className="text-[clamp(2.5rem,min(13.5vw,18svh),11rem)] font-semibold leading-none tracking-tight"
           >
             {monthLabel}
             <span className="mt-2 block text-[0.5em] tabular-nums text-muted-foreground">{year}</span>
@@ -707,7 +684,7 @@ function WhenStep({
         </IconButton>
       </div>
       {needed > 0 && (
-        <p className="min-h-10 max-w-md shrink-0 text-balance text-sm tabular-nums text-muted-foreground sm:text-lg">
+        <p className="min-h-10 max-w-md shrink-0 [@media(max-height:30rem)]:min-h-0 [@media(max-height:30rem)]:max-w-none text-balance text-base tabular-nums text-muted-foreground sm:text-xl">
           On your current plan you’d have {formatWholeMoney(worth)} by then
           {short > 0.5 && (
             <span className="text-negative">, {formatWholeMoney(short)} short of what you’d pay up front</span>
@@ -754,12 +731,12 @@ function ResultStep({
       <div className="flex w-full flex-1 flex-col items-center justify-center">
         <p className="text-base text-muted-foreground sm:text-xl">By {onDate(at)} you’d be</p>
         <div className="mt-3">
-          <BigMoney value={Math.abs(difference)} max={12} share={16} />
+          <BigMoney value={Math.abs(difference)} max={14} share={17} />
         </div>
-        <Verdict difference={difference} className="mt-1 text-2xl sm:text-4xl" />
+        <Verdict difference={difference} className="mt-1 text-2xl sm:text-5xl [@media(max-height:30rem)]:text-2xl" />
       </div>
       <ValueChart
-        className="h-[clamp(6rem,20dvh,15rem)] w-full shrink-0"
+        className="h-[clamp(5.5rem,18dvh,15rem)] w-full shrink-0 [@media(max-height:30rem)]:hidden"
         label="Net worth with this change"
         values={values}
         baseline={result.baseline}
@@ -771,7 +748,7 @@ function ResultStep({
           `${onDate(month)}: ${formatWholeMoney(values[month])}, or ${formatWholeMoney(result.baseline[month])} on your current plan`
         }
       />
-      <dl className="grid w-full shrink-0 auto-cols-fr grid-flow-col gap-2 text-left">
+      <dl className="grid w-full shrink-0 auto-cols-auto grid-flow-col justify-between gap-3 text-left">
         {starts < months && Math.round(result.monthlyChange) !== 0 && (
           <Fact label={leftThen < 0 ? "Short a month" : "Left a month"} isBad={leftThen < 0} value={Math.abs(leftThen)} />
         )}
@@ -784,9 +761,14 @@ function ResultStep({
 
 function Fact({ label, value, isBad }: { label: string; value: number; isBad?: boolean }) {
   return (
-    <div className="min-w-0 rounded-2xl border border-border bg-card/70 p-3 sm:p-4">
-      <dt className="text-xs text-muted-foreground sm:text-sm">{label}</dt>
-      <dd className={cn("mt-1 text-lg font-semibold tabular-nums tracking-tight sm:text-2xl", isBad && "text-negative")}>
+    <div className="min-w-0">
+      <dt className="text-xs text-muted-foreground sm:text-base">{label}</dt>
+      <dd
+        className={cn(
+          "mt-1 text-xl font-semibold tabular-nums tracking-tight sm:text-4xl",
+          isBad && "text-negative",
+        )}
+      >
         <Money whole value={value} />
       </dd>
     </div>

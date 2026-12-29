@@ -359,6 +359,7 @@ html:not([data-returning]) .boot-shell {
 }
 
 html:not([data-sample]) .boot-sample,
+html[data-view="lab"] .boot-sample,
 html[data-boot="shared"] .boot-sample {
   display: none;
 }

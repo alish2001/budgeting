@@ -1,35 +1,31 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Car, House, Repeat, ShoppingBag, TrendingDown } from "lucide-react";
-import {
-  EASE_OUT,
-  getScenarioColor,
-  ScenarioIcon,
-  Sparkline,
-} from "@/components/dashboard/lab-visuals";
+import { ArrowRight, Car, House, Repeat, ShoppingBag, TrendingDown } from "lucide-react";
+import { EASE_OUT, getScenarioColor, Verdict } from "@/components/dashboard/lab-visuals";
+import { Money } from "@/components/dashboard/money";
+import { getBend, SimulationField } from "@/components/dashboard/simulation-field";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { addMonths, createScenario, simulate, type ScenarioTemplate, type SimulationInput } from "@/lib/lab";
-import { cn, formatCompactMoney } from "@/lib/utils";
 import type { Scenario } from "@/types/budget";
 
 interface Template {
   id: ScenarioTemplate;
   title: string;
-  /** Finishes "What if I…" */
-  question: string;
-  /** What the preview on the card assumes. */
+  /** Finishes "What if I…", over two lines. */
+  question: [string, string];
+  /** What the preview assumes. */
   example: string;
   Icon: typeof Car;
 }
 
 export const TEMPLATES: Template[] = [
-  { id: "purchase", title: "Buy something", question: "bought that mattress?", example: "A $4,500 mattress", Icon: ShoppingBag },
-  { id: "car", title: "Buy a car", question: "bought a car?", example: "$35,000, financed", Icon: Car },
-  { id: "home", title: "Buy a home", question: "bought a home?", example: "$700,000, 20% down", Icon: House },
-  { id: "pay", title: "Change in pay", question: "took a pay cut?", example: "10% less", Icon: TrendingDown },
-  { id: "monthly", title: "New monthly cost", question: "moved somewhere new?", example: "$300 more a month", Icon: Repeat },
+  { id: "car", title: "Buy a car", question: ["bought", "a car?"], example: "$35,000 financed", Icon: Car },
+  { id: "home", title: "Buy a home", question: ["bought", "a home?"], example: "$700,000, 20% down", Icon: House },
+  { id: "purchase", title: "Buy something", question: ["bought that", "mattress?"], example: "$4,500, paid in full", Icon: ShoppingBag },
+  { id: "pay", title: "Change in pay", question: ["took a", "pay cut?"], example: "10% less each month", Icon: TrendingDown },
+  { id: "monthly", title: "New monthly cost", question: ["moved some-", "where new?"], example: "$300 more a month", Icon: Repeat },
 ];
 
 /** The two that start empty still need an amount to preview. */
@@ -39,29 +35,48 @@ function forPreview(scenario: Scenario, template: ScenarioTemplate): Scenario {
   return scenario;
 }
 
-/** The first thing in Lab: every idea already worked out on your own plan. */
+/** The first thing in Lab: one idea at a time, already running on your own plan. */
 export function LabStart({
   assumptions,
+  planName,
   income,
   rent,
   onPick,
 }: {
   assumptions: Omit<SimulationInput, "scenarios">;
+  planName: string;
   income: number;
   rent: number;
   onPick: (template: ScenarioTemplate, origin: DOMRect) => void;
 }) {
   const { designLanguage } = useDesignLanguage();
   const reduceMotion = useReducedMotion();
-  const [asked, setAsked] = useState(0);
-  const [isPointing, setIsPointing] = useState(false);
+  const [index, setIndex] = useState(0);
+  const [hasChosen, setHasChosen] = useState(false);
+  const ideasRef = useRef<HTMLDivElement>(null);
+  const color = getScenarioColor(0, designLanguage);
 
-  // One pass through the ideas, under five seconds, then it rests.
+  // One pass through the ideas, then back to the first, where it rests.
+  const [shown, setShown] = useState(0);
   useEffect(() => {
-    if (reduceMotion || isPointing || asked >= TEMPLATES.length - 1) return;
-    const timer = window.setTimeout(() => setAsked((index) => index + 1), 1100);
+    if (reduceMotion || hasChosen || shown >= TEMPLATES.length) return;
+    const timer = window.setTimeout(() => {
+      setShown(shown + 1);
+      setIndex((shown + 1) % TEMPLATES.length);
+    }, 2200);
     return () => window.clearTimeout(timer);
-  }, [asked, isPointing, reduceMotion]);
+  }, [shown, hasChosen, reduceMotion]);
+
+  // Keeps the current idea in view where the row scrolls sideways
+  useEffect(() => {
+    const row = ideasRef.current;
+    const idea = row?.children[index] as HTMLElement | undefined;
+    if (!row || !idea) return;
+    row.scrollTo({
+      left: idea.offsetLeft - (row.clientWidth - idea.offsetWidth) / 2,
+      behavior: reduceMotion ? "auto" : "smooth",
+    });
+  }, [index, reduceMotion]);
 
   const previews = useMemo(
     () =>
@@ -72,104 +87,102 @@ export function LabStart({
           income,
           rent,
         });
+        const { months } = assumptions;
         const { values, baseline } = simulate({ ...assumptions, scenarios: [forPreview(scenario, id)] });
-        return { values, baseline, difference: values[assumptions.months] - baseline[assumptions.months] };
+        const difference = values[months] - baseline[months];
+        return { difference, bend: getBend(difference, baseline[months] - baseline[0], 1, months) };
       }),
     [assumptions, income, rent],
   );
 
-  const point = (index: number) => {
-    setIsPointing(true);
-    setAsked(index);
+  const { id, question, example } = TEMPLATES[index];
+  const { difference, bend } = previews[index];
+
+  const choose = (next: number) => {
+    setHasChosen(true);
+    setIndex(next);
   };
 
   return (
-    <div>
-      <h2 className="display-number text-[clamp(2.5rem,11vw,5.5rem)] font-semibold">
-        <span className="sr-only">What if…</span>
-        <span aria-hidden="true" className="block">What if I</span>
-        <span aria-hidden="true" className="relative -mb-[0.2em] block h-[1.35em] overflow-hidden pt-[0.12em]">
-          <AnimatePresence initial={false}>
-            <motion.span
-              key={asked}
-              className="absolute inset-x-0 whitespace-nowrap text-[0.82em]"
-              style={{ color: getScenarioColor(asked, designLanguage) }}
-              initial={reduceMotion ? { opacity: 0 } : { y: "85%", opacity: 0 }}
-              animate={{ y: "0%", opacity: 1 }}
-              exit={reduceMotion ? { opacity: 0 } : { y: "-85%", opacity: 0 }}
-              transition={{ duration: 0.38, ease: EASE_OUT }}
-            >
-              {TEMPLATES[asked].question}
-            </motion.span>
-          </AnimatePresence>
-        </span>
-      </h2>
-      <p className="mt-4 max-w-prose text-muted-foreground">
-        Try it on your plan before you do it. Here’s where each would leave you in{" "}
-        {assumptions.months / 12} years.
-      </p>
-      <ul className="mt-8 grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-6">
-        {TEMPLATES.map(({ id, title, example, Icon }, index) => {
-          const { values, baseline, difference } = previews[index];
-          const isAhead = Math.round(difference) >= 0;
-          return (
-            <motion.li
-              key={id}
-              className={cn(
-                "min-w-0",
-                index === 0 && "col-span-2",
-                index > 0 && index < 3 && "lg:col-span-2",
-                index >= 3 && "lg:col-span-3",
-              )}
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4, ease: EASE_OUT, delay: 0.05 * index }}
-            >
-              <motion.button
-                type="button"
-                data-lab-start={id}
-                onClick={(event) => onPick(id, event.currentTarget.getBoundingClientRect())}
-                onHoverStart={() => point(index)}
-                onFocus={(event) => event.currentTarget.matches(":focus-visible") && point(index)}
-                whileHover={{ y: -3 }}
-                whileTap={{ scale: 0.98 }}
-                transition={{ type: "spring", stiffness: 420, damping: 28 }}
-                className="group/tile relative flex h-full w-full flex-col overflow-hidden rounded-2xl border border-border bg-card p-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    <div className="flex min-h-[clamp(27rem,calc(100svh-11.5rem),52rem)] flex-col md:min-h-[clamp(32rem,calc(100svh-8.5rem),60rem)]">
+      <div className="relative flex-1 pb-[clamp(2rem,14svh,12rem)]">
+        <SimulationField
+          bend={bend}
+          color={color}
+          className="absolute inset-y-0 left-1/2 h-full w-screen -translate-x-1/2 text-foreground"
+        />
+        <h2 className="display-number relative text-[clamp(3rem,min(15.5vw,13svh),9rem)] font-semibold">
+          <span className="sr-only">What if…</span>
+          <span aria-hidden="true" className="block">What if I</span>
+          <span aria-hidden="true" className="relative block h-[2.25em]" style={{ color }}>
+            <AnimatePresence initial={false}>
+              <motion.span
+                key={index}
+                className="absolute inset-x-0 top-0 whitespace-nowrap"
+                initial={reduceMotion ? { opacity: 0 } : { y: "0.35em", opacity: 0 }}
+                animate={{ y: "0em", opacity: 1 }}
+                exit={reduceMotion ? { opacity: 0 } : { y: "-0.35em", opacity: 0, transition: { duration: 0.16 } }}
+                transition={{ duration: 0.45, ease: EASE_OUT }}
               >
-                <span
-                  aria-hidden="true"
-                  className="absolute inset-0 opacity-0 transition-opacity duration-300 group-hover/tile:opacity-100 group-focus-visible/tile:opacity-100"
-                  style={{
-                    background: `radial-gradient(120% 90% at 0% 0%, color-mix(in oklab, ${getScenarioColor(index, designLanguage)} 14%, transparent), transparent 70%)`,
-                  }}
-                />
-                <span className="relative flex w-full items-center gap-3 max-sm:flex-col max-sm:items-start max-sm:gap-2.5">
-                  <ScenarioIcon Icon={Icon} color={getScenarioColor(index, designLanguage)} />
-                  <span className="min-w-0 max-w-full">
-                    <span className="block text-sm font-medium">{title}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{example}</span>
-                  </span>
-                </span>
+                {question[0]}
+                <br />
+                {question[1]}
+              </motion.span>
+            </AnimatePresence>
+          </span>
+        </h2>
+      </div>
+
+      <div className="relative grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:gap-6">
+        <div>
+          <p className="flex items-baseline gap-2">
+            <Money
+              whole
+              value={Math.abs(difference)}
+              className="display-number text-4xl font-semibold sm:text-5xl"
+            />
+            <Verdict difference={difference} className="text-lg sm:text-2xl" />
+          </p>
+          <p className="mt-2 text-sm text-muted-foreground sm:text-base">
+            In {assumptions.months / 12} years, on {planName}. {example}.
+          </p>
+        </div>
+        <div
+          ref={ideasRef}
+          role="group"
+          aria-label="Ideas"
+          className="relative col-span-full -mx-4 flex gap-6 overflow-x-auto px-4 [scrollbar-width:none] sm:-mx-6 sm:gap-8 sm:px-6 md:order-first [&::-webkit-scrollbar]:hidden"
+        >
+          {TEMPLATES.map(({ id, title }, idea) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={idea === index}
+              onClick={() => choose(idea)}
+              className="relative h-11 shrink-0 touch-manipulation rounded text-base font-medium text-muted-foreground outline-none transition-colors duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:text-foreground md:text-lg"
+            >
+              {title}
+              {idea === index && (
                 <motion.span
-                  aria-hidden="true"
-                  className="relative mt-3 block"
-                  initial={reduceMotion ? false : { clipPath: "inset(-4px 100% -4px 0px)" }}
-                  animate={{ clipPath: "inset(-4px 0% -4px 0px)" }}
-                  transition={{ duration: 0.9, ease: EASE_OUT, delay: 0.2 + 0.08 * index }}
-                >
-                  <Sparkline values={values} baseline={baseline} className="h-12 w-full overflow-visible" />
-                </motion.span>
-                <span className="relative mt-2.5 text-sm font-medium tabular-nums">
-                  {formatCompactMoney(Math.abs(difference))}{" "}
-                  <span className={isAhead ? "text-positive" : "text-negative"}>
-                    {isAhead ? "ahead" : "behind"}
-                  </span>
-                </span>
-              </motion.button>
-            </motion.li>
-          );
-        })}
-      </ul>
+                  layoutId="lab-idea"
+                  className="absolute inset-x-0 bottom-1.5 h-0.5 rounded-full"
+                  style={{ background: color }}
+                  transition={{ type: "spring", stiffness: 420, damping: 36 }}
+                />
+              )}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={(event) => onPick(id, event.currentTarget.getBoundingClientRect())}
+          data-lab-start=""
+          className="group flex h-14 w-full shrink-0 touch-manipulation items-center justify-center gap-2 rounded-full bg-foreground px-8 text-base font-semibold text-background outline-none transition-transform duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background md:h-16 md:w-auto md:text-lg"
+        >
+          Simulate it
+          <ArrowRight className="size-5 transition-transform duration-150 group-hover:translate-x-1" />
+        </button>
+      </div>
     </div>
   );
 }

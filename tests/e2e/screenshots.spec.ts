@@ -154,6 +154,7 @@ for (const { name, options } of [
       await page.waitForTimeout(1800);
       await page.screenshot({ path: path.join(SCREENSHOTS_DIR, `${name}-start.png`) });
       await page.getByRole("button", { name: /buy a car/i }).click();
+      await page.getByRole("button", { name: "Simulate it" }).click();
       await next();
       await flow.getByRole("button", { name: /finance it/i }).click();
       await next("Next", "loan");
@@ -166,6 +167,8 @@ for (const { name, options } of [
       await next("Next", "name");
       await flow.getByLabel("Amount").pressSequentially("4500");
       await next("Next", "amount");
+      await page.waitForTimeout(1300);
+      await page.screenshot({ path: path.join(SCREENSHOTS_DIR, `${name}-paths.png`) });
       await flow.getByRole("button", { name: /finance it/i }).click();
       await next();
       await next("See what happens", "when");

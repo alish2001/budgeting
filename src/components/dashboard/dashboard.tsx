@@ -154,7 +154,8 @@ export function Dashboard() {
       <main id="main" className="mx-auto max-w-6xl px-4 pb-32 pt-6 sm:px-6 sm:pt-12 md:pb-16">
         <h1 className="sr-only">{state.name ?? "Your plan"}</h1>
         <AnimatePresence initial={false}>
-          {isSamplePlan(state) && hasData && (
+          {/* Lab names the sample plan itself */}
+          {isSamplePlan(state) && hasData && view !== "lab" && (
             <Reveal key="sample">
               <div className="mb-8 flex items-center gap-4 rounded-xl bg-muted py-2 pl-4 pr-2 text-sm">
                 <p className="min-w-0 flex-1 text-muted-foreground">
