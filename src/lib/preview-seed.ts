@@ -1,0 +1,14 @@
+import { CURRENT_PLAN_STORAGE_KEY } from "@/lib/budget-storage";
+
+/**
+ * For design previews only: opens on made-up numbers when nothing is stored yet,
+ * so a preview link has something to show. Not for main.
+ */
+const PLAN = {"version":3,"currentPlan":{"id":"p1","name":"Made-up plan","schemaVersion":3,"incomeItems":[{"id":"i1","label":"Salary","amount":9000,"sortOrder":0,"pay":{"country":"CA","region":"ON","gross":120000,"ownRrspPercent":5,"employerRrspPercent":4}}],"categories":[{"id":"home","name":"Home","targetPercentage":0,"colorToken":"#6e5ff0","sortOrder":0,"parentCategoryId":null,"createdAt":"2026-12-01T12:00:00.000Z","updatedAt":"2026-12-01T12:00:00.000Z"},{"id":"life","name":"Life","targetPercentage":0,"colorToken":"#f0607a","sortOrder":1,"parentCategoryId":null,"createdAt":"2026-12-01T12:00:00.000Z","updatedAt":"2026-12-01T12:00:00.000Z"},{"id":"fut","name":"Savings","targetPercentage":0,"colorToken":"#0ea5a0","sortOrder":2,"parentCategoryId":null,"kind":"save","createdAt":"2026-12-01T12:00:00.000Z","updatedAt":"2026-12-01T12:00:00.000Z"},{"id":"go","name":"Getting around","targetPercentage":0,"colorToken":"#c98516","sortOrder":3,"parentCategoryId":null,"createdAt":"2026-12-01T12:00:00.000Z","updatedAt":"2026-12-01T12:00:00.000Z"}],"budgetItems":[{"id":"b1","label":"Rent","amount":1950,"categoryId":"home","sortOrder":0},{"id":"b2","label":"Utilities","amount":120,"categoryId":"home","sortOrder":1},{"id":"b3","label":"Internet","amount":65,"categoryId":"home","sortOrder":2},{"id":"b4","label":"Groceries","amount":560,"categoryId":"life","sortOrder":3},{"id":"b5","label":"Dining out","amount":380,"categoryId":"life","sortOrder":4},{"id":"b6","label":"Travel","amount":300,"categoryId":"life","sortOrder":5},{"id":"b7","label":"Subscriptions","amount":48,"categoryId":"life","sortOrder":6},{"id":"b8","label":"TFSA","amount":600,"categoryId":"fut","sortOrder":7},{"id":"b9","label":"Emergency fund","amount":250,"categoryId":"fut","sortOrder":8},{"id":"b10","label":"Transit","amount":128,"categoryId":"go","sortOrder":9},{"id":"b11","label":"Car loan","amount":390,"categoryId":"go","sortOrder":10,"debt":{"balance":14000,"annualRate":6.5}}],"settings":{"unassignedBehavior":"keep","assets":[{"id":"a1","label":"Emergency fund","kind":"cash","value":18000},{"id":"a2","label":"TFSA","kind":"invested","value":42000},{"id":"a3","label":"RRSP","kind":"retirement","value":38000},{"id":"a4","label":"Car","kind":"vehicle","value":16000}]},"selectedCategoryId":null,"createdAt":"2026-12-01T12:00:00.000Z","updatedAt":"2026-12-01T12:00:00.000Z"}};
+
+export const PREVIEW_SEED_SCRIPT = `try {
+  if (!localStorage.getItem("${CURRENT_PLAN_STORAGE_KEY}")) {
+    localStorage.setItem("${CURRENT_PLAN_STORAGE_KEY}", ${JSON.stringify(JSON.stringify(PLAN))});
+    localStorage.setItem("oversight-tour-seen", "true");
+  }
+} catch {}`;

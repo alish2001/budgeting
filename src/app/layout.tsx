@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Telemetry } from "@/components/telemetry";
 import { ThemeProvider } from "@/components/theme-provider";
 import { BOOT_SCRIPT } from "@/lib/boot-script";
+import { PREVIEW_SEED_SCRIPT } from "@/lib/preview-seed";
 import { DesignLanguageProvider } from "@/lib/design-language-context";
 import {
   DEFAULT_DESIGN_LANGUAGE,
@@ -110,7 +111,7 @@ export default function RootLayout({
           rel="stylesheet"
           href="https://fonts.googleapis.com/css2?family=Libre+Baskerville:wght@400;700&display=swap"
         />
-        <script dangerouslySetInnerHTML={{ __html: designLanguageInitScript + BOOT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: designLanguageInitScript + PREVIEW_SEED_SCRIPT + BOOT_SCRIPT }} />
       </head>
       <body className="font-sans antialiased">
         <ThemeProvider
