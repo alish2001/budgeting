@@ -1,12 +1,14 @@
+import { createHash } from "node:crypto";
 import { Pool } from "pg";
-import { createAuth } from "@/backend/auth";
+import { createNeonLogin, createOwnLogin, type Login } from "@/backend/auth";
 import type { Database } from "@/backend/db";
 import { createPostgres } from "@/backend/postgres";
 import { addPerson } from "@/backend/people";
+import { HAS_BACKEND } from "@/lib/has-backend";
 
 interface Server {
   database: Database;
-  auth: ReturnType<typeof createAuth>;
+  login: Login;
 }
 
 let server: Server | null = null;
@@ -16,22 +18,34 @@ let server: Server | null = null;
  * an app that keeps everything on the device.
  */
 export function getServer(): Server | null {
-  const { DATABASE_URL, BETTER_AUTH_SECRET, BETTER_AUTH_URL = "http://localhost:3000" } = process.env;
-  if (!DATABASE_URL) return null;
-  if (!BETTER_AUTH_SECRET) throw new Error("BETTER_AUTH_SECRET is missing");
+  const { DATABASE_URL } = process.env;
+  if (!HAS_BACKEND || !DATABASE_URL) return null;
   // Few connections: each running copy of the site keeps its own.
   const make = () => {
     const pool = new Pool({ connectionString: DATABASE_URL, max: 5, idleTimeoutMillis: 10_000 });
-    return { database: createPostgres(pool), auth: createAuth(pool, { url: BETTER_AUTH_URL, secret: BETTER_AUTH_SECRET }) };
+    return { database: createPostgres(pool), login: createLogin(pool, DATABASE_URL) };
   };
   return (server ??= make());
 }
 
+/** Neon's login where there is one, ours everywhere else. */
+export function createLogin(pool: Pool, databaseUrl: string): Login {
+  const { NEON_AUTH_BASE_URL, NEON_AUTH_COOKIE_SECRET, BETTER_AUTH_SECRET, BETTER_AUTH_URL = "http://localhost:3000" } = process.env;
+  if (NEON_AUTH_BASE_URL) {
+    // It only signs a short copy of the session for the browser, never what we trust, so
+    // the database's own address (which holds a password) is secret enough to make one.
+    const cookieSecret = NEON_AUTH_COOKIE_SECRET ?? createHash("sha256").update(`cookies:${databaseUrl}`).digest("hex");
+    return createNeonLogin({ url: NEON_AUTH_BASE_URL, cookieSecret });
+  }
+  if (!BETTER_AUTH_SECRET) throw new Error("BETTER_AUTH_SECRET is missing");
+  return createOwnLogin(pool, { url: BETTER_AUTH_URL, secret: BETTER_AUTH_SECRET });
+}
+
 /** The signed-in person's id, with a profile to hang their money on. */
-async function whoIs({ auth, database }: Server, request: Request): Promise<string | null> {
-  const session = await auth.api.getSession({ headers: request.headers });
-  if (!session) return null;
-  const { id } = session.user;
+async function whoIs({ login, database }: Server, request: Request): Promise<string | null> {
+  const token = request.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1];
+  const id = token && (await login.verify(token));
+  if (!id) return null;
   await addPerson(database, id);
   return id;
 }
@@ -43,10 +57,6 @@ export function withUser(
   return async (request: Request, context: { params: Promise<Record<string, string>> }): Promise<Response> => {
     const current = getServer();
     if (!current) return Response.json({ error: "No database" }, { status: 404 });
-    // A form on another site can send a cookie, but not JSON.
-    if (request.method !== "GET" && !request.headers.get("content-type")?.startsWith("application/json")) {
-      return Response.json({ error: "Send JSON" }, { status: 415 });
-    }
     const userId = await whoIs(current, request);
     if (!userId) return Response.json({ error: "Not signed in" }, { status: 401 });
     const result = await handle({ request, database: current.database, userId, params: await context.params });

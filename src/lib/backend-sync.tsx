@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Cloud, CloudOff } from "lucide-react";
 import type { AppChanges, StoredState } from "@/backend/plan-store";
+import { callApi } from "@/lib/api";
 import { useBudget } from "@/lib/budget-context";
 import { normalizePlan } from "@/lib/budget-normalize";
 import { hasPlanData } from "@/lib/budget-plan";
@@ -47,7 +48,7 @@ export function BackendSync() {
   }, []);
 
   const pull = useCallback(async () => {
-    const response = await fetch("/api/state").catch(() => null);
+    const response = await callApi("/api/state").catch(() => null);
     if (!response) return setStatus("offline");
     if (response.status === 401) return setStatus("signed-out");
     if (!response.ok) return setStatus("offline");
@@ -97,11 +98,7 @@ export function BackendSync() {
     isBusy.current = true;
     setStatus("saving");
     try {
-      const response = await fetch("/api/state", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...changes, revision: revision.current }),
-      });
+      const response = await callApi("/api/state", { method: "PUT", body: { ...changes, revision: revision.current } });
       if (response.status === 409) {
         window.localStorage.removeItem(SYNCED_KEY);
         await pull();

@@ -3,6 +3,7 @@ import { refreshEstimates } from "@/backend/prices/estimates";
 import {
   addPastPurchase, getAccountFacts, getHoldings, getMoments, getSpendingByTag, getWorthHistory, type PastPurchase,
 } from "@/backend/queries";
+import { callApi } from "@/lib/api";
 
 /**
  * Every question a screen can ask, by name. A page can answer them from a database
@@ -30,11 +31,7 @@ export type MoneySource = ReturnType<typeof createMoneySource>;
 /** The same questions, answered by the server for whoever is signed in. */
 export function createRemoteSource(): MoneySource {
   const send = (question: string) => async (input: unknown = {}) => {
-    const response = await fetch(`/api/money/${question}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    const response = await callApi(`/api/money/${question}`, { method: "POST", body: input });
     if (!response.ok) throw new Error(`${question}: ${response.status}`);
     return response.json();
   };

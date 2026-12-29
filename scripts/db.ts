@@ -11,17 +11,17 @@ import { addPerson } from "@/backend/people";
 import { createPostgres } from "@/backend/postgres";
 import { refreshEstimates } from "@/backend/prices/estimates";
 import { bankOfCanada, refreshMarketPrices } from "@/backend/prices/market";
-import { createAuth } from "@/backend/auth";
 import { addSample } from "@/backend/sample";
+import { createLogin } from "@/backend/server";
 
-const { DATABASE_URL = "postgres://postgres:oversight@localhost:5432/oversight" } = process.env;
+const { DATABASE_URL_UNPOOLED, DATABASE_URL = "postgres://postgres:oversight@localhost:5432/oversight" } = process.env;
 const [command, email] = process.argv.slice(2);
-const pool = new Pool({ connectionString: DATABASE_URL });
+const pool = new Pool({ connectionString: DATABASE_URL_UNPOOLED ?? DATABASE_URL });
 const database = createPostgres(pool);
 const today = new Date().toISOString().slice(0, 10);
 
 async function findPerson(db: Database): Promise<string> {
-  const [row] = await db.asSystem((tx) => tx.query<{ id: string }>("select id from auth_users where email = $1", [email ?? ""]));
+  const [row] = await db.asSystem((tx) => tx.query<{ id: string }>(`select id from ${createLogin(pool, DATABASE_URL).usersTable} where email = $1`, [email ?? ""]));
   if (!row) throw new Error("Give the email of someone who has signed up");
   await addPerson(db, row.id);
   return row.id;
@@ -33,11 +33,20 @@ const COMMANDS: Record<string, () => Promise<unknown>> = {
   /** A login you can use straight away: demo@example.com / oversight-demo. */
   async sample() {
     await migrate(database);
-    const auth = createAuth(pool, { url: "http://localhost:3000", secret: process.env.BETTER_AUTH_SECRET ?? crypto.randomUUID() + crypto.randomUUID() });
-    const known = await pool.query("select 1 from auth_users where email = 'demo@example.com'");
-    if (known.rows.length > 0) return "already there";
-    const { user } = await auth.api.signUpEmail({ body: { name: "Demo", email: "demo@example.com", password: "oversight-demo" } });
-    await addSample(database, today, user.id);
+    const login = createLogin(pool, DATABASE_URL);
+    const origin = process.env.NEON_AUTH_BASE_URL ? "http://localhost:3000" : (process.env.BETTER_AUTH_URL ?? "http://localhost:3000");
+    const ask = async (what: string) => {
+      const response = await login.handle(new Request(`${origin}/api/auth/${what}/email`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin },
+        body: JSON.stringify({ name: "Demo", email: "demo@example.com", password: "oversight-demo" }),
+      }));
+      return response.ok ? ((await response.json()) as { user: { id: string } }).user.id : null;
+    };
+    const id = (await ask("sign-in")) ?? (await ask("sign-up"));
+    if (!id) throw new Error("Couldn’t sign the demo person in or up");
+    const known = await pool.query("select 1 from accounts join members using (space_id) where user_id = $1 limit 1", [id]);
+    if (known.rows.length === 0) await addSample(database, today, id);
     return "demo@example.com / oversight-demo";
   },
 

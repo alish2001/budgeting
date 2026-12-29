@@ -478,6 +478,9 @@ Off unless the app is built with `NEXT_PUBLIC_BACKEND=on` and runs with `DATABAS
 - **App sync** (`src/lib/backend-sync.tsx`): the app still works from localStorage. `/api/state` refuses a save made from an old revision (409); the other copy is kept as a saved plan
 - **Ids**: ids that aren’t UUIDs (`lunchmoney:123`) become one per space, and `app_ids` gives the app its own back. Lunch Money ids map to `source_records` instead (`toRecord`), so importing in the app and on the server is the same row
 - **Imports bump `plans.revision`**: a save sends everything the app knows, so one made before it saw an import would delete it
+- **Login is separate** (`auth.ts`): the site signs in under `/api/auth` and gets a 15-minute token; every other request carries it (`callApi` in `src/lib/api.ts`), and the backend only checks its signature. So the backend can be rewritten in any language against the same `/api` addresses, and login can move, without the site or the tables changing. Neon’s hosted Better Auth is used where `NEON_AUTH_BASE_URL` is set, our own everywhere else (Docker, or after leaving Neon)
+- **Staying able to leave Neon**: refer to people only by id, with no foreign keys into `neon_auth`, no `auth.uid()`, and none of Neon’s Data API, Functions or Realtime
+- **Previews** (`scripts/vercel-build.ts`): a preview with a database switches storage on, runs the migrations and adds the made-up sample. The live site stays off until `NEXT_PUBLIC_BACKEND=on` is set for Production. Neon only lets people sign in from addresses on its trusted list, so a new preview address has to be added there. Previews copy Neon’s default branch: real finances must live in a separate Neon project
 - **Changing the schema**: add a new numbered migration, never edit one that has run on real data
 - Never put real finances or keys in this public repo. `sample.ts` is invented
 

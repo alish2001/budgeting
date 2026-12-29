@@ -54,7 +54,7 @@ docker compose up --build        # Postgres, login and the app on http://localho
 ```
 
 Sign in as `demo@example.com` with `oversight-demo` to look around ten made-up years. To use another Postgres, build with
-`NEXT_PUBLIC_BACKEND=on`, and set `DATABASE_URL`, `BETTER_AUTH_URL` and `BETTER_AUTH_SECRET` when it runs.
+`NEXT_PUBLIC_BACKEND=on`, and set `DATABASE_URL`, `BETTER_AUTH_URL` and `BETTER_AUTH_SECRET` when it runs. On Neon, set `NEON_AUTH_BASE_URL` instead of the last two to use its hosted login.
 
 ```bash
 bun run db migrate               # create or update the tables

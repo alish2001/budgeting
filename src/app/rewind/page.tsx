@@ -7,6 +7,7 @@ import { createRemoteSource } from "@/backend/money-source";
 import { openPageDatabase, type PageSource } from "@/components/rewind/page-database";
 import { Rewind } from "@/components/rewind/rewind";
 import { SignIn } from "@/components/rewind/sign-in";
+import { getToken } from "@/lib/api";
 import { HAS_BACKEND } from "@/lib/has-backend";
 import { localToday } from "@/lib/bank-csv";
 
@@ -38,7 +39,7 @@ function SignedIn({ today }: { today: string }) {
   const [isIn, setIsIn] = useState<boolean | null>(null);
 
   useEffect(() => {
-    fetch("/api/auth/get-session").then((response) => response.json()).then((session) => setIsIn(session !== null), () => setIsIn(false));
+    getToken().then((token) => setIsIn(token !== null), () => setIsIn(false));
   }, []);
 
   if (isIn === null) return null;
