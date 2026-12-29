@@ -23,8 +23,8 @@ async function openLab(page: Page) {
 }
 
 async function add(page: Page, name: RegExp) {
-  await page.getByRole("main").getByRole("button", { name }).click();
-  await page.getByRole("button", { name: "Simulate it" }).click();
+  await page.getByRole("button", { name: "Something else" }).click();
+  await page.getByRole("menuitem", { name }).click();
 }
 
 const flow = (page: Page) => page.getByRole("dialog");
@@ -36,6 +36,27 @@ async function finish(page: Page) {
   await flow(page).getByRole("button", { name: "Save to Lab" }).click();
   await expect(flow(page)).toHaveCount(0);
 }
+
+test("ideas go by on their own, and the one on show can be simulated", async ({ page }) => {
+  await openLab(page);
+  const start = page.getByRole("button", { name: "Simulate it" });
+  await expect(start).toHaveAccessibleDescription(/a car\?/);
+  await expect(start).toHaveAccessibleDescription(/100 goats\?/, { timeout: 6_000 });
+  // About to pick it, so it stays put
+  await start.hover();
+  for (let skipped = 0; skipped < 2; skipped += 1) {
+    await page.getByRole("button", { name: "Next idea" }).press("Enter");
+  }
+  await expect(start).toHaveAccessibleDescription(/a mattress\?/);
+  await start.click();
+  await expect(flow(page).getByLabel("Name")).toHaveAttribute("placeholder", "Mattress");
+  await next(page);
+  await expect(flow(page).getByLabel("Amount")).toHaveValue("4,500");
+  await next(page);
+  await flow(page).getByRole("button", { name: /pay in full/i }).click();
+  await finish(page);
+  await expect(page.getByRole("button", { name: /edit mattress: \$4,500/i })).toBeFocused();
+});
 
 test("try a purchase, finance it, and find it after a reload", async ({ page }) => {
   await openLab(page);
@@ -80,7 +101,7 @@ test("opportunity cost shows what the money could have earned", async ({ page })
   await openLab(page);
   await add(page, /buy something/i);
   await flow(page).getByRole("button", { name: "Laptop" }).click();
-  await expect(flow(page).getByRole("heading", { name: "How much is the Laptop?" })).toBeVisible();
+  await expect(flow(page).getByRole("heading", { name: "How much for the Laptop?" })).toBeVisible();
   await page.keyboard.type("10000");
   await page.keyboard.press("Enter");
   await flow(page).getByRole("button", { name: /pay in full/i }).click();
@@ -142,9 +163,9 @@ test("cancelling something new leaves nothing behind", async ({ page }) => {
   await add(page, /new monthly cost/i);
   await page.keyboard.type("Daycare");
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: /buy a car/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Simulate it" })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("button", { name: /buy a car/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Simulate it" })).toBeVisible();
 });
 
 test("a backup brings its scenarios back", async ({ page }) => {
@@ -185,9 +206,9 @@ test.describe("phone", () => {
       await button.tap();
     };
     await page.getByRole("navigation").getByRole("radio", { name: "Lab" }).tap();
-    await page.getByRole("button", { name: /buy a home/i }).tap();
     await expectNoOverflow();
-    await page.getByRole("button", { name: "Simulate it" }).tap();
+    await page.getByRole("button", { name: "Something else" }).tap();
+    await page.getByRole("menuitem", { name: /buy a home/i }).tap();
     // Focused by the same tap, which is what lets a phone open its keyboard
     await expect(flow(page).getByLabel("Amount")).toBeFocused();
     await expect(flow(page).getByLabel("Amount")).toHaveAttribute("inputmode", "decimal");

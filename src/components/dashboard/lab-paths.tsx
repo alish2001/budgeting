@@ -18,6 +18,9 @@ function pointAt(end: number, t: number) {
   return { left: `${along(0)}%`, top: `${along(1)}%` };
 }
 
+/** How long the chosen path takes to light up. */
+const CHOSEN_SECONDS = 0.55;
+
 /** Paying in full or over time, as two lives to choose between. */
 export function PayPaths({
   draft,
@@ -72,10 +75,10 @@ export function PayPaths({
     ];
   }, [draft, initialLoan, assumptions]);
 
-  // Long enough to see the path light up
+  // Long enough to see the light travel up it
   useEffect(() => {
     if (chosen === null) return;
-    const timer = window.setTimeout(() => onChoose(paths[chosen].scenario), reduceMotion ? 0 : 320);
+    const timer = window.setTimeout(() => onChoose(paths[chosen].scenario), reduceMotion ? 0 : CHOSEN_SECONDS * 1000);
     return () => window.clearTimeout(timer);
   }, [chosen, onChoose, paths, reduceMotion]);
 
@@ -105,6 +108,19 @@ export function PayPaths({
               <g key={end} className="transition-opacity duration-300" opacity={lit === null || lit === index ? 1 : 0.25}>
                 <path d={d} fill="none" stroke={`url(#${fadeId})`} strokeWidth={26} strokeLinecap="round" vectorEffect="non-scaling-stroke" className="transition-opacity duration-300" opacity={lit === index ? 0.4 : 0.14} />
                 <path d={d} fill="none" stroke={`url(#${fadeId})`} strokeWidth={3} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                {chosen === index && !reduceMotion && (
+                  <motion.path
+                    d={d}
+                    fill="none"
+                    stroke={color}
+                    strokeWidth={5}
+                    strokeLinecap="round"
+                    vectorEffect="non-scaling-stroke"
+                    initial={{ clipPath: "inset(100% -20% 0% -20%)" }}
+                    animate={{ clipPath: "inset(0% -20% 0% -20%)" }}
+                    transition={{ duration: CHOSEN_SECONDS, ease: EASE_OUT }}
+                  />
+                )}
               </g>
             );
           })}
@@ -120,9 +136,16 @@ export function PayPaths({
               )}
               style={{ ...pointAt(ENDS[index], index === 0 ? 0.5 : 0.3 + (payment / payments) * 0.68), background: color }}
               initial={reduceMotion ? false : { scale: 0 }}
-              animate={{ scale: 1, opacity: lit === null || lit === index ? 1 : 0.25 }}
+              // The payments go by one after another
+              animate={{
+                scale: chosen === index && !reduceMotion ? [1, 1.5, 1] : 1,
+                opacity: lit === null || lit === index ? 1 : 0.25,
+              }}
               transition={{
-                scale: { type: "spring", stiffness: 420, damping: 22, delay: 0.3 + payment * 0.04 },
+                scale:
+                  chosen === index
+                    ? { duration: 0.24, delay: (payment / payments) * (CHOSEN_SECONDS - 0.24) }
+                    : { type: "spring", stiffness: 420, damping: 22, delay: 0.3 + payment * 0.04 },
                 opacity: { duration: 0.25 },
               }}
             />

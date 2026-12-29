@@ -357,17 +357,27 @@ export function OpportunityCost({
   );
 }
 
-export function Verdict({ difference, className }: { difference: number; className?: string }) {
+export function Verdict({
+  difference,
+  isPending = false,
+  className,
+}: {
+  difference: number;
+  /** Keeps its place, but says nothing until there is an answer. */
+  isPending?: boolean;
+  className?: string;
+}) {
   const rounded = Math.round(difference);
   return (
     <motion.span
       // Nudges when the answer flips
-      key={Math.sign(rounded)}
+      key={isPending ? "pending" : Math.sign(rounded)}
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.25, ease: EASE_OUT }}
       className={cn(
         "font-medium",
+        isPending && "invisible",
         rounded === 0 ? "text-muted-foreground" : rounded > 0 ? "text-positive" : "text-negative",
         className,
       )}

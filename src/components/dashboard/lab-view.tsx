@@ -7,7 +7,7 @@ import { ChevronDown, Plus } from "lucide-react";
 import { EmptyView } from "@/components/dashboard/flow-view";
 import { NumberField } from "@/components/dashboard/lab-fields";
 import type { Box, LabFlowProps } from "@/components/dashboard/lab-flow";
-import { LabStart, TEMPLATES } from "@/components/dashboard/lab-start";
+import { LabStart, TemplateMenu, TEMPLATES } from "@/components/dashboard/lab-start";
 import {
   EASE_OUT,
   getTintColor,
@@ -26,12 +26,6 @@ import { ScenarioEditor } from "@/components/dashboard/scenario-editor";
 import { Segmented } from "@/components/dashboard/segmented";
 import { ValueChart } from "@/components/dashboard/value-chart";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { useBudget } from "@/lib/budget-context";
 import { createId, getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
 import { getDebtProjection, getDebts } from "@/lib/debt";
@@ -48,7 +42,6 @@ import {
   simulate,
   summarizeLoan,
   toMonthKey,
-  type ScenarioTemplate,
 } from "@/lib/lab";
 import {
   DEFAULT_ANNUAL_INFLATION,
@@ -97,7 +90,7 @@ function tintOf(scenario: Scenario, index: number): number {
   return scenario.tint ?? getStartTint(index);
 }
 
-type PendingFlow = Pick<LabFlowProps, "template" | "origin" | "takenTints" | "initial">;
+type PendingFlow = Pick<LabFlowProps, "template" | "origin" | "takenTints" | "initial" | "suggestion">;
 
 /** Scrolls so a new row can be seen, with as much of the result above it as fits. */
 function bringIntoView(id: string): Box | null {
@@ -176,7 +169,7 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
       (item) => /\b(rent|mortgage)\b/i.test(item.label) && !isSavingsCategory(state, item.categoryId),
     )?.amount ?? 0;
 
-  const add = (template: ScenarioTemplate, origin: Box) => {
+  const add: React.ComponentProps<typeof TemplateMenu>["onPick"] = (template, origin, idea) => {
     setEditing(null);
     const takenTints = saved.map(tintOf);
     const scenario = createScenario(template, {
@@ -185,10 +178,13 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
       income,
       rent,
     });
-    const idea = TEMPLATES.findIndex(({ id }) => id === template);
-    const initial = { ...scenario, tint: avoidTints(getStartTint(idea), takenTints) };
+    const tint = idea?.tint ?? getStartTint(TEMPLATES.findIndex(({ id }) => id === template));
+    const initial = {
+      ...scenario,
+      tint: avoidTints(tint, takenTints),
+    };
     // Now, while the tap still counts: a phone only opens its keyboard then
-    flushSync(() => setFlow({ template, origin, takenTints, initial }));
+    flushSync(() => setFlow({ template, origin, takenTints, initial, suggestion: idea?.suggestion }));
   };
 
   const focusRow = (id: string | undefined) => {
@@ -250,7 +246,7 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
       <>
         {flowDialog}
         <div key="start" ref={heroRef}>
-          <LabStart assumptions={assumptions} planName={isSamplePlan(state) ? "the sample plan" : "your plan"} income={income} rent={rent} onPick={add} />
+          <LabStart assumptions={assumptions} planName={isSamplePlan(state) ? "the sample plan" : "your plan"} income={income} rent={rent} isPaused={flow !== null} onPick={add} />
         </div>
       </>
     );
@@ -283,7 +279,7 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
   return (
     <>
       {flowDialog}
-      <StickyResult isShown={!isResultVisible} difference={values[months] - baseline[months]} leftThen={leftThen} values={values} baseline={baseline} />
+      <StickyResult isShown={!isResultVisible && !flow} difference={values[months] - baseline[months]} leftThen={leftThen} values={values} baseline={baseline} />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:gap-12">
         {/* On a wide screen the result stays put while you work through the options. */}
         <div className="min-w-0 lg:[@media(min-height:47rem)]:sticky lg:[@media(min-height:47rem)]:top-20 lg:self-start">
@@ -298,7 +294,7 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
                   value={Math.abs(difference)}
                   className="display-number block text-[clamp(3rem,15vw,7.5rem)] font-semibold"
                 />
-                <Verdict difference={difference} className="text-xl sm:text-3xl" />
+                <Verdict isPending={!hasOpened} difference={difference} className="text-xl sm:text-3xl" />
               </p>
               <p className="mt-3 min-h-5 text-sm tabular-nums text-muted-foreground">
                 {active.length === 0 ? (
@@ -385,27 +381,15 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
                 ))}
               </AnimatePresence>
             </div>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  data-lab-add=""
-                  className="mt-2 -ml-1 text-muted-foreground hover:text-foreground pointer-coarse:h-11"
-                >
-                  <Plus /> Try something else
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
-                {TEMPLATES.map(({ id, title, Icon }) => (
-                  <DropdownMenuItem key={id} onSelect={() => {
-                      const button = document.querySelector("[data-lab-add]");
-                      if (button) add(id, button.getBoundingClientRect());
-                    }}>
-                    <Icon className="size-4" /> {title}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <TemplateMenu onPick={add}>
+              <Button
+                variant="ghost"
+                data-lab-add=""
+                className="mt-2 -ml-1 text-muted-foreground hover:text-foreground pointer-coarse:h-11"
+              >
+                <Plus /> Try something else
+              </Button>
+            </TemplateMenu>
           </section>
 
           <section className="border-t border-border pt-5 text-sm sm:text-base">

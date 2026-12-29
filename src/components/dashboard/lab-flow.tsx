@@ -9,6 +9,7 @@ import { BigAmount, BigText, Chips, Dial, widthInEms } from "@/components/dashbo
 import { PayPaths } from "@/components/dashboard/lab-paths";
 import { roomyMax } from "@/components/dashboard/lab-fields";
 import { EASE_OUT, getTintColor, Verdict } from "@/components/dashboard/lab-visuals";
+import type { Suggestion } from "@/components/dashboard/lab-start";
 import { Money } from "@/components/dashboard/money";
 import { lengthOptions } from "@/components/dashboard/scenario-editor";
 import { Segmented } from "@/components/dashboard/segmented";
@@ -71,6 +72,10 @@ function describeForTint(draft: Scenario, initial: Scenario): Description {
   };
 }
 
+function withSuggestion(draft: Scenario, { name, price }: Suggestion): Scenario {
+  return draft.kind === "cash" ? { ...draft, label: name } : { ...draft, label: name, price };
+}
+
 /** From 0, nothing said yet, to 1, the whole picture. */
 function getCertainty(step: Step, index: number, count: number, draft: Scenario, initial: Scenario) {
   const typed =
@@ -97,7 +102,7 @@ function getQuestion(step: Step, template: ScenarioTemplate, draft: Scenario): s
       if (template === "monthly") return `How much is ${name || "it"} a month?`;
       if (template === "home") return "What would the home cost?";
       if (template === "car") return "What would the car cost?";
-      return `How much is ${name ? `the ${name}` : "it"}?`;
+      return `How much for ${name ? `the ${name}` : "it"}?`;
     case "pay":
       return "How would you pay?";
     case "loan":
@@ -141,6 +146,7 @@ export interface LabFlowProps {
   template: ScenarioTemplate;
   /** A starting point, with the usual figures filled in. */
   initial: Scenario;
+  suggestion?: Suggestion;
   /** Tints that other scenarios already have. */
   takenTints: number[];
   /** What was tapped. The screen grows out of it. */
@@ -159,6 +165,7 @@ export interface LabFlowProps {
 export function LabFlow({
   template,
   initial,
+  suggestion,
   takenTints,
   origin,
   assumptions,
@@ -172,6 +179,7 @@ export function LabFlow({
   const visible = useVisibleArea();
   const [draft, setDraft] = useState(initial);
   const [step, setStep] = useState<Step>(() => getSteps(template, initial)[0]);
+  const [tookSuggestion, setTookSuggestion] = useState(false);
   const [direction, setDirection] = useState(1);
   const [leavingTo, setLeavingTo] = useState<Box | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -197,6 +205,11 @@ export function LabFlow({
     },
     [template],
   );
+  const rename = (label: string) => {
+    // Another thing has another price
+    setDraft(tookSuggestion && draft.kind !== "cash" ? { ...draft, label, price: 0 } : { ...draft, label });
+    setTookSuggestion(false);
+  };
   const save = () => {
     if (isLeaving) return;
     let landed: Box | null = null;
@@ -208,7 +221,13 @@ export function LabFlow({
   const next = () => {
     if (!canContinue) return;
     if (step === "result") save();
-    else goTo(index + 1);
+    else {
+      if (step === "name" && suggestion && !draft.label.trim()) {
+        setTookSuggestion(true);
+        setDraft(withSuggestion(draft, suggestion));
+      }
+      goTo(index + 1);
+    }
   };
 
   // Screens without a field of their own hand focus to their question.
@@ -220,7 +239,7 @@ export function LabFlow({
   }, [step]);
 
   const purchase = draft.kind === "cash" ? null : draft;
-  const tint = getTint(initial.tint ?? 0, describeForTint(draft, initial), takenTints);
+  const tint = getTint(initial.tint ?? 0, describeForTint(draft, tookSuggestion && suggestion ? withSuggestion(initial, suggestion) : initial), takenTints);
   const certainty = getCertainty(step, index, steps.length, draft, initial);
   const { designLanguage } = useDesignLanguage();
   const accent = getTintColor(tint, designLanguage);
@@ -280,6 +299,15 @@ export function LabFlow({
             }
             onAnimationComplete={() => isLeaving && onClosed()}
           >
+            {/* What shrinks into the card is a piece of its colour */}
+            <motion.div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{ background: "color-mix(in oklab, var(--lab-color) 55%, var(--card))" }}
+              initial={false}
+              animate={{ opacity: isLeaving && leavingTo !== origin && !reduceMotion ? 1 : 0 }}
+              transition={{ duration: 0.3, ease: EASE_OUT }}
+            />
             <motion.div
               className="absolute inset-x-0 mx-auto flex max-w-6xl flex-col px-4 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-8"
               style={
@@ -364,16 +392,16 @@ export function LabFlow({
                           <BigText
                             label="Name"
                             value={draft.label}
-                            placeholder={NAME_IDEAS[template]?.[0] ?? "Name"}
+                            placeholder={suggestion?.name ?? NAME_IDEAS[template]?.[0] ?? "Name"}
                             color={color}
-                            onChange={(label) => setDraft({ ...draft, label })}
+                            onChange={rename}
                           />
                         </div>
                         <Chips
                           label="Ideas"
                           options={(NAME_IDEAS[template] ?? []).map((idea) => ({ value: idea, label: idea }))}
                           onChange={(label) => {
-                            setDraft({ ...draft, label });
+                            rename(label);
                             goTo(index + 1);
                           }}
                         />
@@ -414,12 +442,21 @@ export function LabFlow({
                     )}
 
                     {step === "result" && (
-                      <ResultStep draft={draft} assumptions={assumptions} leftNow={leftNow} />
+                      <ResultStep draft={draft} color={color} assumptions={assumptions} leftNow={leftNow} />
                     )}
                   </motion.section>
                 </AnimatePresence>
               </div>
 
+              {/* The last question's button lights up: the answer is one tap away */}
+              <motion.div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 mx-auto h-28 max-w-lg"
+                style={{ background: "radial-gradient(closest-side, var(--lab-color), transparent)" }}
+                initial={false}
+                animate={{ opacity: index === steps.length - 2 && step !== "pay" ? 0.5 : 0 }}
+                transition={{ duration: 0.6, ease: EASE_OUT }}
+              />
               {step !== "pay" && (
                 <button
                   type="button"
@@ -433,7 +470,7 @@ export function LabFlow({
                     ? "Save to Lab"
                     : index === steps.length - 2
                       ? "See what happens"
-                      : step === "name" && !draft.label.trim()
+                      : step === "name" && !draft.label.trim() && !suggestion
                         ? "Skip"
                         : "Next"}
                 </button>
@@ -766,10 +803,12 @@ function WhenStep({
 
 function ResultStep({
   draft,
+  color,
   assumptions,
   leftNow,
 }: {
   draft: Scenario;
+  color: string;
   assumptions: Omit<SimulationInput, "scenarios">;
   leftNow: number;
 }) {
@@ -800,7 +839,7 @@ function ResultStep({
         <div className="mt-3">
           <BigMoney value={Math.abs(difference)} max={14} share={17} />
         </div>
-        <Verdict difference={difference} className="mt-1 text-2xl sm:text-5xl [@media(max-height:30rem)]:text-2xl" />
+        <Verdict isPending={!isShown} difference={difference} className="mt-1 text-2xl sm:text-5xl [@media(max-height:30rem)]:text-2xl" />
       </div>
       <ValueChart
         className="h-[clamp(5.5rem,18dvh,15rem)] w-full shrink-0 [@media(max-height:30rem)]:hidden"
@@ -809,7 +848,7 @@ function ResultStep({
         baseline={result.baseline}
         baselineLabel="Current plan"
         showsGap
-        color="var(--foreground)"
+        color={color}
         onScrub={setScrubbed}
         describe={(month) =>
           `${onDate(month)}: ${formatWholeMoney(values[month])}, or ${formatWholeMoney(result.baseline[month])} on your current plan`
