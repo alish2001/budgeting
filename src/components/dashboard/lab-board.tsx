@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useInView } from "framer-motion";
 import { ChevronDown, Share2 } from "lucide-react";
+import { LabChart, MonthAxis } from "@/components/dashboard/lab-chart";
 import {
   EASE_OUT,
   getTintColor,
@@ -13,12 +14,11 @@ import {
   Timeline,
   type Lane,
 } from "@/components/dashboard/lab-visuals";
-import { Reveal } from "@/components/dashboard/ledger-row";
+import { Reveal } from "@/components/dashboard/reveal";
 import { Money } from "@/components/dashboard/money";
 import { WaysToBuy } from "@/components/dashboard/lab-ways";
 import { ScenarioEditor } from "@/components/dashboard/scenario-editor";
 import { Segmented } from "@/components/dashboard/segmented";
-import { ValueChart } from "@/components/dashboard/value-chart";
 import { Button } from "@/components/ui/button";
 import { createId } from "@/lib/budget-plan";
 import { useDesignLanguage } from "@/lib/design-language-context";
@@ -112,7 +112,6 @@ export function LabBoard({
   const isResultVisible = useInView(resultRef, { margin: "-120px 0px 0px 0px", initial: true });
   // The first frame shows the current plan, so the what-if can bend away from it.
   const [hasOpened, setHasOpened] = useState(false);
-  const [scrubbed, setScrubbed] = useState<number | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const { month: thisMonth, left: leftNow } = basis;
   const months = Number(horizon) * 12;
@@ -160,7 +159,6 @@ export function LabBoard({
   const active = scenarios.filter((scenario) => !scenario.isOff);
   const { baseline } = result;
   const values = hasOpened ? result.values : baseline;
-  const index = Math.min(scrubbed ?? months, months);
   const leftThen = leftNow + (hasOpened ? result.monthlyChange : 0);
   const answer = getAnswer(scenarios, leftNow, result.monthlyChange, voice);
   const waits = active.flatMap((scenario) => {
@@ -193,7 +191,7 @@ export function LabBoard({
       <StickyResult isShown={!isResultVisible && !isCovered} answer={answer} leftThen={leftThen} />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:gap-12">
         {/* On a wide screen the result stays put while you work through the options. */}
-        <div className="min-w-0 lg:[@media(min-height:47rem)]:sticky lg:[@media(min-height:47rem)]:top-20 lg:self-start">
+        <div className="min-w-0 lg:[@media(min-height:53rem)]:sticky lg:[@media(min-height:53rem)]:top-20 lg:self-start">
           <div ref={heroRef}>
             <div ref={resultRef}>
               <div className="flex items-center justify-between gap-3">
@@ -224,33 +222,23 @@ export function LabBoard({
             </div>
           </div>
 
-          {basis.worth && (
-            <>
-              <p className="mt-8 text-sm tabular-nums text-muted-foreground">
-                Net worth in {monthName(addMonths(thisMonth, index))}:{" "}
-                <span className="font-medium text-foreground">{formatWholeMoney(values[index])}</span>
-              </p>
-              <ValueChart
-                className="mt-3 h-44 sm:h-60"
-                label="Net worth with these changes"
-                values={values}
-                baseline={baseline}
-                baselineLabel={active.length === 1 ? "Without it" : "Without these"}
-                gapColor={active.length === 1 ? colorOf(active[0].id) : undefined}
-                showsGap
-                color="var(--foreground)"
-                onScrub={setScrubbed}
-                describe={(month) =>
-                  `${monthName(addMonths(thisMonth, month))}: ${formatWholeMoney(values[month])}, or ${formatWholeMoney(baseline[month])} without ${active.length === 1 ? "it" : "these"}`
-                }
-              />
-            </>
+          {basis.worth ? (
+            <LabChart
+              className="mt-8"
+              chartClassName="h-44 sm:h-52"
+              values={values}
+              baseline={baseline}
+              thisMonth={thisMonth}
+              color={active.length === 1 ? colorOf(active[0].id) : "var(--foreground)"}
+              without={active.length === 1 ? "it" : "these"}
+            />
+          ) : (
+            <div className="h-6" />
           )}
-          {!basis.worth && <div className="h-6" />}
-          <Timeline lanes={active.map((scenario) => ({ ...toLane(scenario, thisMonth, months), color: colorOf(scenario.id) }))} months={months} />
-          <div className="mt-1 flex justify-between text-xs text-muted-foreground">
-            <span>{voice === "you" ? "Today" : monthName(thisMonth)}</span>
-            <span>{monthName(addMonths(thisMonth, months))}</span>
+          {/* On the chart's own months, clear of its amounts */}
+          <div className={cn(basis.worth && "pl-12")}>
+            <Timeline lanes={active.map((scenario) => ({ ...toLane(scenario, thisMonth, months), color: colorOf(scenario.id) }))} months={months} />
+            <MonthAxis months={months} thisMonth={thisMonth} start={voice === "you" ? "Today" : monthName(thisMonth, "short")} />
           </div>
           <Segmented
             label="How far ahead"

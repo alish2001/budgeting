@@ -11,7 +11,7 @@ import { Slider } from "@/components/ui/slider";
 import { getNetWorthOutlook, getTotalOwned } from "@/lib/assets";
 import { useBudget } from "@/lib/budget-context";
 import { getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
-import { getDebts, getTotalOwed, monthsToDebtFree } from "@/lib/debt";
+import { getDebts, monthsToDebtFree, needsRepayment } from "@/lib/debt";
 import { parseAmount } from "@/lib/money-input";
 import {
   DEFAULT_ANNUAL_INFLATION,
@@ -49,7 +49,9 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
   const months = Number(horizon) * 12;
   const monthly = contribution.total + extra;
 
-  const hasDebts = getDebts(state).length > 0;
+  const debts = getDebts(state);
+  const hasDebts = debts.length > 0;
+  const showsBreakdown = hasAssets || hasDebts;
   const { netWorth, money, reachable } = useMemo(
     () => getNetWorthOutlook(state, SEARCH_MONTHS),
     [state],
@@ -90,10 +92,17 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
         SEARCH_MONTHS,
       ),
     }));
-  if (hasDebts) {
+  const paidInFull = debts.filter((item) => item.debt.repayment?.kind === "statement");
+  // Paying a card in full every statement isn't being in debt
+  if (debts.length > paidInFull.length) {
+    const undecided = debts.find(needsRepayment);
     milestones.unshift({
       label: "Debt-free",
-      detail: "Every debt in your plan paid off",
+      detail: undecided
+        ? `Choose how you’ll pay ${undecided.label} to see when`
+        : paidInFull.length > 0
+          ? "Besides cards you pay in full"
+          : "Every debt in your plan paid off",
       amount: 0,
       months: monthsToDebtFree(state),
     });
@@ -164,7 +173,7 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
       </div>
 
       <div className="mt-10 grid grid-cols-[minmax(0,1fr)] gap-px overflow-hidden rounded-2xl border border-border bg-border lg:grid-cols-[repeat(2,minmax(0,1fr))]">
-        {hasAssets && <NetWorthBreakdown />}
+        {showsBreakdown && <NetWorthBreakdown />}
         <section className="bg-card p-4 sm:p-6">
           <h2 className="text-base font-semibold">What if you kept more?</h2>
           <div className="mt-4 flex items-baseline justify-between gap-3">
@@ -199,43 +208,26 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
           <h2 className="text-base font-semibold">Assumptions</h2>
           <div className="mt-3 divide-y divide-border text-sm">
             {!hasAssets && (
+              <Assumption
+                label={hasDebts ? "What you own today" : "Net worth today"}
+                hint={hasDebts ? "Before taking off debts" : undefined}
+                value={start}
+                format={formatMoney}
+                allowNegative
+                onChange={(next, key) => updateSettings({ currentNetWorth: next }, key)}
+              />
+            )}
+            {!showsBreakdown && (
               <>
-                <Assumption
-                  label={hasDebts ? "What you own today" : "Net worth today"}
-                  hint={hasDebts ? "Before taking off debts" : undefined}
-                  value={start}
-                  format={formatMoney}
-                  allowNegative
-                  onChange={(next, key) => updateSettings({ currentNetWorth: next }, key)}
-                />
                 <div className="flex min-h-12 items-center justify-between gap-4">
                   <div className="text-muted-foreground">Or list what you own</div>
-                  <button
-                    type="button"
-                    onClick={() => openAsset()}
-                    className="h-9 rounded-md font-medium underline decoration-border underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11"
-                  >
-                    Add asset
-                  </button>
+                  <AddLink onClick={() => openAsset()}>Add asset</AddLink>
+                </div>
+                <div className="flex min-h-12 items-center justify-between gap-4">
+                  <div className="text-muted-foreground">Debts today</div>
+                  <AddLink onClick={() => openDebt()}>Add debt</AddLink>
                 </div>
               </>
-            )}
-            {/* With both, the breakdown above has the total */}
-            {!(hasAssets && hasDebts) && (
-              <div className="flex min-h-12 items-center justify-between gap-4">
-                <div className="text-muted-foreground">Debts today</div>
-                {hasDebts ? (
-                  <div className="font-medium tabular-nums">−{formatMoney(getTotalOwed(state))}</div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => openDebt()}
-                    className="h-9 rounded-md font-medium underline decoration-border underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11"
-                  >
-                    Add debt
-                  </button>
-                )}
-              </div>
             )}
             <Assumption
               label="Yearly return"
@@ -342,6 +334,18 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
         ({annualInflation}% a year).
       </p>
     </>
+  );
+}
+
+function AddLink({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="h-9 rounded-md font-medium underline decoration-border underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11"
+    >
+      {children}
+    </button>
   );
 }
 

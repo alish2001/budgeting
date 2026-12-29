@@ -39,6 +39,7 @@ import {
   getTotalForCategory,
   getTotalIncome as selectTotalIncome,
   hasPlanData,
+  isBalanceOnly,
   nextIncomeSortOrder,
   nextItemSortOrder,
   planFromSerialized,
@@ -124,6 +125,9 @@ export interface BudgetStoreState {
 // Actions
 // ---------------------------------------------------------------------------
 
+/** What a category looks like. An undefined icon goes back to following the name. */
+export type CategoryLook = Partial<Pick<BudgetCategory, "icon" | "colorToken">>;
+
 type BudgetAction =
   | { type: "HYDRATE"; storeState: BudgetStoreState }
   | { type: "ADD_INCOME_ITEM"; item: IncomeItem }
@@ -145,6 +149,7 @@ type BudgetAction =
   | { type: "UPDATE_CATEGORY_TARGET"; categoryId: string; targetPercentage: number }
   | { type: "SET_CATEGORY_TARGETS"; targets: Record<string, number>; coalesceKey?: string }
   | { type: "SET_CATEGORY_KIND"; categoryId: string; kind: CategoryKind }
+  | { type: "UPDATE_CATEGORY_LOOK"; categoryId: string; look: CategoryLook }
   | { type: "UPDATE_SETTINGS"; settings: Partial<BudgetPlanSettings>; coalesceKey?: string }
   | {
       type: "DELETE_CATEGORY";
@@ -571,9 +576,10 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
     case "REMOVE_DEBT":
       return withPlan(state, (plan) => ({
         ...plan,
-        budgetItems: plan.budgetItems.map((item) =>
-          item.id === action.id ? { ...item, debt: undefined } : item,
-        ),
+        budgetItems: plan.budgetItems
+          // Without a payment there's nothing left to keep
+          .filter((item) => item.id !== action.id || !isBalanceOnly(item))
+          .map((item) => (item.id === action.id ? { ...item, debt: undefined } : item)),
       }));
 
     case "SET_ASSET":
@@ -648,6 +654,14 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
           category.id === action.categoryId
             ? { ...category, kind: action.kind }
             : category,
+        ),
+      }));
+
+    case "UPDATE_CATEGORY_LOOK":
+      return withPlan(state, (plan) => ({
+        ...plan,
+        categories: plan.categories.map((category) =>
+          category.id === action.categoryId ? { ...category, ...action.look } : category,
         ),
       }));
 
@@ -1196,7 +1210,7 @@ interface BudgetContextType {
   setSalary: (id: string | null, label: string, pay: PayDetails) => void;
   /** Track what's owed on a new payment, or on the budget item `id`. */
   setDebt: (id: string | null, payment: DebtPayment) => void;
-  /** Forget what's owed but keep the payment. */
+  /** Forget what's owed but keep the payment, if there is one. */
   removeDebt: (id: string) => void;
   /**
    * Add something you own, or change the asset `id`. `isUnlisted` takes a new
@@ -1228,6 +1242,7 @@ interface BudgetContextType {
   updateCategoryTarget: (categoryId: string, targetPercentage: number) => void;
   setCategoryTargets: (targets: Record<string, number>, coalesceKey?: string) => void;
   setCategoryKind: (categoryId: string, kind: CategoryKind) => void;
+  updateCategoryLook: (categoryId: string, look: CategoryLook) => void;
   updateSettings: (settings: Partial<BudgetPlanSettings>, coalesceKey?: string) => void;
 
   // budget items
@@ -1287,8 +1302,8 @@ export interface DebtPayment {
   /** Monthly payment. */
   amount: number;
   debt: DebtDetails;
-  /** Where a new payment goes. Ignored for one already in the plan. */
-  categoryId: string | null;
+  /** Where the payment goes. Unset keeps the category of one already in the plan. */
+  categoryId?: string | null;
 }
 
 const BudgetContext = createContext<BudgetContextType | undefined>(undefined);
@@ -1578,15 +1593,16 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     ) => {
       const plan = latestStoreStateRef.current.currentPlan;
       const existing = plan.budgetItems.find((item) => item.id === id);
+      const nextCategoryId =
+        payment.amount === 0 ? null : categoryId === undefined ? (existing?.categoryId ?? null) : categoryId;
+      const hasMoved = !existing || existing.categoryId !== nextCategoryId;
       dispatch({
         type: "SET_DEBT",
         item: {
-          ...(existing ?? {
-            id: createId(),
-            categoryId,
-            sortOrder: nextItemSortOrder(plan, categoryId),
-          }),
+          ...(existing ?? { id: createId() }),
           ...payment,
+          categoryId: nextCategoryId,
+          sortOrder: hasMoved ? nextItemSortOrder(plan, nextCategoryId) : existing.sortOrder,
         },
       });
     },
@@ -1669,6 +1685,10 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
 
   const setCategoryKind = useCallback((categoryId: string, kind: CategoryKind) => {
     dispatch({ type: "SET_CATEGORY_KIND", categoryId, kind });
+  }, []);
+
+  const updateCategoryLook = useCallback((categoryId: string, look: CategoryLook) => {
+    dispatch({ type: "UPDATE_CATEGORY_LOOK", categoryId, look });
   }, []);
 
   const updateSettings = useCallback(
@@ -1903,6 +1923,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         updateCategoryTarget,
         setCategoryTargets,
         setCategoryKind,
+        updateCategoryLook,
         updateSettings,
         undo,
         redo,

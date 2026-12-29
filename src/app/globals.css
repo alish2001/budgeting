@@ -203,6 +203,17 @@ html.dark[data-design-language="delight"] {
 }
 
 /* Money semantics, shared by both design languages. */
+/* Where text starts in Plan's sections. A mouse needs room for a drag handle too. */
+:root {
+  --gutter: 2.5rem;
+}
+
+@media (pointer: fine) {
+  :root {
+    --gutter: 3.25rem;
+  }
+}
+
 :root {
   --positive: oklch(0.52 0.14 155);
   --negative: oklch(0.55 0.2 26);

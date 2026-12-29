@@ -1,4 +1,5 @@
 import type { RegionCode } from "@/lib/canada-tax";
+import type { CategoryIconId } from "@/lib/category-icons";
 
 // ---------------------------------------------------------------------------
 // Shared primitives
@@ -77,12 +78,28 @@ export interface FromPay {
   part: "own" | "employer";
 }
 
-/** What is owed on something you pay monthly. The item's amount is the payment. */
+/**
+ * What is owed on a budget item. The item's amount is what the debt takes out of
+ * a normal month; one that takes nothing has no category.
+ */
 export interface DebtDetails {
   balance: number;
   /** Yearly interest, in percent. */
   annualRate: number;
+  /** Unset means the item's amount is paid every month. */
+  repayment?: Repayment;
 }
+
+export type Repayment =
+  /** A card cleared every statement. The item's amount is spending no other item covers. */
+  | { kind: "statement" }
+  /**
+   * The interest every month, and `extra` off the balance every so many months.
+   * The item's amount is worked out from it: interest plus a month's share of `extra`.
+   */
+  | { kind: "interest"; extra: number; everyMonths: number }
+  /** Everything at once in a month ("YYYY-MM"). The item's amount is set aside until then. */
+  | { kind: "once"; month: string };
 
 export interface BudgetCategory {
   id: BudgetCategoryId;
@@ -90,6 +107,8 @@ export interface BudgetCategory {
   targetPercentage: number;
   /** Stable hex color. Derived from the design-language palette at creation. */
   colorToken: string;
+  /** Set only when chosen by hand; otherwise it follows the name. */
+  icon?: CategoryIconId;
   sortOrder: number;
   /** null / undefined = top-level; otherwise the parent category's id. */
   parentCategoryId?: BudgetCategoryId | null;
@@ -254,6 +273,9 @@ export interface SerializedCategoryV4 {
   targetPercentage: number;
   items: SerializedBudgetItem[];
   kind?: CategoryKind;
+  icon?: CategoryIconId;
+  /** Left out when it's the one its position gives it anyway. */
+  color?: string;
   children?: SerializedCategoryV4[];
 }
 

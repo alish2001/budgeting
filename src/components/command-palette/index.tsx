@@ -31,7 +31,7 @@ import {
   Inbox,
   Signpost,
   Landmark,
-  PiggyBank,
+  Gem,
   Receipt,
   ZoomIn,
 } from "lucide-react";
@@ -44,6 +44,7 @@ import {
   getDescendantCategoryIds,
   getSortedIncomeItems,
   getItemsForCategory,
+  getUnassignedItems,
   getCategoryById,
   getEffectiveTarget,
   wouldCreateCycle,
@@ -162,7 +163,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
   }));
   const categories = categoryRows.map((row) => row.category);
   const incomeItems = getSortedIncomeItems(state);
-  const unassignedItems = getItemsForCategory(state, null);
+  const unassignedItems = getUnassignedItems(state);
   const incomeColor = getIncomeColor(designLanguage);
 
   const totalItems = incomeItems.length + state.budgetItems.length;
@@ -334,6 +335,9 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
         if (totalItems - 1 === 0) setMode({ type: "default" });
       } else if (item.fromPay) {
         editSalary(item.fromPay.incomeId);
+      } else if (item.debt?.repayment?.kind === "interest") {
+        closePalette();
+        setTimeout(() => openDebt(item.id), 170);
       } else {
         setMode({ type: "edit-form", itemKind: "budget", item });
         setSearch("");
@@ -567,7 +571,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                           <span className="flex-1">Add salary before tax…</span>
                         </Command.Item>
                         <Command.Item value="Add Asset" keywords={["net worth", "own", "tfsa", "rrsp", "investments", "savings", "house", "car"]} onSelect={() => handleSelect("add-asset")} className={itemClass}>
-                          <PiggyBank className="size-4" />
+                          <Gem className="size-4" />
                           <span className="flex-1">Add asset…</span>
                         </Command.Item>
                         <Command.Item value="Add Debt" keywords={["loan", "mortgage", "credit card", "owe"]} onSelect={() => handleSelect("add-debt")} className={itemClass}>
