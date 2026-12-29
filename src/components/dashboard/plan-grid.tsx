@@ -31,7 +31,7 @@ import { IncomeSection } from "@/components/dashboard/income-section";
 import { LedgerRow, moveRowFocus } from "@/components/dashboard/ledger-row";
 import { Reveal } from "@/components/dashboard/reveal";
 import { usePlanOrder } from "@/components/dashboard/plan-order";
-import { PlanSection, SHEET_CLASS } from "@/components/dashboard/plan-section";
+import { PlanSection, CARD_CLASS } from "@/components/dashboard/plan-section";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -84,7 +84,7 @@ const collideWithInnermostZone: CollisionDetection = (args) => {
   });
 };
 
-/** The editable plan: income on one line, then every category in one sheet. */
+/** The editable plan: income on one line, then a card for each top-level category. */
 export function PlanGrid({ highlightedId }: { highlightedId: string | null }) {
   const { state, moveBudgetItem, moveCategory, getSubtreeTotalForCategory } = useBudget();
   const { designLanguage } = useDesignLanguage();
@@ -224,30 +224,25 @@ export function PlanGrid({ highlightedId }: { highlightedId: string | null }) {
               </Button>
             )}
           </div>
-          <div className={cn(SHEET_CLASS, "divide-y divide-border")}>
-            {categories.map((category) => (
-              <motion.div
-                key={category.id}
-                layout="position"
-                transition={{ type: "spring", stiffness: 420, damping: 40 }}
-                className="min-w-0"
-              >
-                <CategorySection
-                  category={category}
-                  isHighlighted={highlightedId === category.id}
-                />
-              </motion.div>
-            ))}
-            {showUnassigned && <UnassignedSection />}
-          </div>
+          {categories.map((category) => (
+            <motion.div
+              key={category.id}
+              layout="position"
+              transition={{ type: "spring", stiffness: 420, damping: 40 }}
+              className={CARD_CLASS}
+            >
+              <CategorySection category={category} isHighlighted={highlightedId === category.id} />
+            </motion.div>
+          ))}
+          {showUnassigned && <UnassignedSection />}
           {showPromoteZone && <PromoteZone />}
           {hasAssets && (
-            <div className={SHEET_CLASS}>
+            <div className={CARD_CLASS}>
               <AssetSection />
             </div>
           )}
           {hasDebts && (
-            <div className={SHEET_CLASS}>
+            <div className={CARD_CLASS}>
               <DebtSection />
             </div>
           )}
@@ -340,6 +335,7 @@ function UnassignedSection() {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.15 }}
+      className={CARD_CLASS}
       style={{ boxShadow: isOver ? `inset 0 0 0 2px ${color}` : undefined }}
     >
       <PlanSection
@@ -381,7 +377,7 @@ function PromoteZone() {
     <div
       ref={setNodeRef}
       className={cn(
-        "mx-2.5 flex min-h-24 items-center justify-center rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground transition-colors",
+        "flex min-h-24 items-center justify-center rounded-2xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground transition-colors",
         isOver && "bg-muted text-foreground",
       )}
     >

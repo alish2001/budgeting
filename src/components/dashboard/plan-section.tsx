@@ -7,8 +7,8 @@ import { Money } from "@/components/dashboard/money";
 import { setCollapsed, useCollapsedSections } from "@/lib/collapsed-sections";
 import { cn } from "@/lib/utils";
 
-/** One sheet holds a stack of sections, told apart by their headings. */
-export const SHEET_CLASS = "overflow-clip rounded-2xl border border-border bg-card";
+/** Each top-level section is a card of its own; what’s nested in it is a box inside. */
+export const CARD_CLASS = "min-w-0 overflow-clip rounded-2xl border border-border bg-card";
 
 /** Where a line's own text starts. The space before it holds the dot, the handle or the plus. */
 export const GUTTER_CLASS = "pl-9";
@@ -16,7 +16,7 @@ export const GUTTER_CLASS = "pl-9";
 /**
  * The same columns on every line, whatever its level: name, bar, share, amount.
  * All but the name have a set width and `--end` makes up for how far a box is
- * set in, so they line up down the whole sheet.
+ * set in, so they line up from card to card.
  */
 export const COLUMNS_CLASS =
   "grid grid-cols-[minmax(0,1fr)_2rem_5.75rem] items-center gap-x-2 pr-[var(--end,1.25rem)] sm:grid-cols-[minmax(0,1fr)_8rem_3rem_7rem] sm:gap-x-3 lg:grid-cols-[minmax(0,1fr)_22rem_3rem_7.5rem]";
