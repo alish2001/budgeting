@@ -2,7 +2,11 @@
 
 import { useId, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+<<<<<<< HEAD
 import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Download, FileUp, Landmark, Trash2 } from "lucide-react";
+=======
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, FileUp, Trash2, ZoomIn } from "lucide-react";
+>>>>>>> origin/claude/project-thread-huss5a
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { FIELD_CLASS } from "@/components/dashboard/form-fields";
 import { Reveal } from "@/components/dashboard/reveal";
@@ -41,7 +45,7 @@ import {
   type SortScope,
   type Transaction,
 } from "@/lib/spending";
-import { openTransactions, useTransactionsMonth } from "@/lib/url-state";
+import { openTransactions, setDashboardView, useTransactionsMonth } from "@/lib/url-state";
 import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
@@ -250,6 +254,14 @@ export function TransactionsView() {
           share link.
         </p>
         <div className="-mx-3 flex flex-wrap">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-muted-foreground pointer-coarse:h-11"
+            onClick={() => setDashboardView("explore")}
+          >
+            <ZoomIn /> Explore spending
+          </Button>
           {inMonth.length > 0 && (
             <Button
               variant="ghost"
