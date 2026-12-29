@@ -26,7 +26,12 @@ export function DebtSection() {
       <AnimatePresence initial={false}>
         {debts.map((item) => {
           const payoff = loanPayoff(toLoan(item));
-          const outlook = payoff ? `Paid off ${formatMonth(payoff.months)}` : "Payment doesn’t cover the interest";
+          const hasPayment = item.amount > 0;
+          const outlook = !hasPayment
+            ? "Add what you pay to see when it’s gone"
+            : payoff
+              ? `Paid off ${formatMonth(payoff.months)}`
+              : "Payment doesn’t cover the interest";
           return (
             <Reveal key={item.id}>
               <button
@@ -38,8 +43,9 @@ export function DebtSection() {
               >
                 <span className="min-w-0">
                   <span className="block truncate">{item.label}</span>
-                  <span className={`block truncate text-xs ${payoff ? "text-muted-foreground" : "text-negative"}`}>
-                    {item.debt.annualRate}% · {outlook}
+                  <span className={`block truncate text-xs ${payoff || !hasPayment ? "text-muted-foreground" : "text-negative"}`}>
+                    {(hasPayment || item.debt.annualRate > 0) && `${item.debt.annualRate}% · `}
+                    {outlook}
                   </span>
                 </span>
                 <span className="shrink-0 font-medium tabular-nums">{formatWholeMoney(item.debt.balance)}</span>

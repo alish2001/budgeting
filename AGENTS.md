@@ -17,6 +17,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Pay before tax** (Canada): enter a salary, province and RRSP match; the plan gets take-home pay and counts both RRSP contributions as saving
 - **Debts** (optional): balance, interest and payment give a payoff date and count against net worth
 - **Transactions** (`?view=transactions&month=YYYY-MM`), optional and off the main tabs: import bank CSVs or type purchases, and compare a month with the plan. Never shared
+- **Lunch Money import** (`Cmd/Ctrl+K`): paste an API key to bring in balances as assets and debts, and transactions with their categories. The key is never stored
 - **Assets** (optional): what you own, by type, each growing or losing value at its own rate; with debts they make up net worth
 - **Undo/redo** for every change to the current plan, plus downloadable backups
 - **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server. A Lab simulation can be shared by itself, and opens as a Lab to look around in
@@ -103,6 +104,7 @@ budgeting/
 │   │   │   ├── plan-grid.tsx      # Income, categories, drag and drop
 │   │   │   ├── category-section.tsx, ledger-row.tsx, quick-entry.tsx
 │   │   │   ├── transactions-view.tsx, bank-dialog.tsx  # Actual spending and its CSV import
+│   │   │   ├── lunch-money-dialog.tsx  # Key, live progress, then a review before anything changes
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
 │   │   │   ├── future-view.tsx, value-chart.tsx, net-worth-breakdown.tsx
 │   │   │   ├── lab-view.tsx, lab-board.tsx, lab-start.tsx, lab-visuals.tsx, scenario-editor.tsx, lab-fields.tsx
@@ -128,6 +130,8 @@ budgeting/
 │   │   ├── canada-tax.ts, pay.ts  # Yearly tax tables; salary → take-home and RRSP lines
 │   │   ├── loan.ts, debt.ts       # Payoff maths; the plan’s debts
 │   │   ├── spending.ts, bank-csv.ts # Purchases against the plan; reading bank files
+│   │   ├── lunch-money.ts         # Reads Lunch Money’s v2 API into `ImportedData`; knows nothing about plans
+│   │   ├── account-import.ts      # `ImportedData`, what every source produces, and applying it to a plan
 │   │   ├── assets.ts              # What you own, usual rates by type, and the net worth outlook
 │   │   ├── lab.ts                 # Lab simulation: scenarios on a timeline, what they cost, when to wait, how much to set aside
 │   │   ├── lab-share.ts, share-code.ts # Links to a simulation; packing anything into a link
@@ -355,6 +359,11 @@ The application uses a dedicated context for UI design language selection:
 - **Project net worth from `getNetWorthOutlook()`**. It gives three starting points for `projectNetWorth`: everything, only money (no homes or cars), and only money within reach (no RRSP either). Pick the one the figure is about: an emergency fund can’t be a house.
 - `pay`, `debt` and `fromPay` stay on the device: `serializePlan` leaves them out unless `includePrivate` is set, which only saved plans use.
 - **Transactions are secondary.** The app has to make sense without them, so they get a button, not a tab, and Plan mentions them only once there are some.
+- **Imports are decoupled.** A source (`lib/lunch-money.ts`) only produces `ImportedData`; `applyImport` puts that into a plan. A new source or a database slots in there and shouldn’t touch the plan itself.
+- **Imported ids are the source’s own**, prefixed (`lunchmoney:123`), so importing again updates and never duplicates. What was corrected here (names, kinds, rates, payments, sorting) wins over the import; balances, amounts and dates follow it.
+- **The Lunch Money key lives in the open dialog only.** Never store, log or put it in a URL. Lunch Money’s API allows calls from the browser (CORS), so it needs no server of ours. Only ever send GET requests.
+- **A debt without a payment** (`isBalanceOnly`) shows among Debts only: not in its category, and not in share links.
+- Purchases with an imported `category` wait in “To sort” by category instead of by shop.
 - **Transactions never go into a share link.** `BudgetStoreState.spending` is stored apart from the plan (`oversight-spending-v1`) and in backups, not in links or saved plans. Change it only through `updateSpending`, so undo works. About 150 characters each in localStorage.
 - Purchases point at a plan item or category by id, with names kept beside them because opening a saved plan creates new ids. Read them through `createResolver`.
 - Spending more than planned is information, not an error: no red, no “over budget”.

@@ -17,6 +17,7 @@ import {
   getCategoryPathLabel,
   getItemsForCategory,
   getUnassignedItems,
+  isBalanceOnly,
 } from "@/lib/budget-plan";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { getGradientEnd, getUnassignedColor, resolveCategoryColor } from "@/lib/design-language";
@@ -31,6 +32,7 @@ import {
   summarizeMonth,
   type SpendingGroup,
   type SpendingLine,
+  type SortScope,
   type Transaction,
 } from "@/lib/spending";
 import { openTransactions, useTransactionsMonth } from "@/lib/url-state";
@@ -91,7 +93,7 @@ export function TransactionsView() {
   const left = planned - spent;
   const isOver = planned > 0 && left < 0;
 
-  const sort = (transaction: Transaction, target: string, scope: "one" | "merchant") =>
+  const sort = (transaction: Transaction, target: string, scope: SortScope) =>
     updateSpending(
       sortTransaction(spending, state, transaction.id, target, scope),
       target === NOT_SPENDING ? `Left out ${transaction.label}` : `Sorted ${transaction.label}`,
@@ -187,7 +189,9 @@ export function TransactionsView() {
                 <span className="font-normal tabular-nums text-muted-foreground">{unsorted.length}</span>
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Pick once per shop. The rest follow, and so do later imports.
+                {unsorted.some(({ scope }) => scope === "category")
+                  ? "Pick once per category or shop. The rest follow, and so do later imports."
+                  : "Pick once per shop. The rest follow, and so do later imports."}
               </p>
               <ul className="mt-3 divide-y divide-border border-y border-border">
                 <AnimatePresence initial={false}>
@@ -207,7 +211,7 @@ export function TransactionsView() {
                           <TargetSelect
                             label={`Where ${entry.label} belongs`}
                             value=""
-                            onChange={(target) => sort(entry.transactions[0], target, "merchant")}
+                            onChange={(target) => sort(entry.transactions[0], target, entry.scope)}
                             className="w-full sm:w-52"
                           />
                         </div>
@@ -410,7 +414,7 @@ function endOf(nextMonth: string): string {
   return localToday(new Date(year, number - 1, 0));
 }
 
-type SortHandler = (transaction: Transaction, target: string, scope: "one" | "merchant") => void;
+type SortHandler = (transaction: Transaction, target: string, scope: SortScope) => void;
 
 function GroupRow({ group, color, onSort }: { group: SpendingGroup; color: string; onSort: SortHandler }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -604,7 +608,7 @@ function TargetSelect({
   className?: string;
 }) {
   const { state } = useBudget();
-  const unassigned = getUnassignedItems(state);
+  const unassigned = getUnassignedItems(state).filter((item) => !isBalanceOnly(item));
   return (
     <select
       aria-label={label}
@@ -616,7 +620,9 @@ function TargetSelect({
         Sort into…
       </option>
       {getCategoriesInTreeOrder(state).map(({ category }) => {
-        const items = getItemsForCategory(state, category.id).filter((item) => !item.fromPay);
+        const items = getItemsForCategory(state, category.id).filter(
+          (item) => !item.fromPay && !isBalanceOnly(item),
+        );
         return (
           <optgroup key={category.id} label={getCategoryPathLabel(state, category.id)}>
             {items.map((item) => (

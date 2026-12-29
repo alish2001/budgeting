@@ -140,6 +140,11 @@ export function getItemsForCategory(
     .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
+/** A debt nobody has given a payment. It belongs with the debts, not among what's paid. */
+export function isBalanceOnly(item: BudgetLineItem): boolean {
+  return item.debt !== undefined && item.amount === 0;
+}
+
 export function getUnassignedItems(plan: BudgetPlan): BudgetLineItem[] {
   return getItemsForCategory(plan, null);
 }
@@ -536,6 +541,8 @@ export function serializePlan(
   { includePrivate = false }: { includePrivate?: boolean } = {},
 ): SerializedBudgetV4 {
   const income = getSortedIncomeItems(plan);
+  // A bare balance would give away an account's name and nothing about the plan.
+  const isSerialized = (item: BudgetLineItem) => includePrivate || !isBalanceOnly(item);
   const serializeItem = (item: BudgetLineItem): SerializedBudgetItem => {
     const serialized: SerializedBudgetItem = { label: item.label, amount: item.amount };
     if (!includePrivate) return serialized;
@@ -551,7 +558,7 @@ export function serializePlan(
     const serialized: SerializedCategoryV4 = {
       name: category.name,
       targetPercentage: category.targetPercentage,
-      items: getItemsForCategory(plan, category.id).map(serializeItem),
+      items: getItemsForCategory(plan, category.id).filter(isSerialized).map(serializeItem),
     };
     if (category.kind) {
       serialized.kind = category.kind;
@@ -562,7 +569,7 @@ export function serializePlan(
     return serialized;
   };
 
-  const unassigned = getUnassignedItems(plan).map(serializeItem);
+  const unassigned = getUnassignedItems(plan).filter(isSerialized).map(serializeItem);
 
   const serialized: SerializedBudgetV4 = {
     version: 4,

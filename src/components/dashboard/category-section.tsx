@@ -34,6 +34,7 @@ import {
   getChildCategories,
   getDescendantCategoryIds,
   getItemsForCategory,
+  isBalanceOnly,
   getTotalForCategory,
   areTargetsShown,
   hasChildTargetOverflow,
@@ -144,7 +145,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
   const kindLabel = isNested ? "subcategory" : "category";
   const multiplier = period === "year" ? 12 : 1;
   const color = resolveCategoryColor(category.colorToken, category.sortOrder, designLanguage);
-  const items = getItemsForCategory(state, category.id);
+  const items = getItemsForCategory(state, category.id).filter((item) => !isBalanceOnly(item));
   const children = getChildCategories(state, category.id);
   const total = getSubtreeTotalForCategory(category.id);
   const directTotal = getTotalForCategory(state, category.id);
