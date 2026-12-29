@@ -129,6 +129,61 @@ export interface BudgetPlanSettings {
   showTargets?: boolean;
 }
 
+/**
+ * A decision being tried out in the Lab. It never touches the plan's own
+ * figures. Private: never part of a share link.
+ */
+export type Scenario = CashScenario | PurchaseScenario;
+
+interface ScenarioBase {
+  id: string;
+  label: string;
+  /** The month it happens or starts, as "YYYY-MM". */
+  startMonth: string;
+  /** Kept in the list but left out of the result. */
+  isOff?: boolean;
+  /** Its colour, from 0 to 1 along Lab's ramp, settled when it was made. */
+  tint?: number;
+}
+
+/** Money that comes or goes: a pay cut, a bonus, a new monthly cost. */
+export interface CashScenario extends ScenarioBase {
+  kind: "cash";
+  /** Negative when it costs you. */
+  amount: number;
+  repeats: "once" | "monthly";
+}
+
+/** Something bought, outright or with a loan. */
+export interface PurchaseScenario extends ScenarioBase {
+  kind: "purchase" | "home";
+  price: number;
+  /** Unset means paid in full on the day. */
+  loan?: ScenarioLoan;
+  /** Yearly change in resale value, in percent. Unset means it can't be resold. */
+  yearlyValueChange?: number;
+  /** Insurance, upkeep, property tax: what owning it costs a month. */
+  monthlyCosts?: number;
+  /** What it saves a month, such as rent you stop paying. */
+  monthlySavings?: number;
+  /** Set when it's bought with money left over each month, once there's enough. */
+  savingUp?: SavingUp;
+}
+
+export interface SavingUp {
+  /** Percent of what's left over that goes toward it. */
+  share: number;
+  /** How it would be bought without waiting. */
+  otherwise: { startMonth: string; loan?: ScenarioLoan };
+}
+
+export interface ScenarioLoan {
+  downPayment: number;
+  /** Yearly interest, in percent. */
+  annualRate: number;
+  months: number;
+}
+
 export interface BudgetPlan {
   id: BudgetPlanId;
   name?: string;
@@ -137,6 +192,7 @@ export interface BudgetPlan {
   categories: BudgetCategory[];
   budgetItems: BudgetLineItem[];
   settings: BudgetPlanSettings;
+  scenarios?: Scenario[];
   /** Transient UI selection — not persisted as meaningful data. */
   selectedCategoryId: BudgetCategoryId | SpecialSelectionId | null;
   createdAt?: string;
@@ -224,4 +280,6 @@ export interface SavedBudget {
   createdAt: string;
   lastModifiedAt: string;
   data: SerializedBudgetV4;
+  /** Beside `data`, not in it: `data` is also what a share link carries. */
+  scenarios?: Scenario[];
 }

@@ -60,6 +60,7 @@ export function isSamplePlan(plan: BudgetPlan): boolean {
 /** The sample exactly as it opened, so nothing in it is worth keeping. */
 export function isUntouchedSample(plan: BudgetPlan): boolean {
   return (
+    !plan.scenarios?.length &&
     JSON.stringify(serializePlan(plan)) ===
     JSON.stringify(serializePlan(planFromSerialized(SAMPLE_PLAN)))
   );

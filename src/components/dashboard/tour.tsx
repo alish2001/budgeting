@@ -65,7 +65,7 @@ const STEPS: TourStep[] = [
     id: "views",
     target: "views",
     title: "Two more ways to look",
-    body: "Flow shows where each dollar goes. Future shows what your savings grow into.",
+    body: "Flow shows where each dollar goes. Future shows what your savings grow into. Lab tries out a big decision first.",
     progress: ({ view }) => (view === "plan" ? 0 : 1),
     isPinned: true,
   },

@@ -11,10 +11,11 @@ interface MoneyProps {
   /** Round to dollars, for large or fast-changing figures. */
   whole?: boolean;
   className?: string;
+  style?: React.CSSProperties;
 }
 
 /** An amount whose digits roll when it changes. */
-export function Money({ value, whole = false, className }: MoneyProps) {
+export function Money({ value, whole = false, className, style }: MoneyProps) {
   const rounded = whole ? Math.round(value) : Math.round(value * 100) / 100;
   const showCents = !whole && !Number.isInteger(rounded);
   const format: Format = {
@@ -25,7 +26,7 @@ export function Money({ value, whole = false, className }: MoneyProps) {
   };
 
   return (
-    <span className={className}>
+    <span className={className} style={style}>
       <span aria-hidden="true">
         <NumberFlow
           value={rounded}

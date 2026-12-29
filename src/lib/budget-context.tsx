@@ -23,6 +23,7 @@ import {
   IncomeItem,
   PayDetails,
   SavedBudget,
+  Scenario,
   SerializedBudgetV4,
   SpecialSelectionId,
 } from "@/types/budget";
@@ -52,6 +53,7 @@ import { CURRENT_PLAN_STORAGE_KEY, generateBudgetName } from "@/lib/budget-stora
 import {
   isRecord,
   normalizeAmount,
+  normalizeScenarios,
   normalizeIsoDate,
   normalizeLabel,
   normalizePlan,
@@ -149,6 +151,8 @@ type BudgetAction =
   | { type: "UPDATE_BUDGET_ITEM"; id: string; label: string; amount: number; coalesceKey?: string }
   | { type: "REMOVE_BUDGET_ITEM"; id: string }
   | { type: "MOVE_BUDGET_ITEM"; id: string; categoryId: string | null; index?: number }
+  | { type: "SAVE_SCENARIO"; scenario: Scenario; coalesceKey?: string }
+  | { type: "REMOVE_SCENARIO"; id: string }
   | { type: "SET_SELECTED_CATEGORY"; categoryId: string | SpecialSelectionId | null }
   | { type: "CLEAR_ALL" }
   | { type: "IMPORT_PLAN"; plan: BudgetPlan; message?: string }
@@ -190,6 +194,7 @@ function normalizeSavedBudget(value: unknown): SavedBudget | null {
 
   const data = normalizeSerializedBudget(value.data);
   if (!data) return null;
+  const scenarios = normalizeScenarios(value.scenarios);
 
   const nowIso = new Date().toISOString();
 
@@ -202,6 +207,7 @@ function normalizeSavedBudget(value: unknown): SavedBudget | null {
     createdAt: normalizeIsoDate(value.createdAt, nowIso),
     lastModifiedAt: normalizeIsoDate(value.lastModifiedAt, nowIso),
     data,
+    ...(scenarios ? { scenarios } : {}),
   };
 }
 
@@ -765,6 +771,24 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
         };
       });
 
+    case "SAVE_SCENARIO":
+      return withPlan(state, (plan) => {
+        const scenarios = plan.scenarios ?? [];
+        const isNew = !scenarios.some((scenario) => scenario.id === action.scenario.id);
+        return {
+          ...plan,
+          scenarios: isNew
+            ? [...scenarios, action.scenario]
+            : scenarios.map((scenario) => (scenario.id === action.scenario.id ? action.scenario : scenario)),
+        };
+      });
+
+    case "REMOVE_SCENARIO":
+      return withPlan(state, (plan) => ({
+        ...plan,
+        scenarios: plan.scenarios?.filter((scenario) => scenario.id !== action.id),
+      }));
+
     case "SET_SELECTED_CATEGORY":
       return {
         ...state,
@@ -824,6 +848,7 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
       const plan = planFromSerialized(budget.data);
       plan.name = budget.name;
       plan.settings = state.currentPlan.settings;
+      plan.scenarios = budget.scenarios;
       return {
         ...state,
         currentPlan: syncPay(plan),
@@ -945,6 +970,14 @@ function describeAction(
     case "DELETE_SAVED_BUDGET":
       return loud(
         `Deleted ${store.savedBudgets.find((budget) => budget.id === action.budgetId)?.name ?? "saved plan"}`,
+      );
+    case "SAVE_SCENARIO": {
+      const existing = plan.scenarios?.find((scenario) => scenario.id === action.scenario.id);
+      return quiet(existing ? `Changed ${existing.label}` : `Added ${action.scenario.label}`);
+    }
+    case "REMOVE_SCENARIO":
+      return loud(
+        `Removed ${plan.scenarios?.find((scenario) => scenario.id === action.id)?.label ?? "scenario"}`,
       );
     case "UPDATE_CATEGORY_TARGET":
     case "SET_CATEGORY_TARGETS":
@@ -1103,6 +1136,11 @@ interface BudgetContextType {
   ) => void;
   removeBudgetItem: (id: string) => void;
   moveBudgetItem: (id: string, categoryId: string | null, index?: number) => void;
+
+  // decisions tried in the Lab
+  /** Add a scenario, or replace the one with the same id. */
+  saveScenario: (scenario: Scenario, coalesceKey?: string) => void;
+  removeScenario: (id: string) => void;
 
   // selection
   setSelectedCategory: (categoryId: string | SpecialSelectionId | null) => void;
@@ -1546,6 +1584,15 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  // --- decisions tried in the Lab ---
+  const saveScenario = useCallback((scenario: Scenario, coalesceKey?: string) => {
+    dispatch({ type: "SAVE_SCENARIO", scenario, coalesceKey });
+  }, []);
+
+  const removeScenario = useCallback((id: string) => {
+    dispatch({ type: "REMOVE_SCENARIO", id });
+  }, []);
+
   // --- selection ---
   const setSelectedCategory = useCallback(
     (categoryId: string | SpecialSelectionId | null) => {
@@ -1638,6 +1685,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       createdAt: now,
       lastModifiedAt: now,
       data: serializePlan(current, { includePrivate: true }),
+      ...(current.scenarios?.length ? { scenarios: current.scenarios } : {}),
     };
     dispatch({ type: "SAVE_CURRENT_BUDGET", budget, budgetName });
     return budget;
@@ -1727,6 +1775,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         updateBudgetItem,
         removeBudgetItem,
         moveBudgetItem,
+        saveScenario,
+        removeScenario,
         setSelectedCategory,
         getTotalIncome: getTotalIncomeCb,
         getTotalBudgeted: getTotalBudgetedCb,

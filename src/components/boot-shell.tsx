@@ -13,7 +13,7 @@ export function BootShell() {
         Loading…
       </p>
       <div aria-hidden="true">
-        <div data-boot-in="plan empty flow future bare" className="border-b border-transparent pt-[env(safe-area-inset-top)]">
+        <div data-boot-in="plan empty flow future lab bare" className="border-b border-transparent pt-[env(safe-area-inset-top)]">
           <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:px-6 md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
             <div className="flex-1">
               <Wordmark className="boot-wordmark" />
@@ -26,6 +26,7 @@ export function BootShell() {
                 ["view", "plan", "Plan"],
                 ["view", "flow", "Flow"],
                 ["view", "future", "Future"],
+                ["view", "lab", "Lab"],
               ]}
             />
           </div>

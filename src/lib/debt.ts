@@ -1,4 +1,5 @@
 import type { BudgetLineItem, BudgetPlan, DebtDetails } from "@/types/budget";
+import { getMonthlyContribution, type ProjectionInput } from "@/lib/projection";
 import { loanBalances, loanPayoff, type Loan } from "@/lib/loan";
 
 export type DebtItem = BudgetLineItem & { debt: DebtDetails };
@@ -59,4 +60,21 @@ export function getDebtOutlook(
     });
   }
   return { owedAt: (month) => owed[month] ?? 0, freedAt: (month) => freed[month] ?? 0 };
+}
+
+/** The two changes the plan's debts make to a projection of its net worth. */
+export function getDebtProjection(
+  plan: BudgetPlan,
+  months: number,
+  annualInflation = 0,
+): Required<Pick<ProjectionInput, "owedAt" | "extraIn">> {
+  const { owedAt, freedAt } = getDebtOutlook(plan, months, annualInflation);
+  const { unplanned } = getMonthlyContribution(plan);
+  // A finished payment is money left over, so it's kept only if the rest is.
+  // It always makes up for overspending first.
+  const extraIn = (month: number) =>
+    plan.settings.keepUnplanned !== false
+      ? freedAt(month)
+      : Math.min(0, unplanned + freedAt(month)) - Math.min(0, unplanned);
+  return { owedAt, extraIn };
 }

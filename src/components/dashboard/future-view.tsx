@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useId, useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { EmptyView } from "@/components/dashboard/flow-view";
 import { Money } from "@/components/dashboard/money";
@@ -9,7 +9,7 @@ import { ValueChart } from "@/components/dashboard/value-chart";
 import { Slider } from "@/components/ui/slider";
 import { useBudget } from "@/lib/budget-context";
 import { getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
-import { getDebtOutlook, getDebts, getTotalOwed, monthsToDebtFree } from "@/lib/debt";
+import { getDebtProjection, getDebts, getTotalOwed, monthsToDebtFree } from "@/lib/debt";
 import { parseAmount } from "@/lib/money-input";
 import {
   DEFAULT_ANNUAL_INFLATION,
@@ -47,19 +47,9 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
   const monthly = contribution.total + extra;
 
   const hasDebts = getDebts(state).length > 0;
-  const { owedAt, freedAt } = useMemo(
-    () => getDebtOutlook(state, SEARCH_MONTHS, annualInflation),
+  const { owedAt, extraIn } = useMemo(
+    () => getDebtProjection(state, SEARCH_MONTHS, annualInflation),
     [state, annualInflation],
-  );
-  // A finished payment is money left over, so it's kept only if the rest is.
-  // It always makes up for overspending first.
-  const { unplanned } = contribution;
-  const extraIn = useCallback(
-    (month: number) =>
-      keepsUnplanned
-        ? freedAt(month)
-        : Math.min(0, unplanned + freedAt(month)) - Math.min(0, unplanned),
-    [keepsUnplanned, freedAt, unplanned],
   );
 
   const values = useMemo(
