@@ -29,6 +29,13 @@ export function getBend(difference: number, planned: number, start: number, mont
   };
 }
 
+type Rgb = [number, number, number];
+
+function toRgb(hex: string): Rgb {
+  const value = parseInt(hex.slice(1), 16);
+  return [value >> 16, (value >> 8) & 255, value & 255];
+}
+
 /** The plan and the what-if as a stream of possible paths, bending apart. */
 export function SimulationField({
   bend: { gap, split },
@@ -36,6 +43,7 @@ export function SimulationField({
   className,
 }: {
   bend: Bend;
+  /** As #rrggbb, so it can blend into the next one. */
   color: string;
   className?: string;
 }) {
@@ -60,7 +68,7 @@ export function SimulationField({
     let frame = 0;
     let isVisible = true;
     let last = performance.now();
-    const now = { gap: reduceMotion ? goal.current.gap : 0, split: goal.current.split };
+    const now = { gap: reduceMotion ? goal.current.gap : 0, split: goal.current.split, rgb: toRgb(goal.current.color) };
 
     const planAt = (x: number) => height * (0.86 - 0.42 * x ** 1.7);
     const pathAt = (x: number, blend: number, time: number) => {
@@ -78,7 +86,7 @@ export function SimulationField({
     };
 
     const draw = (time: number) => {
-      const { color } = goal.current;
+      const color = `rgb(${now.rgb.map(Math.round).join(" ")})`;
       const ink = getComputedStyle(canvas).color;
       context.clearRect(0, 0, width, height);
       context.lineCap = "round";
@@ -128,11 +136,13 @@ export function SimulationField({
       last = time;
       now.gap += (goal.current.gap - now.gap) * pull;
       now.split += (goal.current.split - now.split) * pull;
+      const target = toRgb(goal.current.color);
+      now.rgb = now.rgb.map((channel, index) => channel + (target[index] - channel) * pull) as Rgb;
       draw(time);
       frame = requestAnimationFrame(tick);
     };
     const still = () => {
-      Object.assign(now, { gap: goal.current.gap, split: goal.current.split });
+      Object.assign(now, { gap: goal.current.gap, split: goal.current.split, rgb: toRgb(goal.current.color) });
       draw(0);
     };
     const run = () => {

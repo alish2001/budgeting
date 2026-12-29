@@ -36,6 +36,7 @@ import { useBudget } from "@/lib/budget-context";
 import { createId, getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
 import { getDebtProjection, getDebts } from "@/lib/debt";
 import { isSamplePlan } from "@/lib/sample-plan";
+import { COLOR_SLOTS, nextColorSlot } from "@/lib/lab-colors";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import {
   addMonths,
@@ -91,7 +92,12 @@ interface Editing {
   coalesceKey: string;
 }
 
-type PendingFlow = Pick<LabFlowProps, "template" | "origin" | "color" | "initial">;
+/** Ones made before colours were kept go by their place in the list. */
+function slotOf(scenario: Scenario, index: number): number {
+  return scenario.colorSlot ?? index % COLOR_SLOTS;
+}
+
+type PendingFlow = Pick<LabFlowProps, "template" | "origin" | "takenSlots" | "initial">;
 
 /** Scrolls so a new row can be seen, with as much of the result above it as fits. */
 function bringIntoView(id: string): Box | null {
@@ -172,18 +178,17 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
 
   const add = (template: ScenarioTemplate, origin: Box) => {
     setEditing(null);
+    const takenSlots = saved.map(slotOf);
+    const scenario = createScenario(template, {
+      id: createId(),
+      startMonth: addMonths(thisMonth, 1),
+      income,
+      rent,
+    });
+    const idea = TEMPLATES.findIndex(({ id }) => id === template);
+    const initial = { ...scenario, colorSlot: nextColorSlot(idea, takenSlots) };
     // Now, while the tap still counts: a phone only opens its keyboard then
-    flushSync(() => setFlow({
-      template,
-      origin,
-      color: getScenarioColor(saved.length, designLanguage),
-      initial: createScenario(template, {
-        id: createId(),
-        startMonth: addMonths(thisMonth, 1),
-        income,
-        rent,
-      }),
-    }));
+    flushSync(() => setFlow({ template, origin, takenSlots, initial }));
   };
 
   const focusRow = (id: string | undefined) => {
@@ -258,11 +263,10 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
   const difference = values[index] - baseline[index];
   const leftNow = contribution.unplanned;
   const leftThen = leftNow + (hasOpened ? result.monthlyChange : 0);
-  const colorOf = (id: string) =>
-    getScenarioColor(
-      saved.findIndex((scenario) => scenario.id === id),
-      designLanguage,
-    );
+  const colorOf = (id: string) => {
+    const index = saved.findIndex((scenario) => scenario.id === id);
+    return getScenarioColor(slotOf(saved[index], index), designLanguage);
+  };
   const shares = active
     .filter(({ id }) => result.monthlyShares[id])
     .map((scenario) => ({

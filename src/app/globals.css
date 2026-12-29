@@ -3,6 +3,17 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Registered, so a change of colour can blend instead of jump. */
+@property --lab-color {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+.lab-color {
+  transition: --lab-color 0.45s ease-out;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);

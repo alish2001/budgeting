@@ -6,6 +6,7 @@ import { decodeBudget, encodeBudget } from "@/lib/budget-serialization";
 import {
   addMonths, compareWithPayingUpfront, createScenario, fromSemiAnnualRate, getAmortization, monthsBetween, simulate, summarizeLoan,
 } from "@/lib/lab";
+import { COLOR_SLOTS, nextColorSlot, pickColorSlot } from "@/lib/lab-colors";
 import { isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
 import type { CashScenario, PurchaseScenario, Scenario } from "@/types/budget";
 
@@ -217,5 +218,26 @@ describe("the plan’s own debts", () => {
     expect(effect(cash(), debts)).toEqual(effect(cash()));
     expect(opportunityCost).toBeCloseTo(0);
     expect(monthlyShares).toEqual({ c: -500 });
+  });
+});
+
+describe("colours", () => {
+  test("follow the name and amount, and avoid ones in use", () => {
+    expect(pickColorSlot(" Eight Sleep", 4500)).toBe(pickColorSlot("eight sleep", 4500));
+    const typed = Array.from("Eight Sleep", (_, end) => pickColorSlot("Eight Sleep".slice(0, end + 1), 0));
+    expect(new Set(typed).size).toBeGreaterThan(3);
+    for (let price = 0; price < 500; price += 1) {
+      const slot = pickColorSlot("Trip", price);
+      expect(slot >= 0 && slot < COLOR_SLOTS).toBe(true);
+    }
+    const slot = pickColorSlot("Trip", 3000);
+    expect(pickColorSlot("Trip", 3000, [slot])).not.toBe(slot);
+    const all = Array.from({ length: COLOR_SLOTS }, (_, index) => index);
+    expect(nextColorSlot(2, all)).toBe(2);
+  });
+
+  test("are kept when valid", () => {
+    const slots = [{ ...cash(), colorSlot: 3 }, { ...cash(), colorSlot: 99 }];
+    expect(normalizeScenarios(slots)?.map(({ colorSlot }) => colorSlot)).toEqual([3, undefined]);
   });
 });

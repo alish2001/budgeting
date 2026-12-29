@@ -8,7 +8,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { BigAmount, BigText, Chips, Dial, widthInEms } from "@/components/dashboard/lab-flow-inputs";
 import { PayPaths } from "@/components/dashboard/lab-paths";
 import { roomyMax } from "@/components/dashboard/lab-fields";
-import { EASE_OUT, Verdict } from "@/components/dashboard/lab-visuals";
+import { EASE_OUT, getScenarioColor, Verdict } from "@/components/dashboard/lab-visuals";
 import { Money } from "@/components/dashboard/money";
 import { lengthOptions } from "@/components/dashboard/scenario-editor";
 import { Segmented } from "@/components/dashboard/segmented";
@@ -24,6 +24,8 @@ import {
   type ScenarioTemplate,
   type SimulationInput,
 } from "@/lib/lab";
+import { pickColorSlot } from "@/lib/lab-colors";
+import { useDesignLanguage } from "@/lib/design-language-context";
 import { useVisibleArea } from "@/lib/use-visible-area";
 import { cn, formatPercent, formatWholeMoney } from "@/lib/utils";
 import type { PurchaseScenario, Scenario, ScenarioLoan } from "@/types/budget";
@@ -44,6 +46,10 @@ function getSteps(template: ScenarioTemplate, draft: Scenario): Step[] {
     case "monthly":
       return ["name", "amount", "when", "result"];
   }
+}
+
+function getAmount(scenario: Scenario): number {
+  return scenario.kind === "cash" ? Math.abs(scenario.amount) : scenario.price;
 }
 
 const NAME_IDEAS: Partial<Record<ScenarioTemplate, string[]>> = {
@@ -105,7 +111,8 @@ export interface LabFlowProps {
   template: ScenarioTemplate;
   /** A starting point, with the usual figures filled in. */
   initial: Scenario;
-  color: string;
+  /** Colours that other scenarios already have. */
+  takenSlots: number[];
   /** What was tapped. The screen grows out of it. */
   origin: Box;
   assumptions: Omit<SimulationInput, "scenarios">;
@@ -122,7 +129,7 @@ export interface LabFlowProps {
 export function LabFlow({
   template,
   initial,
-  color,
+  takenSlots,
   origin,
   assumptions,
   income,
@@ -164,7 +171,7 @@ export function LabFlow({
     if (isLeaving) return;
     let landed: Box | null = null;
     flushSync(() => {
-      landed = onSave(draft);
+      landed = onSave({ ...draft, colorSlot });
     });
     setLeavingTo(landed ?? origin);
   };
@@ -183,6 +190,16 @@ export function LabFlow({
   }, [step]);
 
   const purchase = draft.kind === "cash" ? null : draft;
+  // The name and amount decide the colour. Until one is typed, it keeps the
+  // colour the idea had.
+  const isTyped =
+    draft.label.trim() !== initial.label.trim() || getAmount(draft) !== getAmount(initial);
+  const colorSlot = isTyped
+    ? pickColorSlot(draft.label, getAmount(draft), takenSlots)
+    : (initial.colorSlot ?? 0);
+  const { designLanguage } = useDesignLanguage();
+  const accent = getScenarioColor(colorSlot, designLanguage);
+  const color = "var(--lab-color)";
   const { months, thisMonth } = assumptions;
   const bend = useMemo(() => {
     if (!hasAmount(draft)) return NO_BEND;
@@ -216,7 +233,8 @@ export function LabFlow({
           <motion.div
             ref={contentRef}
             // Clipped, not hidden: focusing a field as it slides in must not scroll this
-            className="fixed inset-0 z-[70] overflow-clip bg-background text-foreground outline-none"
+            style={{ "--lab-color": accent } as React.CSSProperties}
+            className="lab-color fixed inset-0 z-[70] overflow-clip bg-background text-foreground outline-none"
             initial={reduceMotion ? { opacity: 0 } : { clipPath: toClip(origin), opacity: 0.4 }}
             animate={
               isLeaving
@@ -254,7 +272,7 @@ export function LabFlow({
                 animate={FIELD[step]}
                 transition={{ duration: 0.6, ease: EASE_OUT }}
               >
-                <SimulationField bend={bend} color={color} className="size-full" />
+                <SimulationField bend={bend} color={accent} className="size-full" />
               </motion.div>
               <header className="relative flex h-11 shrink-0 items-center gap-3">
                 <IconButton

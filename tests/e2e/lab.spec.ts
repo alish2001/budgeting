@@ -40,7 +40,12 @@ async function finish(page: Page) {
 test("try a purchase, finance it, and find it after a reload", async ({ page }) => {
   await openLab(page);
   await add(page, /buy something/i);
-  await page.keyboard.type("Eight Sleep");
+  const accent = () => flow(page).evaluate((panel) => panel.style.getPropertyValue("--lab-color"));
+  const first = await accent();
+  await page.keyboard.type("Eight");
+  const second = await accent();
+  await page.keyboard.type(" Sleep");
+  expect(new Set([first, second, await accent()]).size).toBeGreaterThan(1);
   await page.keyboard.press("Enter");
   await expect(flow(page).getByLabel("Amount")).toBeFocused();
   await page.keyboard.type("48000");

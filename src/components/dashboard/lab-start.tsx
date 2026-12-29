@@ -54,7 +54,7 @@ export function LabStart({
   const [index, setIndex] = useState(0);
   const [hasChosen, setHasChosen] = useState(false);
   const ideasRef = useRef<HTMLDivElement>(null);
-  const color = getScenarioColor(0, designLanguage);
+  const color = getScenarioColor(index, designLanguage);
 
   // One pass through the ideas, then back to the first, where it rests.
   const [shown, setShown] = useState(0);
@@ -104,7 +104,10 @@ export function LabStart({
   };
 
   return (
-    <div className="flex min-h-[clamp(27rem,calc(100svh-11.5rem),52rem)] flex-col md:min-h-[clamp(32rem,calc(100svh-8.5rem),60rem)]">
+    <div
+      className="lab-color flex min-h-[clamp(27rem,calc(100svh-11.5rem),52rem)] flex-col md:min-h-[clamp(32rem,calc(100svh-8.5rem),60rem)]"
+      style={{ "--lab-color": color } as React.CSSProperties}
+    >
       <div className="relative flex-1 pb-[clamp(2rem,14svh,12rem)]">
         <SimulationField
           bend={bend}
@@ -114,7 +117,7 @@ export function LabStart({
         <h2 className="display-number relative text-[clamp(3rem,min(15.5vw,13svh),9rem)] font-semibold">
           <span className="sr-only">What if…</span>
           <span aria-hidden="true" className="block">What if I</span>
-          <span aria-hidden="true" className="relative block h-[2.25em]" style={{ color }}>
+          <span aria-hidden="true" className="relative block h-[2.25em] text-[var(--lab-color)]">
             <AnimatePresence initial={false}>
               <motion.span
                 key={index}
@@ -166,7 +169,7 @@ export function LabStart({
                 <motion.span
                   layoutId="lab-idea"
                   className="absolute inset-x-0 bottom-1.5 h-0.5 rounded-full"
-                  style={{ background: color }}
+                  style={{ background: "var(--lab-color)" }}
                   transition={{ type: "spring", stiffness: 420, damping: 36 }}
                 />
               )}

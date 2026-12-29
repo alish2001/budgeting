@@ -95,8 +95,8 @@ export function PayPaths({
         >
           <defs>
             <linearGradient id={fadeId} gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="0">
-              <stop offset="0%" stopColor={color} stopOpacity="0.9" />
-              <stop offset="100%" stopColor={color} stopOpacity="0" />
+              <stop offset="0%" style={{ stopColor: color }} stopOpacity="0.9" />
+              <stop offset="100%" style={{ stopColor: color }} stopOpacity="0" />
             </linearGradient>
           </defs>
           {ENDS.map((end, index) => {
