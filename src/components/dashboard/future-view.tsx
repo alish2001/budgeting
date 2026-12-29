@@ -45,7 +45,6 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
   const { state, updateSettings } = useBudget();
   const { openAsset, openDebt } = useDetailDialogs();
   const [index, setIndex] = useState(FIRST_LOOK);
-  const [isOpen, setIsOpen] = useState(false);
   const [areaRef, contentWidth] = useElementWidth<HTMLDivElement>();
   const [headlineRef, headroom] = useElementHeight<HTMLDivElement>();
   const reduceMotion = useReducedMotion();
@@ -63,10 +62,7 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
   const debts = getDebts(state);
   const hasDebts = debts.length > 0;
   const showsBreakdown = hasAssets || hasDebts;
-  const { netWorth, money, reachable } = useMemo(
-    () => getNetWorthOutlook(state, SEARCH_MONTHS),
-    [state],
-  );
+  const { netWorth, money, reachable } = useMemo(() => getNetWorthOutlook(state, SEARCH_MONTHS), [state]);
   const baseline = useMemo(() => projectNetWorth({ ...netWorth, months: DRAWN }), [netWorth]);
   const paths = useMemo(
     () =>
@@ -90,7 +86,12 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
   const difference = value - baseline[index];
 
   const milestones = [
-    { label: "3 months of expenses", detail: "A basic emergency fund", amount: spending * 3, from: reachable },
+    {
+      label: "3 months of expenses",
+      detail: "A basic emergency fund",
+      amount: spending * 3,
+      from: reachable,
+    },
     { label: "$100,000", detail: "In savings and investments, after debts", amount: 100_000, from: money },
     { label: "A year off", detail: "12 months of expenses", amount: spending * 12, from: reachable },
     { label: "$1 million", detail: "In today’s dollars", amount: 1_000_000, from: netWorth },
@@ -105,11 +106,7 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
     .sort((a, b) => a.amount - b.amount)
     .map(({ from, ...milestone }) => ({
       ...milestone,
-      months: monthsToReach(
-        milestone.amount,
-        { ...from, monthly: from.monthly + extra },
-        SEARCH_MONTHS,
-      ),
+      months: monthsToReach(milestone.amount, { ...from, monthly: from.monthly + extra }, SEARCH_MONTHS),
     }));
   const paidInFull = debts.filter((item) => item.debt.repayment?.kind === "statement");
   // Paying a card in full every statement isn't being in debt
@@ -127,11 +124,11 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
     });
   }
 
-
   const inOrder = [...milestones].sort((a, b) => (a.months ?? Infinity) - (b.months ?? Infinity));
   const ahead = milestones
     .filter((milestone) => milestone.months !== null && milestone.months > 0)
     .sort((a, b) => a.months! - b.months!);
+  const next = ahead.at(0);
   const markers = ahead.map(({ label, months }) => ({ label, month: months! }));
 
   const lookAt = (clientX: number, area: HTMLElement) => {
@@ -139,10 +136,13 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
     setIndex(Math.round(Math.min(1, Math.max(0, (clientX - left) / width)) * HORIZON));
   };
   const handleKeyDown = (event: React.KeyboardEvent) => {
-    const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 12, PageDown: -12 }[event.key];
+    const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 12, PageDown: -12 }[
+      event.key
+    ];
     if (event.key === "Home") setIndex(0);
     else if (event.key === "End") setIndex(HORIZON);
-    else if (step) setIndex((current) => Math.min(HORIZON, Math.max(0, current + step * (event.shiftKey ? 12 : 1))));
+    else if (step)
+      setIndex((current) => Math.min(HORIZON, Math.max(0, current + step * (event.shiftKey ? 12 : 1))));
     else return;
     event.preventDefault();
   };
@@ -168,7 +168,8 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
           lookAt(event.clientX, event.currentTarget);
         }}
         onPointerMove={(event) => {
-          if (event.currentTarget.hasPointerCapture(event.pointerId)) lookAt(event.clientX, event.currentTarget);
+          if (event.currentTarget.hasPointerCapture(event.pointerId))
+            lookAt(event.clientX, event.currentTarget);
         }}
         className="group relative h-[clamp(24rem,calc(100svh-17.5rem),46rem)] sm:h-[clamp(26rem,calc(100svh-13rem),46rem)] cursor-ew-resize touch-pan-y select-none outline-none beside:h-[max(20rem,calc(100svh-11rem))]"
       >
@@ -208,7 +209,8 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
               <>
                 {growth > 0 && <>{formatWholeMoney(growth)} of it from growth. </>}
                 <span className="whitespace-nowrap">
-                  Between {formatCompactMoney(paths[0][index])} and {formatCompactMoney(paths[paths.length - 1][index])} as returns vary.
+                  Between {formatCompactMoney(paths[0][index])} and{" "}
+                  {formatCompactMoney(paths[paths.length - 1][index])} as returns vary.
                 </span>
               </>
             )}
@@ -217,7 +219,10 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
         <span className="pointer-events-none absolute -inset-2 rounded-2xl ring-ring group-focus-visible:ring-2" />
       </div>
 
-      <section aria-label="What if you kept more?" className="mt-8 grid items-center gap-x-10 gap-y-2 sm:grid-cols-[auto_minmax(0,1fr)]">
+      <section
+        aria-label="What if you kept more?"
+        className="mt-8 grid items-center gap-x-10 gap-y-2 sm:grid-cols-[auto_minmax(0,1fr)]"
+      >
         <h3 className="flex items-baseline gap-2 text-xl font-semibold tracking-tight sm:min-w-[19.5rem] sm:text-2xl">
           Keep
           <span className="tabular-nums text-positive">
@@ -236,83 +241,13 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
         />
       </section>
 
-      <section className="mt-12">
-        <h3 className="text-sm text-muted-foreground">Along the way</h3>
-        <ol className="mt-3">
-          {inOrder.map((milestone) => {
-            const isReached = milestone.months !== null && milestone.months <= index;
-            const canVisit = milestone.months !== null && milestone.months <= HORIZON;
-            return (
-              <li key={milestone.label} className="border-t border-border first:border-t-0">
-                <button
-                  type="button"
-                  disabled={!canVisit}
-                  onClick={() => {
-                    setIndex(milestone.months!);
-                    window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
-                  }}
-                  className="group flex w-full items-center gap-4 py-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "size-2 shrink-0 transition-colors duration-200",
-                      isReached ? "bg-positive" : "bg-(--track)",
-                    )}
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium">{milestone.label}</span>
-                    <span className="block text-sm text-muted-foreground">
-                      {milestone.detail}
-                      {milestone.amount > 0 && !milestone.label.startsWith("$") && `, ${formatCompactMoney(milestone.amount)}`}
-                    </span>
-                  </span>
-                  <span className="shrink-0 text-right font-medium tabular-nums">
-                    {milestone.months === null ? (
-                      <span className="font-normal text-muted-foreground">Further out</span>
-                    ) : milestone.months <= 0 ? (
-                      <span className="text-positive">You’re there</span>
-                    ) : (
-                      <>
-                        {formatMonth(milestone.months)}
-                        <span className="block text-sm font-normal text-muted-foreground">
-                          {formatDuration(milestone.months)}
-                        </span>
-                      </>
-                    )}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ol>
-      </section>
-
-      {showsBreakdown && (
-        <div className="mt-10 overflow-hidden rounded-2xl border border-border">
-          <NetWorthBreakdown />
-        </div>
-      )}
-
-      <div className="mt-6 border-t border-border pt-2">
-        <button
-          type="button"
-          aria-expanded={isOpen}
-          onClick={() => setIsOpen(!isOpen)}
-          className="flex min-h-12 w-full items-center justify-between gap-4 rounded-md text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <span>
-            <span className="font-medium">What this assumes</span>{" "}
-            <span className="text-muted-foreground">
-              {annualReturn}% returns, {annualInflation}% inflation, in today’s dollars
-            </span>
-          </span>
-          <ChevronDown className={cn("size-4 shrink-0 transition-transform duration-200", isOpen && "rotate-180")} aria-hidden="true" />
-        </button>
-        <AnimatePresence initial={false}>
-          {isOpen && (
-            <Reveal>
-        <section className="max-w-xl pb-4">
+      <div className="mt-10">
+        {showsBreakdown && (
+          <div className="overflow-hidden rounded-2xl border border-border">
+            <NetWorthBreakdown />
+          </div>
+        )}
+        {!hasAssets && (
           <div className="divide-y divide-border text-sm">
             {!hasAssets && (
               <Assumption
@@ -336,56 +271,122 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
                 </div>
               </>
             )}
-            <Assumption
-              label="Yearly return"
-              hint={hasAssets ? "On savings and investments" : undefined}
-              value={annualReturn}
-              format={(amount) => `${amount}%`}
-              onChange={(next, key) => updateSettings({ annualReturn: Math.min(next, MAX_ANNUAL_RATE) }, key)}
-            />
-            <Assumption
-              label="Yearly inflation"
-              hint="Savings rise with it"
-              value={annualInflation}
-              format={(amount) => `${amount}%`}
-              onChange={(next, key) =>
-                updateSettings({ annualInflation: Math.min(next, MAX_ANNUAL_RATE) }, key)
-              }
-            />
-            <div className="flex min-h-12 items-center justify-between gap-4">
-              <div className="text-muted-foreground">Planned savings</div>
-              <div className="font-medium tabular-nums">{formatWholeMoney(contribution.saved)}/mo</div>
-            </div>
-            {contribution.unplanned < 0 ? (
-              <div className="flex min-h-12 items-center justify-between gap-4">
-                <div className="text-muted-foreground">Overspending</div>
-                <div className="font-medium tabular-nums text-negative">
-                  {formatWholeMoney(contribution.unplanned)}/mo
-                </div>
-              </div>
-            ) : (
-              <label className="flex min-h-12 cursor-pointer items-center justify-between gap-4">
-                <span className="text-muted-foreground">
-                  Keep what’s left over ({formatWholeMoney(contribution.unplanned)}/mo)
-                </span>
-                <input
-                  type="checkbox"
-                  checked={keepsUnplanned}
-                  onChange={(event) => updateSettings({ keepUnplanned: event.target.checked })}
-                  className="size-5 shrink-0 accent-foreground"
-                />
-              </label>
-            )}
           </div>
-        </section>
+        )}
+      </div>
 
-              <p className="pb-4 text-xs text-muted-foreground">
-                A projection, not a promise. The faint paths show returns up to two points a year
-                lower or higher. Assumes no tax, and that what you save each month rises with inflation.
-              </p>
-            </Reveal>
-          )}
-        </AnimatePresence>
+      <div className="mt-6 divide-y divide-border border-y border-border">
+        <Fold
+          title="Milestones"
+          summary={next ? `Next: ${next.label}, ${formatMonth(next.months!)}` : "Where the path takes you"}
+        >
+          <ol className="pb-2">
+            {inOrder.map((milestone) => {
+              const isReached = milestone.months !== null && milestone.months <= index;
+              const canVisit = milestone.months !== null && milestone.months <= HORIZON;
+              return (
+                <li key={milestone.label} className="border-t border-border first:border-t-0">
+                  <button
+                    type="button"
+                    disabled={!canVisit}
+                    onClick={() => {
+                      setIndex(milestone.months!);
+                      window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+                    }}
+                    className="group flex w-full items-center gap-4 py-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "size-2 shrink-0 transition-colors duration-200",
+                        isReached ? "bg-positive" : "bg-(--track)",
+                      )}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-medium">{milestone.label}</span>
+                      <span className="block text-sm text-muted-foreground">
+                        {milestone.detail}
+                        {milestone.amount > 0 &&
+                          !milestone.label.startsWith("$") &&
+                          `, ${formatCompactMoney(milestone.amount)}`}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right font-medium tabular-nums">
+                      {milestone.months === null ? (
+                        <span className="font-normal text-muted-foreground">Further out</span>
+                      ) : milestone.months <= 0 ? (
+                        <span className="text-positive">You’re there</span>
+                      ) : (
+                        <>
+                          {formatMonth(milestone.months)}
+                          <span className="block text-sm font-normal text-muted-foreground">
+                            {formatDuration(milestone.months)}
+                          </span>
+                        </>
+                      )}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </Fold>
+        <Fold
+          title="What this assumes"
+          summary={`${annualReturn}% returns, ${annualInflation}% inflation, in today’s dollars`}
+        >
+          <section className="max-w-xl pb-4">
+            <div className="divide-y divide-border text-sm">
+              <Assumption
+                label="Yearly return"
+                hint={hasAssets ? "On savings and investments" : undefined}
+                value={annualReturn}
+                format={(amount) => `${amount}%`}
+                onChange={(next, key) =>
+                  updateSettings({ annualReturn: Math.min(next, MAX_ANNUAL_RATE) }, key)
+                }
+              />
+              <Assumption
+                label="Yearly inflation"
+                hint="Savings rise with it"
+                value={annualInflation}
+                format={(amount) => `${amount}%`}
+                onChange={(next, key) =>
+                  updateSettings({ annualInflation: Math.min(next, MAX_ANNUAL_RATE) }, key)
+                }
+              />
+              <div className="flex min-h-12 items-center justify-between gap-4">
+                <div className="text-muted-foreground">Planned savings</div>
+                <div className="font-medium tabular-nums">{formatWholeMoney(contribution.saved)}/mo</div>
+              </div>
+              {contribution.unplanned < 0 ? (
+                <div className="flex min-h-12 items-center justify-between gap-4">
+                  <div className="text-muted-foreground">Overspending</div>
+                  <div className="font-medium tabular-nums text-negative">
+                    {formatWholeMoney(contribution.unplanned)}/mo
+                  </div>
+                </div>
+              ) : (
+                <label className="flex min-h-12 cursor-pointer items-center justify-between gap-4">
+                  <span className="text-muted-foreground">
+                    Keep what’s left over ({formatWholeMoney(contribution.unplanned)}/mo)
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={keepsUnplanned}
+                    onChange={(event) => updateSettings({ keepUnplanned: event.target.checked })}
+                    className="size-5 shrink-0 accent-foreground"
+                  />
+                </label>
+              )}
+            </div>
+          </section>
+
+          <p className="pb-4 text-xs text-muted-foreground">
+            A projection, not a promise. The faint paths show returns up to two points a year lower or higher.
+            Assumes no tax, and that what you save each month rises with inflation.
+          </p>
+        </Fold>
       </div>
     </>
   );
@@ -403,6 +404,31 @@ function When({ months }: { months: number }) {
       In <NumberFlow value={count} /> {isShort ? "month" : "year"}
       {count === 1 ? "" : "s"}
     </span>
+  );
+}
+
+/** A quiet row that opens for those who want the detail. */
+function Fold({ title, summary, children }: { title: string; summary: string; children: React.ReactNode }) {
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <section aria-label={title}>
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen(!isOpen)}
+        className="flex min-h-14 w-full items-center justify-between gap-4 rounded-md py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="flex min-w-0 flex-wrap gap-x-2">
+          <span className="font-medium">{title}</span>
+          <span className="text-muted-foreground">{summary}</span>
+        </span>
+        <ChevronDown
+          className={cn("size-4 shrink-0 transition-transform duration-200", isOpen && "rotate-180")}
+          aria-hidden="true"
+        />
+      </button>
+      <AnimatePresence initial={false}>{isOpen && <Reveal>{children}</Reveal>}</AnimatePresence>
+    </section>
   );
 }
 
@@ -447,7 +473,11 @@ function Assumption({
     <div className="flex min-h-12 items-center justify-between gap-4">
       <div className="text-muted-foreground">
         <label htmlFor={`assumption-${label}`}>{label}</label>
-        {hint && <p id={hintId} className="text-xs">{hint}</p>}
+        {hint && (
+          <p id={hintId} className="text-xs">
+            {hint}
+          </p>
+        )}
       </div>
       <div>
         <input

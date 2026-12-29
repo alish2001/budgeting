@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { InlineField } from "@/components/dashboard/category-section";
 import { LogoMark } from "@/components/dashboard/logo-mark";
+import type { LogoPlace } from "@/components/dashboard/ring-menu";
 import { Money } from "@/components/dashboard/money";
 import { Segmented } from "@/components/dashboard/segmented";
 import { Button } from "@/components/ui/button";
@@ -77,9 +78,20 @@ interface TopBarProps {
   onOpen: (dialog: DashboardDialog) => void;
   onOpenPalette: () => void;
   /** Grows out of the logo, so it needs to know where that is. */
-  onOpenMenu: (origin: DOMRect) => void;
+  onOpenMenu: (origin: LogoPlace) => void;
   onDownloadBackup: () => void;
   onStartTour: () => void;
+}
+
+function getLogoPlace(button: HTMLElement): LogoPlace {
+  const turnOf = (ring: string) => {
+    const element = button.querySelector(ring);
+    return element ? (parseFloat(getComputedStyle(element).rotate) || 0) / 360 : 0;
+  };
+  return {
+    rect: button.querySelector("svg")!.getBoundingClientRect(),
+    turns: [turnOf(".logo-mark-outer"), turnOf(".logo-mark-inner")],
+  };
 }
 
 export function TopBar({
@@ -127,7 +139,7 @@ export function TopBar({
             aria-haspopup="dialog"
             title="Menu (O)"
             data-logo=""
-            onClick={(event) => onOpenMenu(event.currentTarget.querySelector("svg")!.getBoundingClientRect())}
+            onClick={(event) => onOpenMenu(getLogoPlace(event.currentTarget))}
             className="-ml-2.5 mr-0.5 flex size-11 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <LogoMark logo={logo} className="size-6" />
@@ -167,7 +179,7 @@ export function TopBar({
                 transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                 className="flex min-w-0 items-center gap-2"
               >
-                <span className={cn("delight-serif-display text-lg font-semibold tracking-tight", hasData && "max-sm:sr-only")}>
+                <span data-wordmark="" className={cn("delight-serif-display text-lg font-semibold tracking-tight", hasData && "max-sm:sr-only")}>
                   Oversight
                 </span>
                 {hasData && (

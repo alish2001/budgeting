@@ -6,8 +6,11 @@ import { CELL, hash, toRgbFromCss } from "@/components/dashboard/simulation-fiel
 import type { Arc, Rgb } from "@/lib/ring-shapes";
 
 const MORPH = 720;
+const QUICK = 480;
 /** Each arc sets off a little after the one before. */
 const STAGGER = 9;
+/** The logo's width, as a share of the canvas. The rest is room for what comes off it. */
+export const RING_SHARE = 0.88;
 const TURN = Math.PI * 2;
 const SPARKS = 34;
 
@@ -15,21 +18,23 @@ const ease = (value: number) => 1 - (1 - Math.min(1, Math.max(0, value))) ** 4;
 const lerp = (from: number, to: number, share: number) => from + (to - from) * share;
 
 /** One set of arcs that turns into the next: the logo, a month, a tree of years, two paths. */
-export function RingCanvas({ shape, sway = 0, className }: {
+export function RingCanvas({ shape, sway = 0, isQuick = false, className }: {
   shape: Arc[];
   /** How far the arcs drift by themselves, for a shape that's about not knowing. */
   sway?: number;
+  /** Turns into the next shape all at once, for when it has somewhere to be. */
+  isQuick?: boolean;
   className?: string;
 }) {
   const reduceMotion = useReducedMotion();
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const goal = useRef({ shape, sway });
+  const goal = useRef({ shape, sway, isQuick });
   const retarget = useRef<() => void>(() => {});
 
   useEffect(() => {
-    goal.current = { shape, sway };
+    goal.current = { shape, sway, isQuick };
     retarget.current();
-  }, [shape, sway]);
+  }, [shape, sway, isQuick]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -42,9 +47,10 @@ export function RingCanvas({ shape, sway = 0, className }: {
     let from = goal.current.shape;
     let to = goal.current.shape;
     let drift = 0;
+    let isRushed = false;
 
     const arcAt = (index: number, time: number): Arc => {
-      const share = reduceMotion ? 1 : ease((time - startedAt - index * STAGGER) / MORPH);
+      const share = reduceMotion ? 1 : ease((time - startedAt - (isRushed ? 0 : index * STAGGER)) / (isRushed ? QUICK : MORPH));
       const before = from[index];
       const after = to[index];
       const color = (before.color ?? ink).map((channel, at) => lerp(channel, (after.color ?? ink)[at], share));
@@ -61,7 +67,7 @@ export function RingCanvas({ shape, sway = 0, className }: {
     };
 
     const draw = (time: number) => {
-      const unit = size * 0.44;
+      const unit = (size * RING_SHARE) / 2;
       const middle = size / 2;
       context.clearRect(0, 0, size, size);
       let outermost: Arc | null = null;
@@ -112,14 +118,16 @@ export function RingCanvas({ shape, sway = 0, className }: {
     const run = () => {
       cancelAnimationFrame(frame);
       if (size === 0) return;
-      if (reduceMotion) draw(0);
-      else frame = requestAnimationFrame(tick);
+      // At once, so there's never a frame without it
+      draw(reduceMotion ? 0 : performance.now());
+      if (!reduceMotion) frame = requestAnimationFrame(tick);
     };
     retarget.current = () => {
       const time = performance.now();
       // From wherever it is, so changing your mind halfway stays smooth
       from = to.map((_, index) => arcAt(index, time));
       to = goal.current.shape;
+      isRushed = goal.current.isQuick;
       startedAt = time;
       if (reduceMotion) draw(0);
     };

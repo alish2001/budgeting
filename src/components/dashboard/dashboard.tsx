@@ -18,6 +18,7 @@ import { readStoredPlanHasData, useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
 import { isSamplePlan } from "@/lib/sample-plan";
 import { hasSeenTour, markTourSeen } from "@/lib/tour-storage";
+import type { LogoPlace } from "@/components/dashboard/ring-menu";
 import { loadLater } from "@/lib/load-later";
 import {
   DASHBOARD_VIEWS,
@@ -53,7 +54,7 @@ export function Dashboard() {
   const period = usePeriod();
   const [dialog, setDialog] = useState<DashboardDialog | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
-  const [menuOrigin, setMenuOrigin] = useState<DOMRect | null>(null);
+  const [menuOrigin, setMenuOrigin] = useState<LogoPlace | null>(null);
   const [isRenaming, setIsRenaming] = useState(false);
   const [isHeroVisible, setIsHeroVisible] = useState(true);
   const observerRef = useRef<IntersectionObserver | null>(null);
@@ -95,6 +96,8 @@ export function Dashboard() {
       openLunchMoney: () => open("lunch-money")(),
     };
   }, []);
+
+  const closeMenu = useCallback(() => setMenuOrigin(null), []);
 
   const openPalette = useCallback(() => {
     document.dispatchEvent(
@@ -223,7 +226,7 @@ export function Dashboard() {
         </footer>
       </main>
       <MobileNav onAdd={openAdd} />
-      <RingMenu origin={menuOrigin} onClose={() => setMenuOrigin(null)} />
+      <RingMenu origin={menuOrigin} onClose={closeMenu} />
       <DashboardOverlays
         dialog={dialog}
         detailId={detailId}

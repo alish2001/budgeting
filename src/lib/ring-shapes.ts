@@ -59,8 +59,13 @@ function fill(arcs: Arc[]): Arc[] {
   return [...shown, ...Array.from({ length: ARC_COUNT - shown.length }, () => spare)];
 }
 
-export function getLogoShape(logo: LogoState): Arc[] {
-  return fill([innerRing(logo), arc({ to: 1 - logo.gap })]);
+/** Each ring can start part of the way round, as the logo does when hovered. */
+export function getLogoShape(logo: LogoState, [outer, inner] = [0, 0]): Arc[] {
+  const notched = innerRing(logo);
+  return fill([
+    { ...notched, from: notched.from + inner, to: notched.to + inner },
+    arc({ from: outer, to: outer + 1 - logo.gap }),
+  ]);
 }
 
 /** Plan: each category takes its share, and the gap stays open. */

@@ -386,12 +386,22 @@ html.dark[data-design-language="delight"] {
     transition: rotate 0.7s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
+  /* Grown into the menu, the logo and its name aren't also in the bar. */
+  [data-ring-menu] :is([data-logo] > .logo-mark, [data-wordmark]) {
+    visibility: hidden;
+  }
+
+  [data-ring-menu] .logo-mark g {
+    rotate: none;
+    transition: none;
+  }
+
   @media (hover: hover) {
-    button:hover > .logo-mark .logo-mark-outer {
+    :root:not([data-ring-menu]) button:hover > .logo-mark .logo-mark-outer {
       rotate: 60deg;
     }
 
-    button:hover > .logo-mark .logo-mark-inner {
+    :root:not([data-ring-menu]) button:hover > .logo-mark .logo-mark-inner {
       rotate: -120deg;
     }
   }
