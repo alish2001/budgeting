@@ -4,8 +4,8 @@
  */
 import { Pool } from "pg";
 import type { Database } from "@/backend/db";
-import { readLunchMoneyData, type LunchMoneyData } from "@/backend/imports/lunch-money";
-import { writeBatch } from "@/backend/imports/write";
+import { fetchLunchMoney } from "@/backend/imports/lunch-money";
+import { syncLunchMoney } from "@/backend/imports/sync";
 import { migrate } from "@/backend/migrations";
 import { addPerson } from "@/backend/people";
 import { createPostgres } from "@/backend/postgres";
@@ -74,28 +74,11 @@ const COMMANDS: Record<string, () => Promise<unknown>> = {
     const key = process.env.LUNCH_MONEY_KEY;
     if (!key) throw new Error("Set LUNCH_MONEY_KEY for this one command");
     const person = await findPerson(database);
-    const get = async (path: string) => {
-      const response = await fetch(`https://api.lunchmoney.dev/v2${path}`, { headers: { Authorization: `Bearer ${key}` } });
-      if (!response.ok) throw new Error(`Lunch Money ${path.split("?")[0]}: ${response.status}`);
-      return response.json();
-    };
-    const [me, manual, plaid, cryptoManual, cryptoSynced, categories, history] = await Promise.all([
-      get("/me"), get("/manual_accounts"), get("/plaid_accounts"), get("/crypto/manual"), get("/crypto/synced"),
-      get("/categories?format=nested"), get("/balance_history"),
-    ]);
-    const transactions: LunchMoneyData["transactions"] = [];
-    for (let isMore = true; isMore;) {
-      const page = await get(`/transactions?start_date=2000-01-01&end_date=${today}&limit=1000&offset=${transactions.length}`);
-      transactions.push(...page.transactions);
-      isMore = page.has_more === true && page.transactions.length > 0;
-    }
-    const counts = await writeBatch(database, person, readLunchMoneyData({
-      me, manualAccounts: manual.manual_accounts, plaidAccounts: plaid.plaid_accounts,
-      cryptoManual: cryptoManual.crypto_manual, cryptoSynced: cryptoSynced.crypto_synced,
-      categories: categories.categories, transactions, balanceHistory: history.balance_history,
-    }, today));
-    await database.asUser(person, (db) => refreshEstimates(db, today));
-    return counts;
+    const data = await fetchLunchMoney({
+      key, since: "2000-01-01", until: today, signal: AbortSignal.timeout(10 * 60_000),
+      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    });
+    return syncLunchMoney(database, person, data, today);
   },
 };
 

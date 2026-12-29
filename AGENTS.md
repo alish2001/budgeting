@@ -18,7 +18,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Debts** (optional): balance, interest and how it’s repaid (monthly, each statement, interest plus extras, all at once) give a payoff date and count against net worth
 - **Transactions** (`?view=transactions&month=YYYY-MM`), optional and off the main tabs: import bank CSVs or type purchases, and compare a month with the plan. Never shared
 - **Explore spending** (`?view=explore`), an experiment opened from the palette: purchases an AI has tagged, at any level of detail, as bubbles, streams or categories
-- **Lunch Money import** (`Cmd/Ctrl+K`): paste an API key to bring in balances as assets and debts, transactions, and a plan with the same categories and typical amounts. The key is never stored
+- **Lunch Money import** (`Cmd/Ctrl+K`): paste an API key to bring in balances as assets and debts, transactions, and a plan with the same categories and typical amounts. With an account, the key can be saved to stay in sync
 - **Assets** (optional): what you own, by type, each growing or losing value at its own rate; with debts they make up net worth
 - **Undo/redo** for every change to the current plan, plus downloadable backups
 - **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server. A Lab simulation can be shared by itself, and opens as a Lab to look around in
@@ -109,6 +109,7 @@ budgeting/
 │   │   │   ├── transactions-view.tsx, bank-dialog.tsx  # Actual spending and its CSV import
 │   │   │   ├── lens-view.tsx, lens-bubbles.tsx, lens-flow.tsx, lens-categories.tsx  # Explore spending, loaded only when opened
 │   │   │   ├── lunch-money-dialog.tsx  # Key, live progress, then a review before anything changes
+│   │   │   ├── lunch-money-connection.tsx  # A saved key: last sync, “Sync now” and removing it
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
 │   │   │   ├── future-view.tsx, value-chart.tsx, net-worth-breakdown.tsx
 │   │   │   ├── lab-view.tsx, lab-board.tsx, lab-start.tsx, lab-visuals.tsx, scenario-editor.tsx, lab-fields.tsx
@@ -375,7 +376,7 @@ The application uses a dedicated context for UI design language selection:
 - **Imports are decoupled.** A source (`lib/lunch-money.ts`) only produces `ImportedData`; `applyImport` puts that into a plan. A new source or a database slots in there and shouldn’t touch the plan itself.
 - **An import drafts the plan too** (`lib/plan-draft.ts`): the source’s groups become categories and its categories become items, at their average over full months, with every purchase pointed at its own item. It only adds what the plan lacks and never changes an amount already there. Unused starter categories go when the source’s groups are used.
 - **Imported ids are the source’s own**, prefixed (`lunchmoney:123`), so importing again updates and never duplicates. What was corrected here (names, kinds, rates, payments, sorting) wins over the import; balances, amounts and dates follow it.
-- **The Lunch Money key lives in the open dialog only.** Never store, log or put it in a URL. Lunch Money’s API allows calls from the browser (CORS), so it needs no server of ours. Only ever send GET requests.
+- **The Lunch Money key lives in the open dialog**, or encrypted on the server when someone chooses to keep in sync. Never put it in localStorage, a log or a URL. Lunch Money’s API allows calls from the browser (CORS), so it needs no server of ours. Only ever send GET requests.
 - **A debt without a payment** (`isBalanceOnly`) shows among Debts only: not in its category, and not in share links.
 - **One purchase, two sources**: `findTwins` pairs a bank file’s row with an app’s by amount, then shop name and date (up to 3 days apart), whichever came first. Prefixed ids are how it tells an app’s purchases from the rest.
 - Purchases with an imported `category` wait in “To sort” by category instead of by shop.
@@ -475,8 +476,11 @@ Off unless the app is built with `NEXT_PUBLIC_BACKEND=on` and runs with `DATABAS
 - **Spaces**: rows belong to a `space_id`, not a person; `members` says who may see one. Everyone starts with their own (`addPerson`). A space's id is never the user's id
 - **Privacy**: every table has row-level security. Go through `Database.asUser`, which sets who is asking for one transaction and hands you the space id. A new table with a `space_id` calls `keep_in_space('its_name')`. `asSystem` skips it: migrations and shared prices only
 - **Same SQL in the browser**: `/rewind` runs it in PGlite in a worker when there is no backend, so migrations must work in both
-- **App sync** (`src/lib/backend-sync.tsx`): the app still works from localStorage. `/api/state` refuses a save made from an old revision (409); the other copy is kept as a saved plan. Saving is silent; a note shows only when it isn’t working (`sync-status.ts`)
+- **App sync** (`src/lib/backend-sync.tsx`): the app still works from localStorage. `/api/state` refuses a save made from an old revision (409); the app then puts its own changes on top of what’s stored (`rebase.ts`), and only when both changed the same thing is its copy kept as a saved plan. Saving is silent; a note shows only when it isn’t working (`sync-status.ts`)
 - **Ids**: ids that aren’t UUIDs (`lunchmoney:123`) become one per space, and `app_ids` gives the app its own back. Lunch Money ids map to `source_records` instead (`toRecord`), so importing in the app and on the server is the same row
+- **Lunch Money sync** (`imports/connection.ts`, `imports/sync.ts`): the app asks for one when it opens or comes back to the front and the last is over an hour old, or on “Sync now”. The server reads everything since the chosen start with the saved key, then makes the database match in one transaction, deletions included. It only ever reads from Lunch Money
+- **Who wins in a sync**: the source, except for what a person changed here, which stands until the source itself says something new about that purchase. A `source_records` row pointing at nothing was removed or left out by the person and stays out. Plan amounts never change
+- **Saved keys** (`vault.ts`): sealed with `KEYS_SECRET`, in `connection_keys`, which only `asSystem` can read. The API says whether there is one, never what it is
 - **Imports bump `plans.revision`**: a save sends everything the app knows, so one made before it saw an import would delete it
 - **Login is separate** (`auth.ts`): the site signs in under `/api/auth` and gets a 15-minute token; every other request carries it (`callApi` in `src/lib/api.ts`), and the backend only checks its signature. So the backend can be rewritten in any language against the same `/api` addresses, and login can move, without the site or the tables changing. Neon’s hosted Better Auth is used where `NEON_AUTH_BASE_URL` is set, our own everywhere else (Docker, or after leaving Neon)
 - **Staying able to leave Neon**: refer to people only by id, with no foreign keys into `neon_auth`, no `auth.uid()`, and none of Neon’s Data API, Functions or Realtime

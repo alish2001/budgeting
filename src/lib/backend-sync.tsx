@@ -6,37 +6,81 @@ import { CloudOff } from "lucide-react";
 import type { AppChanges, StoredState } from "@/backend/plan-store";
 import { callApi } from "@/lib/api";
 import { useBudget } from "@/lib/budget-context";
-import { normalizePlan } from "@/lib/budget-normalize";
+import { getWorths } from "@/lib/assets";
+import { isRecord, normalizePlan } from "@/lib/budget-normalize";
 import { hasPlanData } from "@/lib/budget-plan";
+import { getLunchMoneySync, setLunchMoneySync, useLunchMoneySync } from "@/lib/lunch-money-sync";
+import { isSyncDue, type LunchMoneyConnection } from "@/lib/lunch-money-connection";
+import { rebase, type Rebased } from "@/lib/rebase";
 import { isUntouchedSample } from "@/lib/sample-plan";
 import { mergeSpending } from "@/lib/spending";
 import { setSyncStatus as setStatus, useSyncStatus } from "@/lib/sync-status";
+import type { BudgetPlan } from "@/types/budget";
 
-/** The revision this device last agreed on with the database. */
-const SYNCED_KEY = "oversight-synced-revision";
+/** The version this device last agreed on with the database, and what it showed for each account. */
+const SYNCED_KEY = "oversight-synced";
+/** Set while something here hasn't reached the database, so it still counts after a reload. */
+const UNSAVED_KEY = "oversight-unsaved";
 const SAVE_AFTER_MS = 900;
 const TRY_AGAIN_MS = 15_000;
+/** One failed sync doesn't call for another right away. */
+const SYNC_AGAIN_MS = 15 * 60_000;
+
+interface Synced {
+  revision: number;
+  seen: Record<string, number>;
+}
+
+function readSynced(): Synced | null {
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem(SYNCED_KEY) ?? "null");
+    return isRecord(value) && typeof value.revision === "number" && isRecord(value.seen) ? (value as unknown as Synced) : null;
+  } catch {
+    return null;
+  }
+}
+
+const seenIn = (plan: BudgetPlan) => Object.fromEntries(getWorths(plan).map(({ id, value }) => [id, value]));
+const isSame = (a: Partial<Rebased>, b: Rebased) =>
+  a.plan === b.plan && a.savedBudgets === b.savedBudgets && a.spending === b.spending;
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Keeps the plan in the database while the app keeps working from this device, so
- * it stays instant and carries on offline. When two devices disagree, the database's
- * version opens and this device's is kept as a saved plan: nothing is thrown away.
+ * it stays instant and carries on offline. What changed here goes on top of what changed
+ * elsewhere. When both changed the same thing, the database's version opens and this
+ * device's is kept as a saved plan: nothing is thrown away.
  */
 export function BackendSync() {
   const { state: plan, savedBudgets, spending, isHydrated, openStored, saveCurrentBudget } = useBudget();
   const status = useSyncStatus();
-  const latest = useRef({ plan, savedBudgets, spending });
-  const agreed = useRef<{ plan?: typeof plan; savedBudgets?: typeof savedBudgets; spending?: typeof spending } | null>(null);
+  const lunchMoney = useLunchMoneySync();
+  const latest = useRef<Rebased>({ plan, savedBudgets, spending });
+  /** What the database has, as far as this device knows. Empty means all of it needs sending. */
+  const agreed = useRef<Partial<Rebased> | null>(null);
+  /** What was here when the page opened, if all of it had been saved. */
+  const opened = useRef<Rebased | null>(null);
+  const hasOpened = useRef(false);
   const revision = useRef(0);
   const isBusy = useRef(false);
+  const lastTried = useRef(0);
 
   useEffect(() => {
     latest.current = { plan, savedBudgets, spending };
-  }, [plan, savedBudgets, spending]);
+    if (!isHydrated) return;
+    if (!hasOpened.current) {
+      hasOpened.current = true;
+      if (readSynced() && !window.localStorage.getItem(UNSAVED_KEY)) opened.current = latest.current;
+      return;
+    }
+    const from = agreed.current ?? opened.current;
+    if (from && !isSame(from, latest.current)) window.localStorage.setItem(UNSAVED_KEY, "1");
+  }, [plan, savedBudgets, spending, isHydrated]);
 
-  const agree = useCallback((next: number) => {
+  const agree = useCallback((next: number, state: Rebased) => {
     revision.current = next;
-    window.localStorage.setItem(SYNCED_KEY, String(next));
+    agreed.current = state;
+    window.localStorage.setItem(SYNCED_KEY, JSON.stringify({ revision: next, seen: seenIn(state.plan) } satisfies Synced));
   }, []);
 
   const pull = useCallback(async () => {
@@ -53,24 +97,32 @@ export function BackendSync() {
       return setStatus("saving");
     }
     const here = latest.current;
-    const isKnown = window.localStorage.getItem(SYNCED_KEY) === String(stored.revision);
-    if (isKnown && agreed.current === null) {
+    if (agreed.current?.plan && stored.revision === revision.current) return setStatus("saving");
+    const theirs: Rebased = { plan: storedPlan, savedBudgets: stored.savedBudgets, spending: stored.spending };
+    const base = agreed.current?.plan ? (agreed.current as Rebased) : opened.current;
+    if (!base && readSynced()?.revision === stored.revision) {
       // Same version as last time, plus anything changed here while offline.
       agreed.current = {};
-      agree(stored.revision);
+      revision.current = stored.revision;
       return setStatus("saving");
     }
+    const open = (next: Rebased) => {
+      agree(stored.revision, theirs);
+      if (next === theirs) window.localStorage.removeItem(UNSAVED_KEY);
+      openStored({ currentPlan: next.plan, savedBudgets: next.savedBudgets, spending: next.spending });
+      setStatus("saving");
+    };
+    if (base && isSame(base, here)) return open(theirs);
+    const rebased = base && rebase(base, here, theirs);
+    if (rebased) return open(rebased);
     const isWorthKeeping = hasPlanData(here.plan) && !isUntouchedSample(here.plan);
     const kept = isWorthKeeping ? [saveCurrentBudget(`${here.plan.name ?? "Plan"} (from this device)`)] : [];
     const known = new Set(stored.savedBudgets.map(({ id }) => id));
-    openStored({
-      currentPlan: storedPlan,
+    open({
+      plan: storedPlan,
       savedBudgets: [...kept, ...stored.savedBudgets, ...here.savedBudgets.filter(({ id }) => !known.has(id))],
       spending: mergeSpending(stored.spending, here.spending),
     });
-    agreed.current = {};
-    agree(stored.revision);
-    setStatus("saving");
   }, [agree, openStored, saveCurrentBudget]);
 
   useEffect(() => {
@@ -86,24 +138,28 @@ export function BackendSync() {
     if (now.plan !== agreed.current.plan) changes.currentPlan = now.plan;
     if (now.savedBudgets !== agreed.current.savedBudgets) changes.savedBudgets = now.savedBudgets;
     if (now.spending !== agreed.current.spending) changes.spending = now.spending;
-    if (Object.keys(changes).length === 0) return setStatus("saved");
+    if (Object.keys(changes).length === 0) {
+      window.localStorage.removeItem(UNSAVED_KEY);
+      return setStatus("saved");
+    }
     isBusy.current = true;
     // While offline, the note stays until a save has worked
     if (!isRetry) setStatus("saving");
     try {
-      const response = await callApi("/api/state", { method: "PUT", body: { ...changes, revision: revision.current } });
-      if (response.status === 409) {
-        window.localStorage.removeItem(SYNCED_KEY);
-        await pull();
-      } else if (response.status === 401) setStatus("signed-out");
+      const seen = agreed.current.plan ? seenIn(agreed.current.plan) : readSynced()?.seen;
+      const response = await callApi("/api/state", { method: "PUT", body: { ...changes, revision: revision.current, seen } });
+      if (response.status === 409) await pull();
+      else if (response.status === 401) setStatus("signed-out");
       else if (!response.ok) setStatus("offline");
       else {
         const saved = (await response.json()) as { revision: number; state?: StoredState };
-        agreed.current = now;
-        agree(saved.revision);
         const joined = saved.state && normalizePlan(saved.state.currentPlan);
-        if (joined && latest.current === now) openStored({ ...now, currentPlan: joined });
-        setStatus(latest.current === now ? "saved" : "saving");
+        const isLatest = latest.current === now;
+        const next = joined && isLatest ? { ...now, plan: joined } : now;
+        agree(saved.revision, next);
+        if (next !== now) openStored({ currentPlan: next.plan, savedBudgets: next.savedBudgets, spending: next.spending });
+        if (isLatest) window.localStorage.removeItem(UNSAVED_KEY);
+        setStatus(isLatest ? "saved" : "saving");
       }
     } catch {
       setStatus("offline");
@@ -118,6 +174,73 @@ export function BackendSync() {
     const timer = window.setTimeout(() => void push(), SAVE_AFTER_MS);
     return () => window.clearTimeout(timer);
   }, [plan, savedBudgets, spending, status, push]);
+
+  /** Reads what the database has now, once nothing is on its way there. */
+  const catchUp = useCallback(async () => {
+    while (isBusy.current) await pause(100);
+    isBusy.current = true;
+    try {
+      await pull();
+    } finally {
+      isBusy.current = false;
+    }
+  }, [pull]);
+
+  const syncLunchMoney = useCallback(async () => {
+    const { keyToSave } = getLunchMoneySync();
+    lastTried.current = Date.now();
+    setLunchMoneySync({ isSyncing: true, isWanted: false, isUnreachable: false });
+    try {
+      if (keyToSave) {
+        const response = await callApi("/api/lunch-money", { method: "PUT", body: keyToSave });
+        const answer = (await response.json()) as LunchMoneyConnection;
+        const { connection } = getLunchMoneySync();
+        if (response.status === 422 && connection) {
+          return setLunchMoneySync({ keyToSave: null, connection: { ...connection, problem: answer.problem ?? "failed" } });
+        }
+        if (!response.ok) throw new Error(`Saving the key: ${response.status}`);
+        setLunchMoneySync({ keyToSave: null, connection: answer });
+      }
+      const response = await callApi("/api/lunch-money/sync", { method: "POST" });
+      if (!response.ok) throw new Error(`Syncing: ${response.status}`);
+      const connection = (await response.json()) as LunchMoneyConnection;
+      if (!connection.problem) await catchUp();
+      setLunchMoneySync({ connection });
+    } catch {
+      setLunchMoneySync({ isUnreachable: true });
+    } finally {
+      setLunchMoneySync({ isSyncing: false });
+    }
+  }, [catchUp]);
+
+  // Only from "saved", so a sync always starts from everything that's here.
+  useEffect(() => {
+    if (status !== "saved" || lunchMoney.isSyncing || !lunchMoney.connection) return;
+    // Something that changed a moment ago still has to be sent. This runs again once it is.
+    if (!agreed.current || !isSame(agreed.current, latest.current)) return;
+    const isTime = isSyncDue(lunchMoney.connection) && Date.now() - lastTried.current > SYNC_AGAIN_MS;
+    if (lunchMoney.isWanted || isTime) void syncLunchMoney();
+  }, [status, lunchMoney, syncLunchMoney]);
+
+  // On opening the page, and on coming back to it.
+  const isSignedIn = status === "saved" || status === "saving";
+  useEffect(() => {
+    if (!isSignedIn) return;
+    const look = async () => {
+      if (document.visibilityState !== "visible" || getLunchMoneySync().isSyncing) return;
+      const response = await callApi("/api/lunch-money").catch(() => null);
+      if (!response?.ok) return;
+      const connection = (await response.json()) as LunchMoneyConnection;
+      const before = getLunchMoneySync();
+      if (before.isSyncing) return;
+      setLunchMoneySync({ connection });
+      // Another device synced since.
+      if (before.connection && before.connection.lastSyncedAt !== connection.lastSyncedAt) await catchUp();
+    };
+    void look();
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, [isSignedIn, catchUp]);
 
   useEffect(() => {
     if (status !== "offline") return;

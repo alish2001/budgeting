@@ -7,6 +7,7 @@ import { DetailDialogsProvider, type DetailDialogs } from "@/components/dashboar
 import { FlowView } from "@/components/dashboard/flow-view";
 import { FutureView } from "@/components/dashboard/future-view";
 import { LabView } from "@/components/dashboard/lab-view";
+import { LunchMoneyNotice } from "@/components/dashboard/lunch-money-notice";
 import { MobileNav } from "@/components/dashboard/mobile-nav";
 import { PlanView } from "@/components/dashboard/plan-view";
 import { Toaster } from "@/components/dashboard/toaster";
@@ -225,6 +226,7 @@ export function Dashboard() {
         onStartTour={startTour}
         onEndTour={endTour}
       />
+      {HAS_BACKEND && <LunchMoneyNotice onOpen={detailDialogs.openLunchMoney} />}
       <Toaster onDownloadBackup={downloadBackup} />
     </div>
     </DetailDialogsProvider>

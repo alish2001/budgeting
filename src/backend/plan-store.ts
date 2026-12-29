@@ -6,7 +6,7 @@ import type { AccountKind } from "@/backend/imports/batch";
 import { toAppId, toRecord, type RecordName } from "@/backend/imports/lunch-money";
 import { saveRecords } from "@/backend/imports/write";
 import { isCategoryIconId } from "@/lib/category-icons";
-import { getUsualRate } from "@/lib/assets";
+import { getUsualRate, getWorths } from "@/lib/assets";
 import { guessRepayment } from "@/lib/debt";
 import { merchantKey, NOT_SPENDING, type SpendingLog, type Transaction } from "@/lib/spending";
 
@@ -53,7 +53,7 @@ interface Ids {
   toApp<T>(value: T): T;
 }
 
-async function readIds(db: Db, spaceId: string): Promise<Ids> {
+export async function readIds(db: Db, spaceId: string): Promise<Ids> {
   const rows = await db.query<{ id: string; app_id: string | null; source: string; kind: RecordName["kind"]; external_id: string }>(`
     select id, app_id, null as source, null as kind, null as external_id from app_ids
     union all
@@ -108,12 +108,18 @@ export async function saveState(
   db: Db,
   spaceId: string,
   changes: AppChanges,
-  { revision, today }: { revision: number; today: string },
+  { revision, today, seen }: {
+    revision: number;
+    today: string;
+    /** What this device was last shown each account was worth, by app id. */
+    seen?: Record<string, number>;
+  },
 ): Promise<number> {
   const ids = await readIds(db, spaceId);
   const [before] = await db.query<{ seen: Record<string, number> | null }>("select settings->'seenAccounts' as seen from plans where is_current");
   const plan = await claimPlan(db, spaceId, ids, revision, changes.currentPlan);
-  if (changes.currentPlan) await savePlan(db, spaceId, ids, plan.id, changes.currentPlan, new Map(Object.entries(before?.seen ?? {})), today);
+  const shown = seen ? Object.entries(seen).map(([id, value]): [string, number] => [ids.toRow(id), value]) : Object.entries(before?.seen ?? {});
+  if (changes.currentPlan) await savePlan(db, spaceId, ids, plan.id, changes.currentPlan, new Map(shown), today);
   if (changes.savedBudgets) await saveSavedPlans(db, spaceId, ids, changes.savedBudgets);
   if (changes.spending) await saveSpending(db, spaceId, ids, changes.spending, revision === 0);
   await saveIds(db, spaceId, ids, changes.currentPlan, changes);
@@ -184,14 +190,6 @@ interface Money {
 /** The app has no overdrawn accounts and no cards with money on them: it shows those as zero. */
 function toAppValue({ kind, value }: Pick<Money, "kind" | "value">): number {
   return APP_KIND[kind] === "debt" ? Math.min(0, value) : Math.max(0, value);
-}
-
-/** What the plan says each account is worth, debts below zero. */
-function getWorths(plan: BudgetPlan): { id: string; value: number }[] {
-  return [
-    ...(plan.settings.assets ?? []).map(({ id, value }) => ({ id, value })),
-    ...plan.budgetItems.flatMap(({ id, debt }) => (debt ? [{ id, value: -debt.balance }] : [])),
-  ];
 }
 
 /** Whether an account is worth something else by now than this plan says. */
@@ -311,14 +309,14 @@ async function saveMoney(db: Db, spaceId: string, ids: Ids, plan: BudgetPlan, se
     "select a.id from assets a join spaces me on me.base_currency = a.symbol where a.kind = 'currency' and me.id = $1", [spaceId]);
   const wanted = [
     ...(plan.settings.assets ?? []).map((asset) => ({
-      id: ids.toRow(asset.id), name: asset.label, value: asset.value, rate: asset.annualRate ?? null,
+      id: ids.toRow(asset.id), source: toRecord(asset.id)?.source, name: asset.label, value: asset.value, rate: asset.annualRate ?? null,
       kind: ACCOUNT_KIND[asset.kind], isThing: THINGS.has(asset.kind), appKind: asset.kind as AssetKind | "debt",
       usualRate: getUsualRate(asset.kind, plan.settings) as number | null,
     })),
     ...plan.budgetItems.flatMap((item) =>
       item.debt
         ? [{
-            id: ids.toRow(item.id), name: item.label, value: -item.debt.balance, rate: item.debt.annualRate,
+            id: ids.toRow(item.id), source: toRecord(item.id)?.source, name: item.label, value: -item.debt.balance, rate: item.debt.annualRate,
             kind: debtKind(item.label, item.debt), isThing: false, appKind: "debt" as const, usualRate: null,
           }]
         : [],
@@ -351,7 +349,9 @@ async function saveMoney(db: Db, spaceId: string, ids: Ids, plan: BudgetPlan, se
     // A loan or a car moves on by itself, so a device can send what it was worth when it
     // last looked. That isn't someone saying what it's worth today.
     const isChanged = isNews(known && toAppValue(known)) && isNews(seen.get(account.id));
-    const row = { space_id: spaceId, account_id: account.id, on_date: today, source: "person" };
+    // The first figure for an account the app imported is the source's, so its next one replaces it.
+    const source = (!known && account.source) || "person";
+    const row = { space_id: spaceId, account_id: account.id, on_date: today, source };
     // A home or car that a feed only gives a value for stays an amount of money.
     const isAmount = known !== undefined && known.holdings > 0 && known.is_currency;
     if (account.isThing && !isAmount) {
@@ -458,7 +458,12 @@ async function saveSpending(db: Db, spaceId: string, ids: Ids, log: SpendingLog,
            w.on_date, w.units, w.label, case when w.is_spending then 'spending' else 'transfer' end, w.plan_item_id, w.category_id,
            w.sorted_by, w.source_category
     from wanted w
-    on conflict (id) do update set on_date = excluded.on_date, units = excluded.units, label = excluded.label,
+    on conflict (id) do update set on_date = excluded.on_date, label = excluded.label,
+      -- The app shows a foreign purchase in the space's currency. Sent back as it was, neither changes.
+      units = case when coalesce(transactions.base_units, transactions.units) = excluded.units then transactions.units
+                   when coalesce(transactions.base_units, 0) = 0 then excluded.units
+                   else round(transactions.units * excluded.units / transactions.base_units, 4) end,
+      base_units = case when transactions.base_units is not null then excluded.units end,
       plan_item_id = excluded.plan_item_id, category_id = excluded.category_id,
       sorted_by = case when (transactions.plan_item_id, transactions.category_id) is distinct from (excluded.plan_item_id, excluded.category_id)
                        then excluded.sorted_by else transactions.sorted_by end,
@@ -466,7 +471,7 @@ async function saveSpending(db: Db, spaceId: string, ids: Ids, log: SpendingLog,
       -- "Not spending" covers pay, transfers and more; keep whichever it was.
       kind = case when excluded.kind = 'spending' then 'spending'
                   when transactions.kind = 'spending' then excluded.kind else transactions.kind end
-      where (transactions.on_date, transactions.units, transactions.label, transactions.plan_item_id, transactions.category_id, transactions.kind = 'spending',
+      where (transactions.on_date, coalesce(transactions.base_units, transactions.units), transactions.label, transactions.plan_item_id, transactions.category_id, transactions.kind = 'spending',
              coalesce(excluded.source_category, transactions.source_category))
         is distinct from (excluded.on_date, excluded.units, excluded.label, excluded.plan_item_id, excluded.category_id, excluded.kind = 'spending', transactions.source_category)`,
     [JSON.stringify(rows), spaceId, inbox, isFirst]);
@@ -521,6 +526,9 @@ export async function loadState(db: Db, spaceId: string): Promise<StoredState | 
   const { planId, planCreatedAt, ...settings } = row.settings;
   delete settings.seenAccounts;
 
+  // An empty account that a source lists says nothing about the plan, until it's been in it.
+  const isShown = (account: (typeof money)[number]) =>
+    !account.is_linked || Math.abs(account.value) >= 0.005 || row.settings.seenAccounts?.[account.id] !== undefined;
   const accounts = new Map(money.map((account) => [account.id, account]));
   const debtOf = (account: Money): DebtDetails => ({ balance: Math.abs(toAppValue(account)), annualRate: account.rate ?? 0 });
   const live = items.filter((item) => !item.is_archived);
@@ -535,14 +543,15 @@ export async function loadState(db: Db, spaceId: string): Promise<StoredState | 
   // A card or loan that a bank told us about, and the plan hasn't heard of yet.
   const planned = new Set(live.map(({ account_id }) => account_id));
   for (const account of money) {
-    if (APP_KIND[account.kind] !== "debt" || planned.has(account.id)) continue;
+    if (APP_KIND[account.kind] !== "debt" || planned.has(account.id) || !isShown(account)) continue;
     budgetItems.push({
-      id: account.id, label: account.name, amount: 0, categoryId: null, sortOrder: budgetItems.length, debt: debtOf(account),
+      id: account.id, label: account.name, amount: 0, categoryId: null, sortOrder: budgetItems.length,
+      debt: { ...debtOf(account), ...(account.kind === "credit_card" ? { repayment: { kind: "statement", isAssumed: true } } : {}) },
     });
   }
   const assets: Asset[] = money.flatMap((account) => {
     const kind = APP_KIND[account.kind];
-    if (!kind || kind === "debt") return [];
+    if (!kind || kind === "debt" || !isShown(account)) return [];
     const rate = THINGS.has(kind) && !account.is_currency ? account.rule_rate : account.rate;
     return [{
       id: account.id, label: account.name, kind, value: toAppValue(account),
@@ -589,7 +598,7 @@ async function loadSpending(
   items: { id: string; label: string; category_id: string | null }[],
 ): Promise<SpendingLog> {
   const transactions = await db.query<{ id: string; date: string; label: string; amount: number; kind: string; target: string | null; category: string | null }>(`
-    select t.id, t.on_date as date, t.label, -t.units::float8 as amount, t.kind, t.source_category as category, coalesce(t.plan_item_id, t.category_id) as target
+    select t.id, t.on_date as date, t.label, -coalesce(t.base_units, t.units)::float8 as amount, t.kind, t.source_category as category, coalesce(t.plan_item_id, t.category_id) as target
     from transactions t join assets a on a.id = t.asset_id
     where a.kind = 'currency' and t.kind not in ('trade', 'opening')
     order by t.on_date, t.created_at, t.id`);

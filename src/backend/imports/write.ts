@@ -8,9 +8,17 @@ export interface ImportCounts {
   updated: number;
   /** Already here from another source, such as a bank file. */
   duplicates: number;
+  /** Gone at the source, so gone here. */
+  removed: number;
 }
 
-const assetKey = ({ kind, symbol, market }: AssetRef) => `${market ?? kind}:${symbol.toUpperCase()}`;
+export interface Stored extends ImportCounts {
+  connectionId: string;
+  /** Rows that are new, or that the source put in another category. */
+  unsorted: string[];
+}
+
+export const assetKey = ({ kind, symbol, market }: AssetRef) => `${market ?? kind}:${symbol.toUpperCase()}`;
 
 /** Stores what a source brought in. Bringing the same thing in twice changes nothing. */
 export async function writeBatch(
@@ -18,104 +26,147 @@ export async function writeBatch(
   userId: string,
   batch: ImportBatch,
 ): Promise<ImportCounts> {
-  const assets = await findAssets(database, [...batch.balances, ...batch.transactions].map(({ asset }) => asset));
-
+  const assets = await findBatchAssets(database, batch);
   return database.asUser(userId, async (db, spaceId) => {
-    const [connection] = await db.query<{ id: string }>(
-      `insert into connections (space_id, source, external_id, last_synced_at) values ($1, $2, $3, now())
-       on conflict (space_id, source, external_id) do update set last_synced_at = now() returning id`,
-      [spaceId, batch.source, batch.login ?? ""],
-    );
-    const { accounts, removed } = await linkAccounts(db, spaceId, connection.id, batch);
-    const categories = await findCategories(db, spaceId, batch.transactions.flatMap(({ category }) => (category ? [category] : [])));
-    const merchants = await findMerchants(db, spaceId, batch.transactions.map(({ label }) => label));
-
-    // Two readings of one day in one batch: the later one stands.
-    const readings = new Map(batch.balances.map((row) => [`${row.account}|${assetKey(row.asset)}|${row.on}`, row]));
-    await insertRows(db, "balances",
-      { space_id: "uuid", account_id: "uuid", asset_id: "uuid", on_date: "date", units: "numeric", source: "text" },
-      [...readings.values()].filter(({ account }) => !removed.has(account)).map((row) => ({
-        space_id: spaceId, account_id: accounts.get(row.account), asset_id: assets.get(assetKey(row.asset)),
-        on_date: row.on, units: row.units, source: batch.source,
-      })),
-      // What a person typed in outranks a feed.
-      `on conflict (account_id, asset_id, on_date) do update
-         set units = excluded.units, source = excluded.source, is_estimate = false
-         where balances.source <> 'person'`);
-
-    const rows = batch.transactions.filter(({ account }) => !removed.has(account)).map((row) => ({
-      external_id: row.id, payload: row.raw ?? null,
-      account_id: accounts.get(row.account), asset_id: assets.get(assetKey(row.asset)),
-      on_date: row.on, units: row.units, kind: row.kind, label: row.label, unit_price: row.unitPrice ?? null,
-      merchant_id: merchants.get(merchantKey(row.label)) ?? null,
-      category_id: row.category ? (categories.get(row.category.join("\n")) ?? null) : null,
-      source_category: row.category?.join(" › ") ?? null, note: row.note ?? null,
-    }));
-    const [{ links, ...counts }] = await db.query<{ links: { external_id: string; transaction_id: string }[]; added: number; updated: number; duplicates: number }>(`
-      with incoming as (
-        select * from jsonb_to_recordset($1::jsonb) as r(
-          external_id text, payload jsonb, account_id uuid, asset_id uuid, on_date date, units numeric, kind text,
-          label text, unit_price numeric, merchant_id uuid, category_id uuid, source_category text, note text)
-      ),
-      fresh as (
-        -- Two coffees on one day are both real; only as many as are here already are repeats.
-        select i.*, gen_random_uuid() as new_id,
-               row_number() over (partition by account_id, asset_id, on_date, units order by external_id) as nth
-        from incoming i
-        where not exists (
-          select 1 from source_records r
-          where r.connection_id = $3 and r.kind = 'transaction' and r.external_id = i.external_id)
-      ),
-      elsewhere as (
-        -- Purchases another source brought. Typed ones are the person's business.
-        select t.id, account_id, asset_id, on_date, units,
-               row_number() over (partition by account_id, asset_id, on_date, units order by t.created_at, t.id) as nth
-        from transactions t
-        where t.space_id = $2
-          and exists (select 1 from source_records r where r.space_id = $2 and r.transaction_id = t.id)
-          and not exists (select 1 from source_records r where r.space_id = $2 and r.transaction_id = t.id and r.connection_id = $3)
-      ),
-      placed as (
-        select f.*, e.id as same_id from fresh f left join elsewhere e using (account_id, asset_id, on_date, units, nth)
-      ),
-      added as (
-        insert into transactions (id, space_id, account_id, asset_id, on_date, units, kind, label, unit_price,
-                                  merchant_id, category_id, sorted_by, source_category, note)
-        select new_id, $2, account_id, asset_id, on_date, units, kind, label, unit_price, merchant_id, category_id,
-               case when category_id is not null then 'source' end, source_category, note
-        from placed where same_id is null
-        returning id
-      ),
-      updated as (
-        -- The source may correct what happened, but not how the person sorted it.
-        update transactions t set on_date = i.on_date, units = i.units, label = i.label, merchant_id = i.merchant_id
-        from incoming i join source_records r on r.connection_id = $3 and r.kind = 'transaction' and r.external_id = i.external_id
-        where t.space_id = $2 and t.id = r.transaction_id
-          and (t.on_date, t.units, t.label) is distinct from (i.on_date, i.units, i.label)
-        returning 1
-      )
-      select coalesce(jsonb_agg(jsonb_build_object('external_id', external_id, 'transaction_id', coalesce(same_id, new_id))), '[]') as links,
-             (select count(*) from added)::int as added, (select count(*) from updated)::int as updated,
-             count(same_id)::int as duplicates
-      from placed`,
-      [JSON.stringify(rows), spaceId, connection.id]);
-    const became = new Map(links.map((link) => [link.external_id, link.transaction_id]));
-    await saveRecords(db, spaceId, connection.id, "transaction",
-      rows.map(({ external_id, payload }) => ({ external_id, payload, transaction_id: became.get(external_id) ?? null })));
-    // The app saves everything it knows at once. Whatever it read before this is out of date now.
-    if (counts.added + counts.updated > 0) await db.query("update plans set revision = revision + 1 where is_current");
-
-    const result = { accounts: accounts.size, ...counts };
-    await db.query("insert into imports (space_id, connection_id, counts) values ($1, $2, $3)", [
-      spaceId, connection.id, JSON.stringify(result),
-    ]);
-    return result;
+    const { accounts, added, updated, duplicates, removed } = await storeBatch(db, spaceId, assets, batch);
+    return { accounts, added, updated, duplicates, removed };
   });
+}
+
+export const findBatchAssets = (database: Database, batch: ImportBatch) =>
+  findAssets(database, [...batch.balances, ...batch.transactions, ...(batch.quotes ?? [])].map(({ asset }) => asset));
+
+/** The same, as part of something bigger. `assets` comes from `findBatchAssets`. */
+export async function storeBatch(db: Db, spaceId: string, assets: Map<string, string>, batch: ImportBatch): Promise<Stored> {
+  const [connection] = await db.query<{ id: string }>(
+    `insert into connections (space_id, source, external_id, last_synced_at) values ($1, $2, $3, now())
+     on conflict (space_id, source, external_id) do update set last_synced_at = now() returning id`,
+    [spaceId, batch.source, batch.login ?? ""],
+  );
+  const { accounts, removed } = await linkAccounts(db, spaceId, connection.id, batch);
+  const categories = await findCategories(db, spaceId, batch.transactions.flatMap(({ category }) => (category ? [category] : [])));
+  const merchants = await findMerchants(db, spaceId, batch.transactions.map(({ label }) => label));
+
+  // Two readings of one day in one batch: the later one stands.
+  const readings = new Map(batch.balances.map((row) => [`${row.account}|${assetKey(row.asset)}|${row.on}`, row]));
+  const moved = await insertRows<{ account_id: string }>(db, "balances",
+    { space_id: "uuid", account_id: "uuid", asset_id: "uuid", on_date: "date", units: "numeric", source: "text" },
+    [...readings.values()].filter(({ account }) => !removed.has(account)).map((row) => ({
+      space_id: spaceId, account_id: accounts.get(row.account), asset_id: assets.get(assetKey(row.asset)),
+      on_date: row.on, units: row.units, source: batch.source,
+    })),
+    // What a person typed in outranks a feed.
+    `on conflict (account_id, asset_id, on_date) do update
+       set units = excluded.units, source = excluded.source, is_estimate = false
+       where balances.source <> 'person' and (balances.units <> excluded.units or balances.is_estimate)
+     returning account_id`);
+
+  const rows = batch.transactions.filter(({ account }) => !removed.has(account)).map((row) => ({
+    external_id: row.id, payload: row.raw ?? null,
+    account_id: accounts.get(row.account), asset_id: assets.get(assetKey(row.asset)),
+    on_date: row.on, units: row.units, base_units: row.baseUnits ?? null, kind: row.kind, label: row.label, unit_price: row.unitPrice ?? null,
+    merchant_id: merchants.get(merchantKey(row.label)) ?? null,
+    category_id: row.category ? (categories.get(row.category.join("\n")) ?? null) : null,
+    source_category: row.category?.join(" › ") ?? null, note: row.note ?? null,
+  }));
+  const [{ links, resorted, ...counts }] = await db.query<{ links: { external_id: string; transaction_id: string; is_new: boolean }[]; resorted: string[]; added: number; updated: number; duplicates: number }>(`
+    with incoming as (
+      select * from jsonb_to_recordset($1::jsonb) as r(
+        external_id text, payload jsonb, account_id uuid, asset_id uuid, on_date date, units numeric, base_units numeric, kind text,
+        label text, unit_price numeric, merchant_id uuid, category_id uuid, source_category text, note text)
+    ),
+    fresh as (
+      -- Two coffees on one day are both real; only as many as are here already are repeats.
+      select i.*, gen_random_uuid() as new_id,
+             row_number() over (partition by account_id, asset_id, on_date, units order by external_id) as nth
+      from incoming i
+      where not exists (
+        select 1 from source_records r
+        where r.connection_id = $3 and r.kind = 'transaction' and r.external_id = i.external_id)
+    ),
+    elsewhere as (
+      -- Purchases another source brought. Typed ones are the person's business.
+      select t.id, account_id, asset_id, on_date, units,
+             row_number() over (partition by account_id, asset_id, on_date, units order by t.created_at, t.id) as nth
+      from transactions t
+      where t.space_id = $2
+        and exists (select 1 from source_records r where r.space_id = $2 and r.transaction_id = t.id)
+        and not exists (select 1 from source_records r where r.space_id = $2 and r.transaction_id = t.id and r.connection_id = $3)
+    ),
+    placed as (
+      select f.*, e.id as same_id from fresh f left join elsewhere e using (account_id, asset_id, on_date, units, nth)
+    ),
+    added as (
+      insert into transactions (id, space_id, account_id, asset_id, on_date, units, base_units, kind, label, unit_price,
+                                merchant_id, category_id, sorted_by, source_category, note)
+      select new_id, $2, account_id, asset_id, on_date, units, base_units, kind, label, unit_price, merchant_id, category_id,
+             case when category_id is not null then 'source' end, source_category, note
+      from placed where same_id is null
+      returning id
+    ),
+    changed as (
+      -- The source may correct what happened. Until it says something new, what the person
+      -- changed here stands, and so does how they sorted it until it's put elsewhere there.
+      select i.*, t.id, i.source_category is distinct from t.source_category
+               and (t.source_category is not null or (t.plan_item_id is null and t.category_id is null)) as is_resorted
+      from incoming i
+      join source_records r on r.connection_id = $3 and r.kind = 'transaction' and r.external_id = i.external_id
+      join transactions t on t.space_id = $2 and t.id = r.transaction_id
+      where (nullif(i.payload, 'null') is null or nullif(r.payload, 'null') is null or i.payload <> r.payload)
+        and (t.on_date, t.units, t.base_units, t.label, t.account_id, t.asset_id, t.source_category, coalesce(t.note, ''))
+          is distinct from (i.on_date, i.units, i.base_units, i.label, i.account_id, i.asset_id, i.source_category, coalesce(i.note, t.note, ''))
+    ),
+    updated as (
+      update transactions t set on_date = c.on_date, units = c.units, base_units = c.base_units, label = c.label,
+        merchant_id = c.merchant_id, account_id = c.account_id, asset_id = c.asset_id, note = coalesce(c.note, t.note),
+        source_category = c.source_category,
+        kind = case when c.is_resorted or (t.kind <> 'spending' and c.kind <> 'spending') then c.kind else t.kind end,
+        category_id = case when c.is_resorted then c.category_id else t.category_id end,
+        plan_item_id = case when not c.is_resorted then t.plan_item_id end,
+        sorted_by = case when not c.is_resorted then t.sorted_by when c.category_id is not null then 'source' end
+      from changed c where t.id = c.id
+      returning 1
+    )
+    select coalesce(jsonb_agg(jsonb_build_object('external_id', external_id, 'transaction_id', coalesce(same_id, new_id), 'is_new', same_id is null)), '[]') as links,
+           (select coalesce(jsonb_agg(id), '[]') from changed where is_resorted) as resorted,
+           (select count(*) from added)::int as added, (select count(*) from updated)::int as updated,
+           count(same_id)::int as duplicates
+    from placed`,
+    [JSON.stringify(rows), spaceId, connection.id]);
+  const became = new Map(links.map((link) => [link.external_id, link.transaction_id]));
+  await saveRecords(db, spaceId, connection.id, "transaction",
+    rows.map(({ external_id, payload }) => ({ external_id, payload, transaction_id: became.get(external_id) ?? null })));
+  // The app saves everything it knows at once. Whatever it read before this is out of date now.
+  const gone = batch.complete ? await removeMissing(db, connection.id, batch.transactions.map(({ id }) => id), batch.complete) : 0;
+  if (counts.added + counts.updated + gone + moved.length > 0) await db.query("update plans set revision = revision + 1 where is_current");
+
+  const result = { accounts: accounts.size, ...counts, removed: gone };
+  await db.query("insert into imports (space_id, connection_id, counts) values ($1, $2, $3)", [
+    spaceId, connection.id, JSON.stringify(result),
+  ]);
+  return { ...result, connectionId: connection.id, unsorted: [...links.flatMap((link) => (link.is_new ? [link.transaction_id] : [])), ...resorted] };
+}
+
+/** What the source had between two days and doesn't any more. Another source may still have it. */
+async function removeMissing(db: Db, connectionId: string, present: string[], { since, until }: { since: string; until: string }): Promise<number> {
+  const missing = await db.query<{ external_id: string; transaction_id: string }>(
+    `select r.external_id, r.transaction_id from source_records r join transactions t on t.id = r.transaction_id
+     where r.connection_id = $1 and r.kind = 'transaction' and t.on_date between $2 and $3
+       and not exists (select 1 from jsonb_array_elements_text($4::jsonb) as p(id) where p.id = r.external_id)`,
+    [connectionId, since, until, JSON.stringify(present)]);
+  if (missing.length === 0) return 0;
+  // The record goes too: one that points at nothing would mean the person removed it.
+  await db.query("delete from source_records where connection_id = $1 and kind = 'transaction' and external_id = any($2::text[])",
+    [connectionId, missing.map(({ external_id }) => external_id)]);
+  await db.query(
+    `delete from transactions t where t.id = any($1::uuid[]) and not exists (select 1 from source_records r where r.transaction_id = t.id)`,
+    [missing.map(({ transaction_id }) => transaction_id)]);
+  return missing.length;
 }
 
 /** Keeps what a source said, and what it became when that is given. */
 export function saveRecords(
-  db: Db, spaceId: string, connectionId: string, kind: "account" | "transaction",
+  db: Db, spaceId: string, connectionId: string, kind: "account" | "transaction" | "category",
   rows: { external_id: string; payload?: unknown; account_id?: string | null; transaction_id?: string | null }[],
 ): Promise<unknown> {
   return insertRows(db, "source_records",
@@ -124,7 +175,11 @@ export function saveRecords(
     `on conflict (connection_id, kind, external_id) do update
        set payload = coalesce(excluded.payload, source_records.payload), last_seen_at = now(),
        account_id = coalesce(excluded.account_id, source_records.account_id),
-       transaction_id = coalesce(excluded.transaction_id, source_records.transaction_id)`);
+       transaction_id = coalesce(excluded.transaction_id, source_records.transaction_id)
+     -- Most of it is the same every time, and writing it again would only take up room.
+     where (excluded.payload is not null and excluded.payload is distinct from source_records.payload)
+        or (excluded.account_id is not null and excluded.account_id is distinct from source_records.account_id)
+        or (excluded.transaction_id is not null and excluded.transaction_id is distinct from source_records.transaction_id)`);
 }
 
 /** Shared assets by key, adding the ones nobody has held before. */

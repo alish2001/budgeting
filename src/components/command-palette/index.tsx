@@ -40,6 +40,7 @@ import {
 import type { BudgetLineItem, IncomeItem } from "@/types/budget";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { useBudget } from "@/lib/budget-context";
+import { useLunchMoneySync } from "@/lib/lunch-money-sync";
 import { HAS_BACKEND } from "@/lib/has-backend";
 import {
   getCategoriesInTreeOrder,
@@ -110,6 +111,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
     isHydrated,
     openSamplePlan,
   } = useBudget();
+  const isLunchMoneySaved = useLunchMoneySync().connection?.isSaved ?? false;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -676,7 +678,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                         </Command.Item>
                         <Command.Item value="Import from Lunch Money" keywords={["lunchmoney", "sync", "accounts", "balances", "transactions"]} onSelect={() => handleSelect("lunch-money")} className={itemClass}>
                           <Download className="size-4 text-muted-foreground" />
-                          <span className="flex-1">Import from Lunch Money</span>
+                          <span className="flex-1">{isLunchMoneySaved ? "Lunch Money Sync" : "Import from Lunch Money"}</span>
                         </Command.Item>
                         <Command.Item value="Import Budget" onSelect={() => handleSelect("import")} className={itemClass}>
                           <Download className="size-4" />
