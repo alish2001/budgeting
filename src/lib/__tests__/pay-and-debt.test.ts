@@ -1,17 +1,29 @@
 import { describe, expect, test } from "bun:test";
-import type { BudgetPlan, PayDetails } from "@/types/budget";
+import type { BudgetPlan, DebtDetails, PayDetails } from "@/types/budget";
 import { createHistory, historyReducer, type HistoryState } from "@/lib/budget-context";
 import { normalizePlan, normalizeSerializedBudget } from "@/lib/budget-normalize";
 import {
   createDefaultPlan,
   getSavingsTotal,
   getTotalIncome,
+  getUnassignedItems,
   getUnbudgetedAmount,
   planFromSerialized,
   serializePlan,
 } from "@/lib/budget-plan";
 import { decodeBudget, encodeBudget } from "@/lib/budget-serialization";
-import { getDebtOutlook, getDebts, monthsToDebtFree } from "@/lib/debt";
+import {
+  describeDebt,
+  getDebtOutlook,
+  getDebtProjection,
+  getDebts,
+  getInterestPlusExtra,
+  guessRepayment,
+  monthsToDebtFree,
+  toLoan,
+} from "@/lib/debt";
+import { addMonths, toMonthKey } from "@/lib/lab";
+import { decodeLabShare, encodeLabShare } from "@/lib/lab-share";
 import { parseYearlyAmount } from "@/lib/money-input";
 import { getMonthlyPay, getRrspExcess, guessRegion } from "@/lib/pay";
 import { projectNetWorth } from "@/lib/projection";
@@ -173,5 +185,120 @@ describe("debts", () => {
     const plan = planOf(run(withCarLoan(start()), { type: "REMOVE_DEBT", id: "car" }));
     expect(getDebts(plan)).toHaveLength(0);
     expect(plan.budgetItems[0].amount).toBe(500);
+  });
+});
+
+describe("ways to repay", () => {
+  const THIS_MONTH = toMonthKey(new Date());
+  const withDebt = (debt: DebtDetails, amount = 0, settings: Partial<BudgetPlan["settings"]> = {}) => {
+    const state = run(start(), {
+      type: "SET_DEBT",
+      item: { id: "debt", label: "Debt", amount, sortOrder: 0, categoryId: null, debt },
+    });
+    const plan = planOf(state);
+    return { ...plan, settings: { ...plan.settings, ...settings } };
+  };
+  /** Net worth from what's owned, with nothing growing. */
+  const project = (plan: BudgetPlan, owned: number, months: number) =>
+    projectNetWorth({
+      start: owned, monthly: getUnbudgetedAmount(plan), annualReturn: 0, months,
+      ...getDebtProjection(plan, months),
+    });
+
+  test("a card paid in full is cleared once, and its spending never stops", () => {
+    const debt: DebtDetails = { balance: 2_000, annualRate: 21, repayment: { kind: "statement" } };
+    expect(project(withDebt(debt), 5_000, 3)).toEqual([3_000, 3_000, 3_000, 3_000]);
+    expect(project(withDebt(debt, 300), 5_000, 3)).toEqual([3_000, 2_700, 2_400, 2_100]);
+    expect(monthsToDebtFree(withDebt(debt))).toBe(0);
+  });
+
+  test("interest only: the balance waits for the extra payments", () => {
+    const terms = { kind: "interest", extra: 2_000, everyMonths: 2 } as const;
+    const debt: DebtDetails = { balance: 5_000, annualRate: 12, repayment: terms };
+    const amount = getInterestPlusExtra(debt, terms);
+    expect(amount).toBe(1_050);
+    const plan = withDebt(debt, amount);
+    const { owedAt } = getDebtOutlook(plan, 8);
+    expect([0, 1, 2, 3, 4, 5, 6].map(owedAt)).toEqual([5_000, 5_000, 3_000, 3_000, 1_000, 1_000, 0]);
+    expect(monthsToDebtFree(plan)).toBe(6);
+    // Net worth only loses the interest: 50 + 50 + 30 + 30 + 10 + 10.
+    expect(project({ ...plan, incomeItems: [{ id: "i", label: "Pay", amount, sortOrder: 0 }] }, 0, 6)[6])
+      .toBeCloseTo(-5_000 + 6 * amount - 180, 6);
+    expect(monthsToDebtFree(withDebt({ ...debt, repayment: { ...terms, extra: 0 } }, 50))).toBeNull();
+  });
+
+  test("what's set aside for an extra payment is kept even when leftovers are spent", () => {
+    const terms = { kind: "interest", extra: 2_000, everyMonths: 2 } as const;
+    const plan = withDebt({ balance: 4_000, annualRate: 0, repayment: terms }, 1_000, { keepUnplanned: false });
+    const { extraIn } = getDebtProjection(plan, 4);
+    expect([1, 2, 3, 4].map(extraIn).reduce((sum, value) => sum + value)).toBeCloseTo(0, 6);
+    expect(extraIn(1)).toBe(1_000);
+  });
+
+  test("all at once: free until its month, then paid from savings or what was set aside", () => {
+    const debt: DebtDetails = {
+      balance: 3_000, annualRate: 0, repayment: { kind: "once", month: addMonths(THIS_MONTH, 3) },
+    };
+    const { owedAt, freedAt, heldAt } = getDebtOutlook(withDebt(debt), 4);
+    expect([1, 2, 3, 4].map(owedAt)).toEqual([3_000, 3_000, 0, 0]);
+    expect([1, 2, 3, 4].map(freedAt)).toEqual([0, 0, -3_000, 0]);
+    expect(monthsToDebtFree(withDebt(debt))).toBe(3);
+
+    const aside = getDebtOutlook(withDebt(debt, 1_000), 4);
+    expect([1, 2, 3, 4].map(aside.heldAt)).toEqual([1_000, 1_000, -2_000, 0]);
+    expect([1, 2, 3, 4].map(aside.freedAt)).toEqual([0, 0, 0, 1_000]);
+    expect(heldAt(1)).toBe(0);
+  });
+
+  test("a month that has passed is due now", () => {
+    const debt: DebtDetails = {
+      balance: 100, annualRate: 0, repayment: { kind: "once", month: addMonths(THIS_MONTH, -2) },
+    };
+    expect(toLoan({ amount: 0, debt }).clearsIn).toBe(1);
+    expect(describeDebt({ amount: 0, debt }).text).toStartWith("Was due");
+  });
+
+  test("a balance with no terms asks instead of warning", () => {
+    expect(describeDebt({ amount: 0, debt: { balance: 900, annualRate: 0 } }))
+      .toEqual({ text: "Choose how you’ll pay it", isProblem: false });
+    expect(["AMEX Cobalt", "TD Student Line of Credit", "OSAP Student Loan", "Cardiology bill"].map(guessRepayment))
+      .toEqual(["statement", "interest", "monthly", "monthly"]);
+  });
+
+  test("$0 debts leave their category, on load too, and stay out of shared plans", () => {
+    const plan = withDebt({ balance: 900, annualRate: 0, repayment: { kind: "statement" } });
+    const stored = JSON.parse(JSON.stringify(plan));
+    stored.budgetItems[0].categoryId = plan.categories[0].id;
+    const loaded = normalizePlan(stored)!;
+    expect(loaded.budgetItems[0].categoryId).toBeNull();
+    expect(getUnassignedItems(loaded)).toHaveLength(0);
+    expect(serializePlan(loaded).unassigned).toBeUndefined();
+    const saved = planFromSerialized(
+      normalizeSerializedBudget(JSON.parse(JSON.stringify(serializePlan(loaded, { includePrivate: true }))))!,
+    );
+    expect(getDebts(saved)[0].debt.repayment).toEqual({ kind: "statement" });
+    const state = createHistory({ currentPlan: loaded, savedBudgets: [], revision: 0 });
+    expect(planOf(run(state, { type: "REMOVE_DEBT", id: "debt" })).budgetItems).toHaveLength(0);
+  });
+
+  test("a shared simulation repays them the same way", () => {
+    const repayments: DebtDetails["repayment"][] = [
+      { kind: "statement" },
+      { kind: "interest", extra: 500, everyMonths: 3 },
+      { kind: "once", month: addMonths(THIS_MONTH, 5) },
+    ];
+    for (const repayment of repayments) {
+      const plan: BudgetPlan = {
+        ...withDebt({ balance: 3_000, annualRate: 6, repayment }, 200),
+        scenarios: [{ id: "s", kind: "cash", label: "Bonus", amount: 100, repeats: "once", startMonth: THIS_MONTH }],
+      };
+      const shared = decodeLabShare(encodeLabShare(plan, THIS_MONTH, { includesWorth: true }))!;
+      const { owedAt, extraIn } = shared.basis.worth!.projection;
+      const own = getDebtProjection(plan, 24, 2.1);
+      for (const month of [1, 3, 5, 12]) {
+        expect(owedAt!(month)).toBeCloseTo(own.owedAt(month), 6);
+        expect(extraIn!(month)).toBeCloseTo(own.extraIn(month), 6);
+      }
+    }
   });
 });

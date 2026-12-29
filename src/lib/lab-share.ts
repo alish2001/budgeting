@@ -1,6 +1,12 @@
 import type { BudgetPlan, Scenario } from "@/types/budget";
 import { getNetWorthOutlook } from "@/lib/assets";
-import { isMonthKey, isRecord, normalizeAmount, normalizeScenarios } from "@/lib/budget-normalize";
+import {
+  isMonthKey,
+  isRecord,
+  normalizeAmount,
+  normalizeExtra,
+  normalizeScenarios,
+} from "@/lib/budget-normalize";
 import { createId, getTotalIncome } from "@/lib/budget-plan";
 import { getDebts, projectLoans, toLoan } from "@/lib/debt";
 import {
@@ -139,8 +145,7 @@ export function encodeLabShare(
       annualInflation: netWorth.annualInflation ?? 0,
       holdings: mergeHoldings(netWorth.holdings ?? []),
       debts: getDebts(plan)
-        .map(toLoan)
-        .map(({ balance, annualRate, payment }) => ({ balance, annualRate, payment })),
+        .map((item) => toLoan(item, month)),
       keepsUnplanned: plan.settings.keepUnplanned !== false,
       hasCash: hasCash(plan),
     };
@@ -171,6 +176,15 @@ function toRecords(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? value.filter(isRecord).slice(0, MOST_ENTRIES) : [];
 }
 
+function readTerms({ extra, clearsIn }: Record<string, unknown>): Pick<Loan, "extra" | "clearsIn"> {
+  if (isRecord(extra)) {
+    const { extra: amount, everyMonths } = normalizeExtra(extra.amount, extra.everyMonths);
+    return { extra: { amount, everyMonths } };
+  }
+  const months = normalizeAmount(clearsIn);
+  return months === null ? {} : { clearsIn: Math.max(1, Math.round(months)) };
+}
+
 function readWorth(raw: unknown, left: number): LabWorth | null {
   if (!isRecord(raw)) return null;
   const annualInflation = toRate(raw.annualInflation);
@@ -178,6 +192,7 @@ function readWorth(raw: unknown, left: number): LabWorth | null {
     balance: normalizeAmount(debt.balance) ?? 0,
     annualRate: Math.min(100, normalizeAmount(debt.annualRate) ?? 0),
     payment: normalizeAmount(debt.payment) ?? 0,
+    ...readTerms(debt),
   }));
   return {
     hasCash: raw.hasCash === true,
