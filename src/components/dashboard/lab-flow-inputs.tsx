@@ -183,7 +183,7 @@ export function Dial({
     <div>
       <div className="flex items-baseline justify-between gap-4">
         <span className="text-muted-foreground">{label}</span>
-        <span className="text-xl font-semibold tabular-nums sm:text-2xl">{shown}</span>
+        <span className="text-xl font-semibold tabular-nums sm:text-2xl snug:text-lg squat:text-lg">{shown}</span>
       </div>
       <Slider
         className="mt-1"
@@ -211,14 +211,14 @@ export function Chips<T extends string | number>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex shrink-0 flex-wrap justify-center gap-1.5 sm:gap-2">
+    <div role="group" aria-label={label} className="flex shrink-0 flex-wrap justify-center gap-1.5 sm:gap-2 beside:gap-1.5 squat:gap-1">
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
           aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
-          className="h-11 rounded-full bg-foreground/[0.07] px-3.5 text-sm font-medium outline-none backdrop-blur-sm transition-[background-color,color,transform] duration-150 hover:bg-foreground/[0.12] active:scale-95 focus-visible:ring-2 focus-visible:ring-ring sm:h-12 sm:px-5 sm:text-base aria-pressed:bg-foreground aria-pressed:text-background"
+          className="h-11 rounded-full bg-foreground/[0.07] px-3.5 text-sm font-medium outline-none backdrop-blur-sm transition-[background-color,color,transform] duration-150 hover:bg-foreground/[0.12] active:scale-95 focus-visible:ring-2 focus-visible:ring-ring sm:h-12 sm:px-5 sm:text-base beside:h-11 beside:px-[clamp(0.625rem,1.6vw,0.875rem)] beside:text-sm squat:px-2.5 aria-pressed:bg-foreground aria-pressed:text-background"
         >
           {option.label}
         </button>

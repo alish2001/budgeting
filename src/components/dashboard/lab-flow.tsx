@@ -379,14 +379,14 @@ export function LabFlow({
                     animate="center"
                     exit="exit"
                     transition={{ duration: 0.32, ease: EASE_OUT }}
-                    className="absolute inset-0 flex flex-col items-center gap-4 overflow-y-auto overflow-x-hidden overscroll-contain px-3 pb-3 pt-4 text-center sm:gap-6 sm:pt-6 [@media(max-height:30rem)]:gap-2 [@media(max-height:30rem)]:pt-1"
+                    className="absolute inset-0 flex flex-col items-center gap-4 overflow-y-auto overflow-x-hidden overscroll-contain px-3 pb-3 pt-4 text-center sm:gap-6 sm:pt-6 beside:gap-3 beside:pt-2 snug:gap-2 snug:pt-1 squat:gap-2 squat:pt-0"
                   >
                     <DialogPrimitive.Title asChild>
                       <h2
                         data-question=""
                         tabIndex={-1}
                         className={cn(
-                          "shrink-0 text-balance text-2xl font-semibold tracking-tight outline-none sm:text-4xl [@media(max-height:30rem)]:text-xl",
+                          "shrink-0 text-balance text-2xl font-semibold tracking-tight outline-none sm:text-4xl beside:text-3xl snug:text-xl squat:text-xl",
                           step === "result" && "sr-only",
                         )}
                       >
@@ -466,7 +466,7 @@ export function LabFlow({
                   onClick={next}
                   // Leaves the keyboard up between two typed answers
                   onPointerDown={(event) => event.preventDefault()}
-                  className="relative mx-auto mt-2 h-14 w-full max-w-md shrink-0 touch-manipulation rounded-full sm:h-16 sm:text-lg [@media(max-height:30rem)]:h-11 bg-foreground text-base font-semibold text-background outline-none transition-[opacity,transform] duration-150 active:scale-[0.98] disabled:bg-foreground/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                  className="relative mx-auto mt-2 h-14 w-full max-w-md shrink-0 touch-manipulation rounded-full sm:h-16 sm:text-lg beside:h-14 snug:h-12 squat:h-11 bg-foreground text-base font-semibold text-background outline-none transition-[opacity,transform] duration-150 active:scale-[0.98] disabled:bg-foreground/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                 >
                   {step === "result"
                     ? "Save to Lab"
@@ -515,14 +515,13 @@ function IconButton({
 }
 
 /** A result that rolls, as large as it can be on one line. */
-function BigMoney({ value, max = 14, share = 24 }: { value: number; max?: number; share?: number }) {
-  const width = widthInEms(formatWholeMoney(value));
+function BigMoney({ value, share = 24 }: { value: number; share?: number }) {
   return (
     <Money
       whole
       value={value}
-      className="display-number block font-semibold transition-[font-size] duration-200"
-      style={{ fontSize: `min(${max}rem, ${(86 / width).toFixed(1)}vw, ${share}dvh)` }}
+      className="display-number block text-[length:min(14rem,calc(86vw/var(--ems)),var(--tallest))] snug:text-[length:min(calc(86vw/var(--ems)),calc(var(--tallest)*0.75))] font-semibold transition-[font-size] duration-200 beside:text-[length:min(9rem,calc(41vw/var(--ems)),24dvh)]"
+      style={{ "--ems": widthInEms(formatWholeMoney(value)), "--tallest": `${share}dvh` } as React.CSSProperties}
     />
   );
 }
@@ -604,11 +603,10 @@ function AmountStep({
   );
 }
 
-/** Figure above controls, or beside them on a short window or a phone held sideways. */
-const SPLIT =
-  "flex w-full flex-1 flex-col items-center gap-4 [@media(max-height:30rem)]:flex-row [@media(max-height:30rem)]:gap-8 [@media(min-width:64rem)_and_(max-height:46rem)]:flex-row [@media(min-width:64rem)_and_(max-height:46rem)]:gap-12";
-const SPLIT_CONTROLS =
-  "w-full max-w-2xl shrink-0 [@media(max-height:30rem)]:min-w-0 [@media(max-height:30rem)]:shrink [@media(min-width:64rem)_and_(max-height:46rem)]:max-w-xl";
+/** Figure above controls, or beside them on a short window. */
+const SPLIT = "flex w-full flex-1 flex-col items-center gap-4 sm:gap-6 snug:gap-2 beside:flex-row beside:gap-8";
+const SPLIT_FIGURE = "flex w-full min-w-0 flex-1 flex-col items-center justify-center";
+const SPLIT_CONTROLS = "w-full max-w-2xl shrink-0 beside:min-w-0 beside:max-w-none beside:flex-1";
 
 function LoanStep({
   draft,
@@ -628,13 +626,13 @@ function LoanStep({
   const offered = price < 10_000 ? [6, 12, 24, 36] : [36, 48, 60, 84];
   return (
     <div className={SPLIT}>
-      <div className="flex flex-1 flex-col items-center justify-center">
+      <div className={SPLIT_FIGURE}>
         <BigMoney value={payment} share={18} />
-        <p className="mt-3 text-base tabular-nums text-muted-foreground sm:text-xl">
+        <p className="mt-3 text-balance text-base tabular-nums text-muted-foreground sm:text-xl beside:mt-1 beside:text-lg snug:mt-1 snug:text-sm squat:mt-1 squat:text-sm">
           a month, with {formatWholeMoney(interest)} of interest in all
         </p>
       </div>
-      <div className={cn(SPLIT_CONTROLS, "space-y-3 text-base sm:text-lg")}>
+      <div className={cn(SPLIT_CONTROLS, "space-y-3 text-base sm:text-lg snug:space-y-1 snug:text-sm squat:space-y-1 squat:text-sm")}>
         <Dial
           label="Down payment"
           shown={`${formatWholeMoney(loan.downPayment)} (${formatPercent((loan.downPayment / price) * 100)})`}
@@ -682,13 +680,13 @@ function LivingStep({
   const change = payment + costs - saved;
   return (
     <div className={SPLIT}>
-      <div className="flex flex-1 flex-col items-center justify-center">
+      <div className={SPLIT_FIGURE}>
         <BigMoney value={Math.abs(change)} />
-        <p className="mt-3 text-base text-muted-foreground sm:text-xl">
+        <p className="mt-3 text-balance text-base text-muted-foreground sm:text-xl beside:mt-1 beside:text-lg snug:mt-1 snug:text-sm squat:mt-1 squat:text-sm">
           {change >= 0 ? "more" : "less"} a month than you pay now
         </p>
       </div>
-      <div className={cn(SPLIT_CONTROLS, "space-y-4 text-base sm:text-lg")}>
+      <div className={cn(SPLIT_CONTROLS, "space-y-4 text-base sm:text-lg snug:space-y-1 snug:text-sm squat:space-y-1 squat:text-sm")}>
         <Dial
           label="Rent you’d stop paying"
           shown={formatWholeMoney(saved)}
@@ -766,7 +764,7 @@ function WhenStep({
         </IconButton>
       </div>
       {needed > 0 && (
-        <p className="min-h-10 max-w-md shrink-0 [@media(max-height:30rem)]:min-h-0 [@media(max-height:30rem)]:max-w-none text-balance text-base tabular-nums text-muted-foreground sm:text-xl">
+        <p className="min-h-10 max-w-md shrink-0 text-balance text-base tabular-nums text-muted-foreground sm:text-xl beside:min-h-0 beside:max-w-none snug:text-sm squat:text-sm">
           You’d have about {formatWholeMoney(worth)} by then
           {short > 0.5 && (
             <span className="text-negative">, {formatWholeMoney(short)} short of what you’d pay up front</span>
@@ -813,14 +811,14 @@ function ResultStep({
     );
 
   return (
-    <div className={cn(offer ? SPLIT : "contents")}>
-      <div className="flex w-full flex-1 flex-col items-center justify-center">
-        <p className="text-base text-muted-foreground sm:text-xl">{answer.label}</p>
-        <div className={cn("mt-3", answer.isShort && "text-negative")}>
-          <BigMoney value={isShown ? answer.amount : 0} max={14} share={17} />
+    <div className={SPLIT}>
+      <div className={SPLIT_FIGURE}>
+        <p className="text-base text-muted-foreground sm:text-xl snug:text-sm squat:text-base">{answer.label}</p>
+        <div className={cn("mt-3 snug:mt-1 squat:mt-1", answer.isShort && "text-negative")}>
+          <BigMoney value={isShown ? answer.amount : 0} share={offer ? 14 : 17} />
         </div>
         <motion.p
-          className="mt-3 text-balance text-lg font-medium sm:text-3xl"
+          className="mt-1 text-balance text-lg font-medium sm:text-3xl beside:text-xl snug:text-base squat:text-base"
           initial={false}
           animate={{ opacity: isShown ? 1 : 0, y: isShown ? 0 : 8 }}
           transition={{ duration: 0.25, ease: EASE_OUT }}
@@ -829,7 +827,7 @@ function ResultStep({
         </motion.p>
       </div>
       {offer && draft.kind !== "cash" ? (
-        <div className={SPLIT_CONTROLS}>
+        <div className={cn(SPLIT_CONTROLS, "max-sm:[&_[data-aside]]:hidden squat:[&_[data-aside]]:hidden")}>
           <WaysToBuy
             {...offer}
             scenario={draft}
@@ -840,13 +838,14 @@ function ResultStep({
           />
         </div>
       ) : (
-        <div className="w-full shrink-0 text-left [@media(max-height:30rem)]:hidden">
+        <div className={cn(SPLIT_CONTROLS, "max-w-none space-y-4 text-left sm:space-y-6 snug:space-y-2 squat:space-y-2")}>
+        <div>
           <p className="mb-2 text-xs tabular-nums text-muted-foreground sm:text-base">
             Net worth in {onDate(scrubbed ?? months)}:{" "}
             <span className="font-medium text-foreground">{formatWholeMoney(values[scrubbed ?? months])}</span>
           </p>
           <ValueChart
-            className="h-[clamp(5.5rem,18dvh,15rem)] w-full"
+            className="h-[clamp(5.5rem,18dvh,15rem)] w-full beside:h-[clamp(5.5rem,30dvh,15rem)] squat:h-[5.5rem]"
             label="Net worth with this change"
             values={values}
             baseline={result.baseline}
@@ -860,9 +859,7 @@ function ResultStep({
             }
           />
         </div>
-      )}
-      {!offer && (
-      <dl className="grid w-full shrink-0 auto-cols-auto grid-flow-col justify-between gap-3 text-left">
+      <dl className="grid w-full shrink-0 auto-cols-auto grid-flow-col justify-between gap-3">
         {isCost && result.monthlyChange < -0.5 && (
           <Fact label={leftThen < 0 ? "Short a month" : "Left a month"} isBad={leftThen < 0} value={Math.abs(leftThen)} />
         )}
@@ -870,6 +867,7 @@ function ResultStep({
         {draft.kind === "home" && <Fact label="Interest" value={result.interest} />}
         {draft.kind === "cash" && draft.repeats === "monthly" && <Fact label="A year" value={Math.abs(draft.amount) * 12} />}
       </dl>
+        </div>
       )}
     </div>
   );
@@ -878,10 +876,10 @@ function ResultStep({
 function Fact({ label, value, isBad }: { label: string; value: number; isBad?: boolean }) {
   return (
     <div className="min-w-0">
-      <dt className="text-xs text-muted-foreground sm:text-base">{label}</dt>
+      <dt className="text-xs text-muted-foreground sm:text-base beside:text-sm">{label}</dt>
       <dd
         className={cn(
-          "mt-1 text-xl font-semibold tabular-nums tracking-tight sm:text-4xl",
+          "mt-1 text-xl font-semibold tabular-nums tracking-tight sm:text-4xl beside:text-[clamp(1.25rem,2.8vw,2.25rem)]",
           isBad && "text-negative",
         )}
       >

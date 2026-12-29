@@ -3,6 +3,13 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Lab's steps never scroll away from their button, so height matters as much as width.
+   beside: short but wide enough for two columns, like an unfolded phone or a small laptop.
+   snug: short and narrow, like a folded one. squat: a phone held sideways. */
+@custom-variant beside (@media (min-width: 40rem) and (max-height: 46rem));
+@custom-variant snug (@media (max-width: 39.99rem) and (max-height: 38rem));
+@custom-variant squat (@media (min-width: 30rem) and (max-height: 30rem));
+
 /* Registered, so a change of colour can blend instead of jump. */
 @property --lab-color {
   syntax: "<color>";

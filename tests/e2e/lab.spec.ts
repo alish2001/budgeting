@@ -332,3 +332,55 @@ test.describe("phone", () => {
     await expectNoOverflow();
   });
 });
+
+// The page area Safari leaves on an iPhone Duo, and on what's close to it in size
+for (const [name, width, height] of [
+  ["unfolded Duo", 951, 585],
+  ["unfolded Duo with a sidebar", 868, 585],
+  ["unfolded Duo, upright", 669, 865],
+  ["folded Duo", 466, 560],
+  ["iPad mini", 744, 1040],
+  ["iPad mini, sideways", 1133, 660],
+  ["phone", 390, 700],
+  ["phone, sideways", 844, 390],
+] as const) {
+  test.describe(name, () => {
+    test.use({ viewport: { width, height }, hasTouch: true });
+
+    test("two clear paths, and no step cut off", async ({ page }) => {
+      const expectToFit = async (step: string) => {
+        const section = flow(page).locator(`section[data-step="${step}"]`);
+        await expect(section).toBeVisible();
+        // Polled, as switching between the ways to buy animates
+        await expect
+          .poll(() => section.evaluate((el) => el.scrollHeight - el.clientHeight))
+          .toBeLessThanOrEqual(1);
+      };
+      const next = (label = "Next") => flow(page).getByRole("button", { name: label, exact: true }).tap();
+
+      await page.getByRole("radio", { name: "Lab" }).filter({ visible: true }).tap();
+      const start = page.getByRole("button", { name: "Simulate it" });
+      await expect(start).toBeInViewport({ ratio: 1 });
+      await start.tap();
+      await page.keyboard.type("Eight Sleep");
+      await next();
+      await page.keyboard.type("7000");
+      await expectToFit("amount");
+      await next();
+
+      await expectToFit("pay");
+      const paths = (await flow(page).locator("[data-paths]").boundingBox())!;
+      expect(paths.height).toBeGreaterThan(110);
+      expect(paths.width / paths.height).toBeLessThan(5);
+      await flow(page).getByRole("button", { name: /finance it/i }).tap();
+      await expectToFit("loan");
+      await next();
+      await expectToFit("when");
+      await next("See what happens");
+      await expectToFit("result");
+      await flow(page).getByRole("radio", { name: /save up/i }).tap();
+      await expect(flow(page).getByRole("slider")).toBeVisible();
+      await expectToFit("result");
+    });
+  });
+}

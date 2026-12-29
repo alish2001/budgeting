@@ -49,7 +49,7 @@ export function WaysToBuy({
   const span = Math.max(end, waitMonths) + 1;
 
   return (
-    <div role="radiogroup" aria-label="Ways to buy it" className="w-full space-y-2 text-left">
+    <div role="radiogroup" aria-label="Ways to buy it" className="w-full space-y-2 text-left snug:space-y-1 squat:space-y-1">
       <Way
         title={loan ? "Finance it" : `Buy it in ${monthName(now.startMonth)}`}
         total={getCost(now).total}
@@ -61,6 +61,7 @@ export function WaysToBuy({
               : `From money ${have.replace(" ", " already ")}`
         }
         isBad={loan ? leaves < 0 : shortBy > 0}
+        isAside={isWaiting}
         isChosen={!isWaiting}
         color={color}
         lane={<Lane from={start / span} to={end / span} color={color} />}
@@ -81,7 +82,7 @@ export function WaysToBuy({
         figure={
           isWaiting && (
             <span className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3">
-              <span className="display-number text-4xl font-semibold sm:text-5xl">
+              <span className="display-number text-4xl font-semibold sm:text-5xl snug:text-3xl squat:text-3xl">
                 <NumberFlow value={waitMonths} suffix={waitMonths === 1 ? " month" : " months"} />
               </span>
               <span className="text-base font-medium sm:text-lg">{monthName(later.startMonth)}</span>
@@ -96,8 +97,8 @@ export function WaysToBuy({
         <AnimatePresence initial={false}>
           {isWaiting && (
             <Reveal key="share">
-              <div className="px-4 pb-3">
-                <p className="flex items-baseline justify-between gap-3 text-sm tabular-nums sm:text-base">
+              <div className="px-4 pb-3 snug:pb-0 squat:pb-0">
+                <p className="flex items-baseline justify-between gap-3 text-sm tabular-nums sm:text-base squat:text-xs">
                   <span>
                     <span className="font-medium">{formatWholeMoney(setAside)}</span> a month toward it
                   </span>
@@ -133,6 +134,7 @@ function Way({
   total,
   detail,
   isBad,
+  isAside,
   isChosen,
   color,
   lane,
@@ -146,6 +148,8 @@ function Way({
   total: number;
   detail: string;
   isBad?: boolean;
+  /** Down to its name and cost where there is no room, while the other is adjusted. */
+  isAside?: boolean;
   isChosen: boolean;
   color: string;
   lane: React.ReactNode;
@@ -163,7 +167,7 @@ function Way({
         aria-checked={isChosen}
         aria-label={label}
         onClick={() => !isChosen && onChoose()}
-        className="block w-full touch-manipulation rounded-2xl px-4 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="block w-full touch-manipulation rounded-2xl px-4 py-3 text-left snug:py-2 squat:py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <span className="flex items-baseline justify-between gap-3">
           <span className="flex items-center gap-2 text-sm font-medium tabular-nums sm:text-base">
@@ -181,9 +185,11 @@ function Way({
           </span>
         </span>
         {figure}
-        {lane}
-        <span className={cn("block text-xs sm:text-sm", isBad ? "text-negative" : figure ? "font-medium" : "text-muted-foreground")}>
-          {detail}
+        <span data-aside={isAside ? "" : undefined} className="block">
+          {lane}
+          <span className={cn("block text-xs sm:text-sm squat:text-xs", isBad ? "text-negative" : figure ? "font-medium" : "text-muted-foreground")}>
+            {detail}
+          </span>
         </span>
       </button>
       {children}
@@ -196,7 +202,7 @@ function Lane({ from, to, isSaving, color }: { from: number; to: number; isSavin
   const reduceMotion = useReducedMotion();
   const owned = isSaving ? to : from;
   return (
-    <span aria-hidden="true" className="relative my-2.5 block h-2 rounded-full bg-[var(--track)]">
+    <span aria-hidden="true" className="relative my-2.5 block h-2 snug:my-1.5 squat:my-1.5 rounded-full bg-[var(--track)]">
       <motion.span
         className="absolute inset-y-0 rounded-full"
         style={{
