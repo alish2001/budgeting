@@ -1,7 +1,8 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { Receipt } from "lucide-react";
+import { Banknote, Receipt } from "lucide-react";
+import { IconTile } from "@/components/dashboard/category-icon";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import {
   RowEditor,
@@ -38,15 +39,13 @@ export function IncomeSection() {
     <section
       aria-label="Income"
       id="income"
-      className="rounded-2xl border border-border bg-card py-1 pl-9 pr-5"
+      className="rounded-2xl border border-border bg-card py-1 pl-(--gutter) pr-5"
     >
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
         <h2 className="relative flex min-h-11 items-center text-base font-semibold tracking-tight">
-          <span
-            className="absolute -left-4.5 size-2.5 -translate-x-1/2 rounded-full"
-            style={{ backgroundColor: color }}
-            aria-hidden="true"
-          />
+          <IconTile color={color} className="absolute -left-8">
+            <Banknote />
+          </IconTile>
           Income
         </h2>
         <Money

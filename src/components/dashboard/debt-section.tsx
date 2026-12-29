@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence } from "framer-motion";
-import { Plus } from "lucide-react";
+import { Landmark, Plus } from "lucide-react";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { Reveal } from "@/components/dashboard/reveal";
 import {
@@ -23,7 +23,7 @@ export function DebtSection() {
   const debts = getDebts(state);
 
   return (
-    <PlanSection isOutlined id="debts" name="Debts" color="var(--negative)" total={total}>
+    <PlanSection Icon={Landmark} id="debts" name="Debts" color="var(--negative)" total={total}>
       <div className="divide-y divide-border/60">
         <AnimatePresence initial={false}>
           {debts.map((item) => {
@@ -69,7 +69,7 @@ export function DebtSection() {
         <button
           type="button"
           onClick={() => openDebt()}
-          className="flex h-11 w-full items-center gap-2.5 px-2.5 text-sm text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-12"
+          className="flex h-11 w-full items-center gap-3 pl-[calc(var(--gutter)-1.75rem)] pr-2.5 text-sm text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-12"
         >
           <Plus className="size-4" aria-hidden="true" />
           Add debt

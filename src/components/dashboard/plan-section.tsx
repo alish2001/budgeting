@@ -1,7 +1,8 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, type LucideIcon } from "lucide-react";
+import { IconTile } from "@/components/dashboard/category-icon";
 import { Reveal } from "@/components/dashboard/reveal";
 import { Money } from "@/components/dashboard/money";
 import { setCollapsed, useCollapsedSections } from "@/lib/collapsed-sections";
@@ -10,8 +11,14 @@ import { cn } from "@/lib/utils";
 /** Each top-level section is a card of its own; what’s nested in it is a box inside. */
 export const CARD_CLASS = "min-w-0 overflow-clip rounded-2xl border border-border bg-card";
 
-/** Where a line's own text starts. The space before it holds the dot, the handle or the plus. */
-export const GUTTER_CLASS = "pl-9";
+/**
+ * Where a line's own text starts (`--gutter`, in globals.css). With a mouse, the
+ * space before it holds the handle and then the icon or the plus.
+ */
+export const GUTTER_CLASS = "pl-(--gutter)";
+
+/** Where the icon goes: just before the text. */
+export const ICON_CLASS = "absolute left-[calc(var(--gutter)-2rem)] top-1/2 -translate-y-1/2";
 
 /**
  * The same columns on every line, whatever its level: name, bar, share, amount.
@@ -64,31 +71,9 @@ export function Figures({
   );
 }
 
-/** The heading's dot. Where the section can be dragged, it makes way for the handle. */
-export function SectionDot({
-  color,
-  isOutlined,
-  className,
-}: {
-  color: string;
-  isOutlined?: boolean;
-  className?: string;
-}) {
-  return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        "absolute left-4.5 top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full",
-        className,
-      )}
-      style={isOutlined ? { border: `2px solid ${color}` } : { backgroundColor: color }}
-    />
-  );
-}
-
 /** Always in the gutter of the line it moves, inside the part that lights up. */
 export const HANDLE_CLASS =
-  "absolute left-4.5 top-1/2 z-10 flex h-8 w-6 -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none items-center justify-center rounded text-muted-foreground opacity-0 outline-none transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing pointer-coarse:hidden";
+  "absolute left-0.5 top-1/2 z-10 flex h-8 w-4.5 -translate-y-1/2 cursor-grab touch-none items-center justify-center rounded text-muted-foreground opacity-0 outline-none transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing pointer-coarse:hidden";
 
 /** A name that folds its section away. */
 export function SectionToggle({
@@ -132,14 +117,13 @@ interface PlanSectionProps {
   id: string;
   name: string;
   color: string;
-  /** A ring rather than a dot, for balances rather than monthly money. */
-  isOutlined?: boolean;
+  Icon: LucideIcon;
   total: number;
   children: React.ReactNode;
 }
 
 /** A section without a menu: name on the left, total on the right, rows below. */
-export function PlanSection({ id, name, color, isOutlined, total, children }: PlanSectionProps) {
+export function PlanSection({ id, name, color, Icon, total, children }: PlanSectionProps) {
   const isExpanded = !useCollapsedSections().includes(id);
   const toggle = () => setCollapsed([id], isExpanded);
 
@@ -150,7 +134,9 @@ export function PlanSection({ id, name, color, isOutlined, total, children }: Pl
         onClick={(event) => toggleFromHeader(event, toggle)}
       >
         <div className={cn("relative min-h-13", GUTTER_CLASS, COLUMNS_CLASS)}>
-          <SectionDot color={color} isOutlined={isOutlined} />
+          <IconTile color={color} className={ICON_CLASS}>
+            <Icon />
+          </IconTile>
           <h2 className="min-w-0 text-base font-semibold tracking-tight">
             <SectionToggle name={name} isExpanded={isExpanded} onToggle={toggle} />
           </h2>

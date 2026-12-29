@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence } from "framer-motion";
-import { ChevronRight, Plus } from "lucide-react";
+import { ChevronRight, Gem, Plus } from "lucide-react";
 import { UNLISTED, useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { Reveal } from "@/components/dashboard/reveal";
 import { Money } from "@/components/dashboard/money";
@@ -53,7 +53,7 @@ export function AssetSection() {
   }
 
   return (
-    <PlanSection isOutlined id="assets" name="Assets" color="var(--positive)" total={total}>
+    <PlanSection Icon={Gem} id="assets" name="Assets" color="var(--positive)" total={total}>
       <div className="divide-y divide-border/60">
         <AnimatePresence initial={false}>
           {rows.map((row) => (
@@ -87,7 +87,7 @@ export function AssetSection() {
         <button
           type="button"
           onClick={() => openAsset()}
-          className="flex h-11 w-full items-center gap-2.5 px-2.5 text-sm text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-12"
+          className="flex h-11 w-full items-center gap-3 pl-[calc(var(--gutter)-1.75rem)] pr-2.5 text-sm text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-12"
         >
           <Plus className="size-4" aria-hidden="true" />
           Add asset
@@ -97,7 +97,7 @@ export function AssetSection() {
         <button
           type="button"
           onClick={() => setDashboardView("future")}
-          className="flex min-h-12 w-full items-center gap-2 border-t border-border pl-9 pr-5 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="flex min-h-12 w-full items-center gap-2 border-t border-border pl-(--gutter) pr-5 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <span className="flex-1">
             Net worth{hasDebts && <span className="text-muted-foreground"> after debts</span>}

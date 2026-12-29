@@ -106,3 +106,36 @@ test("every drag handle is inside the line it moves", async ({ page }) => {
     expect(inner.y + inner.height).toBeLessThanOrEqual(outer.y + outer.height);
   }
 });
+
+test("a category's icon follows its name until one is picked, along with a color", async ({ page }) => {
+  const glyph = (name: string) =>
+    page.getByRole("button", { name: `Icon and color of ${name}`, exact: true }).locator("svg");
+
+  // Keeps up with what's typed
+  await page.getByRole("button", { name: "Add category" }).click();
+  await page.getByLabel("New category name").fill("Pets");
+  await expect(page.locator("svg.lucide-paw-print")).toBeVisible();
+  await page.getByLabel("New category name").press("Enter");
+  await expect(glyph("Pets")).toHaveClass(/lucide-paw-print/);
+
+  await glyph("Pets").click();
+  const dialog = page.getByRole("dialog", { name: "Pets" });
+  await dialog.getByRole("radio", { name: "Star" }).check({ force: true });
+  await dialog.getByRole("radio", { name: "Leaf" }).check({ force: true });
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(glyph("Pets")).toHaveClass(/lucide-star/);
+  await expect(glyph("Pets")).toHaveCSS("color", "rgb(111, 158, 46)");
+
+  // Undo takes back one choice at a time
+  await page.getByRole("button", { name: /^Undo/ }).first().click();
+  await expect(glyph("Pets")).not.toHaveCSS("color", "rgb(111, 158, 46)");
+  await expect(glyph("Pets")).toHaveClass(/lucide-star/);
+
+  await page.reload();
+  await expect(glyph("Pets")).toHaveClass(/lucide-star/);
+  await page.getByRole("button", { name: "Pets options" }).click();
+  await page.getByRole("menuitem", { name: "Icon and color…" }).click();
+  await dialog.getByRole("button", { name: "Match the name instead" }).click();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(glyph("Pets")).toHaveClass(/lucide-paw-print/);
+});

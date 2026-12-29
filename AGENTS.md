@@ -342,7 +342,8 @@ The application uses a dedicated context for UI design language selection:
 - **Only one row is open at a time**, tracked by `EditingProvider` in `ledger-row.tsx`.
 - **Amounts are always stored monthly.** Year view multiplies for display only.
 - **Plan is one column of cards**, one for each top-level category (`CARD_CLASS`), never side by side. Every line, whatever its level, has the same columns: name, bar, share of income, amount (`COLUMNS_CLASS`, `Figures`). They line up down the page because a nested box makes up for its inset with `--end`. All bars share one scale. Headings have a band in the category’s colour; what’s under them starts where the heading’s name does.
-- **The gutter before a name** holds the dot, the plus or the drag handle, never anything outside the line.
+- **The gutter before a name** (`--gutter`) holds the drag handle, then the icon or the plus, never anything outside the line.
+- **Category icons follow the name** (`guessCategoryIcon` in `lib/category-icons.ts`) until someone picks one; only a picked icon is stored (`icon`). To add one, give it a label and words there and a glyph in `category-icon.tsx`. Never rename an icon’s key: plans and links hold it. Share links carry picked icons, and colours that differ from what the category’s position gives.
 - **Largest first** is the default order (`plan-order.tsx`, `lib/plan-sort.ts`); “My order” is `sortOrder` and the only one that can be rearranged by hand. The order holds still while a row is open. It’s for display only and never changes the plan.
 - **Any section folds**; `lib/collapsed-sections.ts` remembers which on this device, outside the plan. Clicking a heading folds it; renaming is in the ⋯ menu. Open a section (`setCollapsed([id], false)`) before pointing someone into it.
 - **Subcategories** sit among their parent’s items, each in an inset box.

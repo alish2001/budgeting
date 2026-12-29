@@ -71,7 +71,7 @@ export function LedgerRow({ item, color }: LedgerRowProps) {
     <AnimatePresence initial={false}>
       {isEditing ? (
         <Reveal key="editor">
-          <div className="max-w-2xl px-2 sm:pl-7">
+          <div className="max-w-2xl px-2 sm:pl-[calc(var(--gutter)-0.5rem)]">
             <RowEditor item={item} color={color} />
           </div>
         </Reveal>

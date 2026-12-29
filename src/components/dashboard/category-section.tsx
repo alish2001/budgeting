@@ -11,6 +11,7 @@ import {
   CornerDownRight,
   GripVertical,
   MoreHorizontal,
+  Palette,
   Pencil,
   PiggyBank,
   Target,
@@ -24,6 +25,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { CategoryGlyph, IconTile } from "@/components/dashboard/category-icon";
 import { LedgerRow } from "@/components/dashboard/ledger-row";
 import { Reveal } from "@/components/dashboard/reveal";
 import { Money } from "@/components/dashboard/money";
@@ -32,7 +34,7 @@ import {
   Figures,
   GUTTER_CLASS,
   HANDLE_CLASS,
-  SectionDot,
+  ICON_CLASS,
   SectionToggle,
   toggleFromHeader,
 } from "@/components/dashboard/plan-section";
@@ -47,6 +49,7 @@ import {
   hasChildTargetOverflow,
   isSavingsCategory,
 } from "@/lib/budget-plan";
+import { getCategoryIcon } from "@/lib/category-icons";
 import { setCollapsed, useCollapsedSections } from "@/lib/collapsed-sections";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { getGradientEnd, resolveCategoryColor } from "@/lib/design-language";
@@ -58,6 +61,10 @@ const DeleteCategoryDialog = loadLater(() =>
   import("@/components/dashboard/delete-category-dialog").then(
     (module) => module.DeleteCategoryDialog,
   ),
+);
+
+const CategoryLookDialog = loadLater(() =>
+  import("@/components/dashboard/category-look-dialog").then((module) => module.CategoryLookDialog),
 );
 
 const EXAMPLES: [RegExp, string][] = [
@@ -79,6 +86,7 @@ export function InlineField({
   initialValue,
   placeholder,
   inputMode,
+  onType,
   onCommit,
   onClose,
   className,
@@ -87,6 +95,7 @@ export function InlineField({
   initialValue: string;
   placeholder?: string;
   inputMode?: "decimal";
+  onType?: (value: string) => void;
   onCommit: (value: string) => void;
   onClose: () => void;
   className?: string;
@@ -102,7 +111,10 @@ export function InlineField({
       placeholder={placeholder}
       inputMode={inputMode}
       onFocus={(event) => event.currentTarget.select()}
-      onChange={(event) => setValue(event.target.value)}
+      onChange={(event) => {
+        setValue(event.target.value);
+        onType?.(event.target.value);
+      }}
       onBlur={() => {
         if (value.trim()) onCommit(value.trim());
         onClose();
@@ -154,6 +166,9 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
   const openedFieldRef = useRef(false);
   const isExpanded = !useCollapsedSections().includes(category.id);
   const toggle = () => setCollapsed([category.id], isExpanded);
+  const [isChoosingLook, setIsChoosingLook] = useState(false);
+  // While it's being renamed, the icon keeps up with what's typed.
+  const [typedName, setTypedName] = useState<string | null>(null);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
 
   const isNested = depth > 0;
@@ -228,7 +243,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
       </SortableContext>
 
       {mode === "subcategory" && (
-        <div className="flex items-center py-1.5 pl-9 pr-4">
+        <div className="flex items-center py-1.5 pl-(--gutter) pr-4">
           <InlineField
             label="New subcategory name"
             initialValue=""
@@ -242,6 +257,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
 
       <QuickEntry
         isRow
+        isInColumns
         label={`Add to ${category.name}`}
         data-tour="expense"
         placeholder={entries.length === 0 ? exampleFor(category.name) : "Add…"}
@@ -275,7 +291,8 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
       className={cn(
         "relative min-w-0 scroll-mt-20 transition-opacity duration-150",
         // Set in under its parent’s name, in a box of its own.
-        isNested && "my-2 ml-3 overflow-clip rounded-xl border border-border bg-card sm:ml-9",
+        isNested &&
+          "my-2 ml-3 overflow-clip rounded-xl border border-border bg-card sm:ml-(--gutter)",
         depth === 1 && "mr-1.5",
         depth === 2 && "mr-[5px]",
       )}
@@ -295,13 +312,23 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
             COLUMNS_CLASS,
           )}
         >
-          <SectionDot
-            color={color}
+          <button
+            type="button"
+            aria-label={`Icon and color of ${category.name}`}
+            title="Icon and color"
+            onClick={() => setIsChoosingLook(true)}
             className={cn(
-              "transition-opacity group-hover/head:opacity-0 group-has-[[data-handle]:focus-visible]/head:opacity-0 pointer-coarse:opacity-100!",
-              isNested && "size-2",
+              ICON_CLASS,
+              // A fingertip needs more room than the icon takes.
+              "z-10 rounded-md outline-none transition-[filter] after:absolute after:-inset-1 after:content-[''] hover:brightness-125 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-2.5",
             )}
-          />
+          >
+            <IconTile color={color}>
+              <CategoryGlyph
+                id={getCategoryIcon({ ...category, name: typedName ?? category.name })}
+              />
+            </IconTile>
+          </button>
           <button
             type="button"
             data-handle=""
@@ -319,8 +346,12 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
                 label="Category name"
                 initialValue={category.name}
                 className="w-full max-w-56"
+                onType={setTypedName}
                 onCommit={(name) => renameCategory(category.id, name)}
-                onClose={() => setMode("idle")}
+                onClose={() => {
+                  setMode("idle");
+                  setTypedName(null);
+                }}
               />
             ) : (
               <h2
@@ -355,6 +386,9 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
               >
                 <DropdownMenuItem onSelect={() => openField("rename")}>
                   <Pencil className="size-4" /> Rename
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setIsChoosingLook(true)}>
+                  <Palette className="size-4" /> Icon and color…
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => openField("target")}>
                   <Target className="size-4" /> Set target…
@@ -413,7 +447,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
         </div>
 
         {((isNested ? target > 0 : showsTargets) || mode === "target") && (
-          <div className="flex min-h-6 items-center justify-between gap-3 pb-2 pl-9 pr-[var(--end,1.25rem)] text-xs text-muted-foreground">
+          <div className="flex min-h-6 items-center justify-between gap-3 pb-2 pl-(--gutter) pr-[var(--end,1.25rem)] text-xs text-muted-foreground">
             <span className="flex items-center gap-1.5 whitespace-nowrap">
               {mode === "target" ? (
                 <>
@@ -454,7 +488,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
         )}
 
         {showsTargets && hasChildTargetOverflow(state, category.id) && (
-          <p className={"pb-2 pl-9 pr-4 text-xs text-negative"}>
+          <p className={"pb-2 pl-(--gutter) pr-4 text-xs text-negative"}>
             Subcategory targets add up to more than {category.targetPercentage}%.
           </p>
         )}
@@ -462,7 +496,11 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
         <AnimatePresence initial={false}>
           {!isExpanded && contents && (
             <Reveal key="contents">
-              <p className={"-mt-1.5 truncate pb-2.5 pl-9 pr-4 text-xs text-muted-foreground"}>
+              <p
+                className={
+                  "-mt-1.5 truncate pb-2.5 pl-(--gutter) pr-4 text-xs text-muted-foreground"
+                }
+              >
                 {contents}
               </p>
             </Reveal>
@@ -474,6 +512,9 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
         {isExpanded && <Reveal key="body">{body}</Reveal>}
       </AnimatePresence>
 
+      {isChoosingLook && (
+        <CategoryLookDialog category={category} open onOpenChange={setIsChoosingLook} />
+      )}
       <DeleteCategoryDialog
         open={isConfirmingDelete}
         categoryName={category.name}

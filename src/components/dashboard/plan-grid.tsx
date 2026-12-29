@@ -22,8 +22,9 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import { ArrowUpDown, Landmark, PiggyBank, Shapes, type LucideIcon } from "lucide-react";
+import { ArrowUpDown, CircleDashed, Gem, Landmark, Shapes, type LucideIcon } from "lucide-react";
 import { AssetSection } from "@/components/dashboard/asset-section";
+import { CategoryGlyph, IconTile } from "@/components/dashboard/category-icon";
 import { CategorySection, InlineField } from "@/components/dashboard/category-section";
 import { DebtSection } from "@/components/dashboard/debt-section";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
@@ -42,6 +43,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useBudget } from "@/lib/budget-context";
 import { createCategory, getCategoryById } from "@/lib/budget-plan";
+import { getCategoryIcon, guessCategoryIcon, type CategoryIconId } from "@/lib/category-icons";
 import { setCollapsed, useCollapsedSections } from "@/lib/collapsed-sections";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { getUnassignedColor, resolveCategoryColor } from "@/lib/design-language";
@@ -257,6 +259,7 @@ export function PlanGrid({ highlightedId }: { highlightedId: string | null }) {
           <DragChip
             label={activeCategory.name}
             amount={getSubtreeTotalForCategory(activeCategory.id) * multiplier}
+            icon={getCategoryIcon(activeCategory)}
             color={resolveCategoryColor(
               activeCategory.colorToken,
               activeCategory.sortOrder,
@@ -269,7 +272,17 @@ export function PlanGrid({ highlightedId }: { highlightedId: string | null }) {
   );
 }
 
-function DragChip({ label, amount, color }: { label: string; amount: number; color?: string }) {
+function DragChip({
+  label,
+  amount,
+  color,
+  icon,
+}: {
+  label: string;
+  amount: number;
+  color?: string;
+  icon?: CategoryIconId;
+}) {
   return (
     <motion.div
       initial={{ scale: 1 }}
@@ -278,8 +291,10 @@ function DragChip({ label, amount, color }: { label: string; amount: number; col
       className="flex h-10 max-w-80 items-center justify-between gap-4 rounded-lg border border-border bg-popover px-3 text-sm shadow-xl"
     >
       <span className="flex min-w-0 items-center gap-2">
-        {color && (
-          <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+        {color && icon && (
+          <IconTile color={color}>
+            <CategoryGlyph id={icon} />
+          </IconTile>
         )}
         <span className="truncate font-medium">{label}</span>
       </span>
@@ -341,6 +356,7 @@ function UnassignedSection() {
       <PlanSection
         id="unassigned"
         name="Unassigned"
+        Icon={CircleDashed}
         color={color}
         total={total * (period === "year" ? 12 : 1)}
       >
@@ -359,7 +375,7 @@ function UnassignedSection() {
           </div>
         </SortableContext>
         {items.length === 0 && (
-          <p className="px-9 py-3 text-sm text-muted-foreground">
+          <p className="px-(--gutter) py-3 text-sm text-muted-foreground">
             Drop here to take it out of a category
           </p>
         )}
@@ -391,6 +407,9 @@ function AddCategory({ offersAsset, offersDebt }: { offersAsset: boolean; offers
   const { state, addCategory } = useBudget();
   const { designLanguage } = useDesignLanguage();
   const [isAdding, setIsAdding] = useState(false);
+  const [typedName, setTypedName] = useState("");
+  // The colour it's about to get
+  const color = resolveCategoryColor(createCategory(state, "").colorToken, 0, designLanguage);
   const [addedId, setAddedId] = useState<string | null>(null);
 
   // Go straight on to filling in the category that was just made.
@@ -403,14 +422,22 @@ function AddCategory({ offersAsset, offersDebt }: { offersAsset: boolean; offers
 
   if (isAdding) {
     return (
-      <div className="flex min-h-16 items-center px-2.5">
+      <div className="flex min-h-16 items-center gap-2.5">
+        {/* Changes to suit the name while it's typed. */}
+        <IconTile color={color} className="size-8 rounded-lg [&_svg]:size-4">
+          <CategoryGlyph id={guessCategoryIcon(typedName)} />
+        </IconTile>
         <InlineField
           label="New category name"
           initialValue=""
           placeholder="Category name…"
           className="w-full max-w-64"
           onCommit={(name) => setAddedId(addCategory(name).id)}
-          onClose={() => setIsAdding(false)}
+          onType={setTypedName}
+          onClose={() => {
+            setIsAdding(false);
+            setTypedName("");
+          }}
         />
       </div>
     );
@@ -420,15 +447,14 @@ function AddCategory({ offersAsset, offersDebt }: { offersAsset: boolean; offers
     <div className="flex min-h-16 items-center sm:-ml-2.5 sm:gap-2">
       <AddButton
         Icon={Shapes}
-        // The colour it's about to get
-        color={resolveCategoryColor(createCategory(state, "").colorToken, 0, designLanguage)}
+        color={color}
         isStacked={offersAsset || offersDebt}
         onClick={() => setIsAdding(true)}
       >
         Add category
       </AddButton>
       {offersAsset && (
-        <AddButton Icon={PiggyBank} color="var(--positive)" isStacked onClick={() => openAsset()}>
+        <AddButton Icon={Gem} color="var(--positive)" isStacked onClick={() => openAsset()}>
           Add asset
         </AddButton>
       )}

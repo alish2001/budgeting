@@ -1,4 +1,5 @@
 import type { RegionCode } from "@/lib/canada-tax";
+import type { CategoryIconId } from "@/lib/category-icons";
 
 // ---------------------------------------------------------------------------
 // Shared primitives
@@ -90,6 +91,8 @@ export interface BudgetCategory {
   targetPercentage: number;
   /** Stable hex color. Derived from the design-language palette at creation. */
   colorToken: string;
+  /** Set only when chosen by hand; otherwise it follows the name. */
+  icon?: CategoryIconId;
   sortOrder: number;
   /** null / undefined = top-level; otherwise the parent category's id. */
   parentCategoryId?: BudgetCategoryId | null;
@@ -254,6 +257,9 @@ export interface SerializedCategoryV4 {
   targetPercentage: number;
   items: SerializedBudgetItem[];
   kind?: CategoryKind;
+  icon?: CategoryIconId;
+  /** Left out when it's the one its position gives it anyway. */
+  color?: string;
   children?: SerializedCategoryV4[];
 }
 
