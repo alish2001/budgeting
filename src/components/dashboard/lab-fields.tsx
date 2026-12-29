@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
+import { Slider } from "@/components/ui/slider";
 import { addMonths, monthsBetween } from "@/lib/lab";
 import { parseAmount } from "@/lib/money-input";
 import { cn, formatMoney } from "@/lib/utils";
@@ -206,5 +207,45 @@ export function MonthField({
         </select>
       </div>
     </Field>
+  );
+}
+
+/** A round number comfortably above the amount, so there's room to drag. */
+export function roomyMax(amount: number, atLeast: number): number {
+  const goal = Math.max(atLeast, amount * 2);
+  const magnitude = 10 ** Math.floor(Math.log10(goal));
+  return Math.ceil(goal / magnitude) * magnitude;
+}
+
+export function AmountSlider({
+  label,
+  value,
+  atLeast,
+  color,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  /** The shortest range to offer, for when there's no amount yet. */
+  atLeast: number;
+  color: string;
+  onChange: (value: number) => void;
+}) {
+  // Fixed while dragging, or the thumb would run away from the finger.
+  const [max, setMax] = useState(() => roomyMax(value, atLeast));
+  if (value > max) setMax(roomyMax(value, atLeast));
+  const step = 10 ** Math.max(0, Math.floor(Math.log10(max)) - 2) * 5;
+
+  return (
+    <Slider
+      className="-my-2"
+      value={[value]}
+      min={0}
+      max={max}
+      step={step}
+      onValueChange={([next]) => onChange(next)}
+      aria-label={label}
+      style={{ "--slider-color": color } as React.CSSProperties}
+    />
   );
 }

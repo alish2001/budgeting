@@ -131,7 +131,8 @@ export function Dashboard() {
         Skip to content
       </a>
       <TopBar
-        showSummary={!isHeroVisible}
+        // Lab keeps its own result in view
+        showSummary={!isHeroVisible && view !== "lab"}
         isRenaming={isRenaming}
         onRenamingChange={setIsRenaming}
         onOpen={setDialog}

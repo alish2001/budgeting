@@ -1,10 +1,25 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { AnimatePresence } from "framer-motion";
-import { Car, ChevronDown, House, Plus, Repeat, ShoppingBag, TrendingDown } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { AnimatePresence, motion, useInView } from "framer-motion";
+import { ChevronDown, Plus } from "lucide-react";
 import { EmptyView } from "@/components/dashboard/flow-view";
 import { NumberField } from "@/components/dashboard/lab-fields";
+import type { Box, LabFlowProps } from "@/components/dashboard/lab-flow";
+import { LabStart, TEMPLATES } from "@/components/dashboard/lab-start";
+import {
+  EASE_OUT,
+  getScenarioColor,
+  getScenarioIcon,
+  MonthBar,
+  OpportunityCost,
+  ScenarioIcon,
+  Sparkline,
+  Timeline,
+  Verdict,
+  type Lane,
+} from "@/components/dashboard/lab-visuals";
 import { Reveal } from "@/components/dashboard/ledger-row";
 import { Money } from "@/components/dashboard/money";
 import { ScenarioEditor } from "@/components/dashboard/scenario-editor";
@@ -19,6 +34,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useBudget } from "@/lib/budget-context";
 import { createId, getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
+import { useDesignLanguage } from "@/lib/design-language-context";
 import {
   addMonths,
   compareWithPayingUpfront,
@@ -35,6 +51,7 @@ import {
   DEFAULT_ANNUAL_INFLATION,
   DEFAULT_ANNUAL_RETURN,
   getMonthlyContribution,
+  getMonthlySpending,
   MAX_ANNUAL_RATE,
 } from "@/lib/projection";
 import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
@@ -42,14 +59,6 @@ import type { PurchaseScenario, Scenario, ScenarioLoan } from "@/types/budget";
 
 const HORIZONS = ["1", "3", "5", "10", "20", "30"] as const;
 type Horizon = (typeof HORIZONS)[number];
-
-const TEMPLATES: { id: ScenarioTemplate; title: string; example: string; Icon: typeof Car }[] = [
-  { id: "purchase", title: "Buy something", example: "A mattress, a laptop, a trip", Icon: ShoppingBag },
-  { id: "car", title: "Buy a car", example: "In full, or financed", Icon: Car },
-  { id: "home", title: "Buy a home", example: "Mortgage, upkeep, rent saved", Icon: House },
-  { id: "pay", title: "Change in pay", example: "A pay cut, a raise, a bonus", Icon: TrendingDown },
-  { id: "monthly", title: "New monthly cost", example: "A move, daycare, a membership", Icon: Repeat },
-];
 
 const NO_SCENARIOS: Scenario[] = [];
 
@@ -75,23 +84,51 @@ function signed(amount: number, format = formatWholeMoney): string {
 /** The scenario being edited, and how to put it back. */
 interface Editing {
   id: string;
-  /** Null for a new one. */
-  original: Scenario | null;
+  original: Scenario;
   /** One editing session undoes as one step. */
   coalesceKey: string;
+}
+
+type PendingFlow = Pick<LabFlowProps, "template" | "origin" | "color" | "initial">;
+
+/** Scrolls so a new row can be seen, with as much of the result above it as fits. */
+function bringIntoView(id: string): Box | null {
+  const row = document.querySelector<HTMLElement>(`[data-scenario-card="${id}"]`);
+  if (!row) return null;
+  window.scrollTo({ top: 0, behavior: "instant" });
+  // Leaves room for the bar at the bottom of a phone. The row may still be opening.
+  const height = 76;
+  const overlap = row.getBoundingClientRect().top + height + 104 - window.innerHeight;
+  if (overlap > 0) window.scrollTo({ top: overlap, behavior: "instant" });
+  const { top, left, right } = row.getBoundingClientRect();
+  return { top, left, right, bottom: top + height };
 }
 
 /** Try a decision on the current plan before making it. */
 export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
   const { state, saveScenario, removeScenario, updateSettings } = useBudget();
+  const { designLanguage } = useDesignLanguage();
+  const resultRef = useRef<HTMLDivElement>(null);
+  const isResultVisible = useInView(resultRef, { margin: "-120px 0px 0px 0px", initial: true });
+  // The first frame shows the current plan, so the what-if can bend away from it.
+  const [hasOpened, setHasOpened] = useState(false);
   const [horizon, setHorizon] = useState<Horizon>("10");
   const [scrubbed, setScrubbed] = useState<number | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
-  // A new scenario without an amount yet has nothing worth saving.
-  const [unsaved, setUnsaved] = useState<Scenario | null>(null);
+  const [flow, setFlow] = useState<PendingFlow | null>(null);
+  // Fetched once Lab is open, so it's ready by the first tap.
+  const [Flow, setFlowComponent] = useState<React.ComponentType<LabFlowProps> | null>(null);
+  useEffect(() => {
+    let isCurrent = true;
+    void import("@/components/dashboard/lab-flow").then(({ LabFlow }) => {
+      if (isCurrent) setFlowComponent(() => LabFlow);
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, []);
 
   const saved = state.scenarios ?? NO_SCENARIOS;
-  const rows = unsaved ? [...saved, unsaved] : saved;
   const thisMonth = toMonthKey(new Date());
   const months = Number(horizon) * 12;
   const start = state.settings.currentNetWorth ?? 0;
@@ -109,32 +146,61 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
     [assumptions, saved],
   );
 
+  const hasRows = saved.length > 0;
+  const isReady = hasRows && flow === null;
+  useEffect(() => {
+    const timer = window.setTimeout(() => setHasOpened(isReady), isReady ? 120 : 0);
+    return () => window.clearTimeout(timer);
+  }, [isReady]);
+
   if (!hasPlanData(state)) {
     return <EmptyView text="Add some income and spending, then try decisions on them here." />;
   }
 
-  const add = (template: ScenarioTemplate) => {
-    const rent = state.budgetItems.find(
+  const income = getTotalIncome(state);
+  const rent =
+    state.budgetItems.find(
       (item) => /\b(rent|mortgage)\b/i.test(item.label) && !isSavingsCategory(state, item.categoryId),
-    );
-    const scenario = createScenario(template, {
-      id: createId(),
-      startMonth: addMonths(thisMonth, 1),
-      income: getTotalIncome(state),
-      rent: rent?.amount ?? 0,
+    )?.amount ?? 0;
+
+  const add = (template: ScenarioTemplate, origin: Box) => {
+    setEditing(null);
+    setFlow({
+      template,
+      origin,
+      color: getScenarioColor(saved.length, designLanguage),
+      initial: createScenario(template, {
+        id: createId(),
+        startMonth: addMonths(thisMonth, 1),
+        income,
+        rent,
+      }),
     });
-    const coalesceKey = `scenario:${scenario.id}`;
-    setEditing({ id: scenario.id, original: null, coalesceKey });
-    if (hasAmount(scenario)) {
-      setUnsaved(null);
-      saveScenario(scenario, coalesceKey);
-    } else {
-      setUnsaved(scenario);
-    }
   };
 
+  const focusRow = (id: string | undefined) => {
+    const target =
+      document.querySelector<HTMLElement>(`[data-scenario-id="${id}"]`) ??
+      document.querySelector<HTMLElement>("[data-lab-add], [data-lab-start]");
+    target?.focus({ preventScroll: true });
+  };
+
+  const flowDialog = flow && Flow && (
+    <Flow
+      {...flow}
+      assumptions={assumptions}
+      income={income}
+      leftNow={contribution.unplanned}
+      onSave={(scenario) => {
+        flushSync(() => saveScenario(scenario));
+        return bringIntoView(scenario.id);
+      }}
+      onClosed={() => setFlow(null)}
+      onReturnFocus={() => focusRow(flow.initial.id)}
+    />
+  );
+
   const open = (scenario: Scenario) => {
-    setUnsaved(null);
     setEditing({
       id: scenario.id,
       original: scenario,
@@ -143,75 +209,60 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
   };
 
   const change = (scenario: Scenario) => {
-    if (hasAmount(scenario)) {
-      setUnsaved(null);
-      saveScenario(scenario, editing?.coalesceKey);
-    } else if (unsaved?.id === scenario.id) {
-      setUnsaved(scenario);
-    }
+    // Nothing to work out while the amount is being retyped.
+    if (hasAmount(scenario)) saveScenario(scenario, editing?.coalesceKey);
   };
 
   const close = () => {
     const id = editing?.id;
     setEditing(null);
-    setUnsaved(null);
-    window.setTimeout(() => {
-      const target =
-        document.querySelector<HTMLElement>(`[data-scenario-id="${id}"]`) ??
-        document.querySelector<HTMLElement>("[data-lab-add]");
-      target?.focus();
-    }, 0);
+    window.setTimeout(() => focusRow(id), 0);
   };
 
   const remove = (id: string) => {
-    if (saved.some((scenario) => scenario.id === id)) removeScenario(id);
+    removeScenario(id);
     close();
   };
 
   const cancel = () => {
     if (!editing) return;
     const current = saved.find((scenario) => scenario.id === editing.id);
-    if (!editing.original) return remove(editing.id);
     if (current !== editing.original) saveScenario(editing.original, editing.coalesceKey);
     close();
   };
 
-  if (rows.length === 0) {
+  if (!hasRows) {
     return (
-      <div ref={heroRef}>
-        <h2 className="display-number text-[clamp(2.5rem,10vw,5rem)] font-semibold">What if…</h2>
-        <p className="mt-3 max-w-prose text-muted-foreground">
-          Try a decision on your plan before you make it. See what it does to your month, and what it
-          costs you down the road.
-        </p>
-        <ul className="mt-8 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {TEMPLATES.map(({ id, title, example, Icon }) => (
-            <li key={id}>
-              <button
-                type="button"
-                onClick={() => add(id)}
-                className="flex w-full items-center gap-4 rounded-2xl border border-border bg-card p-4 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span className="min-w-0">
-                  <span className="block text-sm font-medium">{title}</span>
-                  <span className="block truncate text-xs text-muted-foreground">{example}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
+      // The flow sits in the same place in both, so it survives the first save
+      <>
+        {flowDialog}
+        <div key="start" ref={heroRef}>
+          <LabStart assumptions={assumptions} income={income} rent={rent} onPick={add} />
+        </div>
+      </>
     );
   }
 
   const active = saved.filter((scenario) => !scenario.isOff);
-  const { values, baseline } = result;
+  const { baseline } = result;
+  const values = hasOpened ? result.values : baseline;
   const index = Math.min(scrubbed ?? months, months);
   const difference = values[index] - baseline[index];
-  const isAhead = Math.round(difference) >= 0;
   const leftNow = contribution.unplanned;
-  const leftThen = leftNow + result.monthlyChange;
+  const leftThen = leftNow + (hasOpened ? result.monthlyChange : 0);
+  const colorOf = (id: string) =>
+    getScenarioColor(
+      saved.findIndex((scenario) => scenario.id === id),
+      designLanguage,
+    );
+  const shares = active
+    .filter(({ id }) => result.monthlyShares[id])
+    .map((scenario) => ({
+      id: scenario.id,
+      name: nameOf(scenario),
+      color: colorOf(scenario.id),
+      amount: hasOpened ? result.monthlyShares[scenario.id] : 0,
+    }));
   const loans = active.filter(
     (scenario): scenario is PurchaseScenario & { loan: ScenarioLoan } =>
       scenario.kind !== "cash" && scenario.loan !== undefined,
@@ -219,206 +270,278 @@ export function LabView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
 
   return (
     <>
-      <div ref={heroRef}>
-        <p className="text-sm text-muted-foreground">
-          By {monthName(addMonths(thisMonth, index))} you’d be
-        </p>
-        <p className="mt-3 flex flex-wrap items-baseline gap-x-3">
-          <Money
-            whole
-            value={Math.abs(difference)}
-            className="display-number block text-[clamp(3rem,13vw,6.5rem)] font-semibold"
+      {flowDialog}
+      <StickyResult isShown={!isResultVisible} difference={values[months] - baseline[months]} leftThen={leftThen} values={values} baseline={baseline} />
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:gap-12">
+        {/* On a wide screen the result stays put while you work through the options. */}
+        <div className="min-w-0 lg:[@media(min-height:47rem)]:sticky lg:[@media(min-height:47rem)]:top-20 lg:self-start">
+          <div ref={heroRef}>
+            <div ref={resultRef}>
+              <p className="text-sm text-muted-foreground">
+                By {monthName(addMonths(thisMonth, index))} you’d be
+              </p>
+              <p className="mt-3 flex flex-wrap items-baseline gap-x-3">
+                <Money
+                  whole
+                  value={Math.abs(difference)}
+                  className="display-number block text-[clamp(3rem,13vw,6.5rem)] font-semibold"
+                />
+                <Verdict difference={difference} className="text-xl sm:text-3xl" />
+              </p>
+              <p className="mt-3 min-h-5 text-sm tabular-nums text-muted-foreground">
+                {active.length === 0 ? (
+                  "Nothing is switched on, so this is your current plan."
+                ) : (
+                  <>
+                    <span className="font-medium text-foreground">{formatWholeMoney(values[index])}</span>{" "}
+                    instead of {formatWholeMoney(baseline[index])} on your current plan
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+
+          <ValueChart
+            className="mt-6 h-44 sm:h-60"
+            label="Net worth with these changes"
+            values={values}
+            baseline={baseline}
+            baselineLabel="Current plan"
+            showsGap
+            color="var(--foreground)"
+            onScrub={setScrubbed}
+            describe={(month) =>
+              `${monthName(addMonths(thisMonth, month))}: ${formatWholeMoney(values[month])}, or ${formatWholeMoney(baseline[month])} on your current plan`
+            }
           />
-          <span
-            className={cn(
-              "text-xl font-medium sm:text-3xl",
-              Math.round(difference) === 0
-                ? "text-muted-foreground"
-                : isAhead
-                  ? "text-positive"
-                  : "text-negative",
-            )}
-          >
-            {isAhead ? "ahead" : "behind"}
-          </span>
-        </p>
-        <p className="mt-3 min-h-5 text-sm tabular-nums text-muted-foreground">
-          {active.length === 0 ? (
-            "Nothing is switched on, so this is your current plan."
-          ) : (
-            <>
-              <span className="font-medium text-foreground">{formatWholeMoney(values[index])}</span>{" "}
-              instead of {formatWholeMoney(baseline[index])} on your current plan
-            </>
-          )}
-        </p>
-      </div>
-
-      <ValueChart
-        className="mt-6 h-44 sm:h-72"
-        values={values}
-        baseline={baseline}
-        baselineLabel="Current plan"
-        color={values[months] >= start ? "var(--positive)" : "var(--negative)"}
-        onScrub={setScrubbed}
-        describe={(month) =>
-          `${monthName(addMonths(thisMonth, month))}: ${formatWholeMoney(values[month])}, or ${formatWholeMoney(baseline[month])} on your current plan`
-        }
-      />
-      <div className="mt-2 flex justify-between text-xs text-muted-foreground">
-        <span>Today</span>
-        <span>{monthName(addMonths(thisMonth, months))}</span>
-      </div>
-      <div className="mt-4">
-        <Segmented
-          label="How far ahead"
-          value={horizon}
-          onChange={setHorizon}
-          className="w-full sm:w-auto [&>button]:px-2 sm:[&>button]:px-4"
-          options={HORIZONS.map((years) => ({ value: years, label: `${years}Y` }))}
-        />
-      </div>
-
-      <div className="mt-10 grid grid-cols-[minmax(0,1fr)] gap-px overflow-hidden rounded-2xl border border-border bg-border lg:grid-cols-[repeat(2,minmax(0,1fr))]">
-        <section className="bg-card p-4 sm:p-6">
-          <h2 className="text-base font-semibold">What if…</h2>
-          <div className="mt-3">
-            <AnimatePresence initial={false}>
-              {rows.map((scenario) => (
-                <Reveal key={scenario.id}>
-                  <AnimatePresence initial={false}>
-                    {editing?.id === scenario.id ? (
-                      <Reveal key={editing.coalesceKey}>
-                        <ScenarioEditor
-                          scenario={scenario}
-                          isNew={editing.original === null}
-                          thisMonth={thisMonth}
-                          onChange={change}
-                          onDone={close}
-                          onCancel={cancel}
-                          onRemove={() => remove(scenario.id)}
-                        />
-                      </Reveal>
-                    ) : (
-                      <Reveal key="summary">
-                        <ScenarioRow
-                          scenario={scenario}
-                          thisMonth={thisMonth}
-                          impact={impactOf(scenario, assumptions)}
-                          onOpen={() => open(scenario)}
-                          onToggle={(isOn) => saveScenario({ ...scenario, isOff: !isOn })}
-                        />
-                      </Reveal>
-                    )}
-                  </AnimatePresence>
-                </Reveal>
-              ))}
-            </AnimatePresence>
+          <Timeline lanes={active.map((scenario) => ({ ...toLane(scenario, thisMonth, months), color: colorOf(scenario.id) }))} months={months} />
+          <div className="mt-1 flex justify-between text-xs text-muted-foreground">
+            <span>Today</span>
+            <span>{monthName(addMonths(thisMonth, months))}</span>
           </div>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                data-lab-add=""
-                className="mt-1 -ml-1 text-muted-foreground hover:text-foreground pointer-coarse:h-11"
-              >
-                <Plus /> Try something else
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
-              {TEMPLATES.map(({ id, title, Icon }) => (
-                <DropdownMenuItem key={id} onSelect={() => add(id)}>
-                  <Icon className="size-4" /> {title}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </section>
+          <Segmented
+            label="How far ahead"
+            value={horizon}
+            onChange={setHorizon}
+            className="mt-4 w-full sm:w-auto [&>button]:px-2 sm:[&>button]:px-4"
+            options={HORIZONS.map((years) => ({ value: years, label: `${years}Y` }))}
+          />
+        </div>
 
-        <section className="bg-card p-4 sm:p-6">
-          <h2 className="text-base font-semibold">What it comes to</h2>
-          <dl className="mt-3 divide-y divide-border text-sm">
-            <Figure
-              label="Left over each month"
-              detail={
-                leftThen < 0
-                  ? "More than you bring in. Something else would have to give."
-                  : result.monthlyChange < 0
-                    ? "At its tightest"
-                    : undefined
-              }
-            >
-              <span className="font-normal text-muted-foreground">
-                {formatWholeMoney(leftNow)} <span aria-hidden="true">→</span>
-                <span className="sr-only">becomes</span>{" "}
-              </span>
-              <span className={cn(leftThen < 0 && "text-negative")}>{formatWholeMoney(leftThen)}</span>
-            </Figure>
-            {result.upfront > 0 && (
-              <Figure
-                label="Paid up front"
-                detail={
-                  result.shortfall
-                    ? `${formatWholeMoney(result.shortfall.amount)} more than you’d have by ${monthName(addMonths(thisMonth, result.shortfall.month))}`
-                    : undefined
-                }
-                isWarning={result.shortfall !== null}
-              >
-                {formatWholeMoney(result.upfront)}
-              </Figure>
-            )}
-            {loans.length > 0 && (
-              <>
-                <Figure label={loans.length > 1 ? "Loan payments" : "Loan payment"}>
-                  {formatWholeMoney(result.loanPayments)}/mo
-                </Figure>
-                <Figure label="Interest in total">{formatWholeMoney(result.interest)}</Figure>
-              </>
-            )}
-            {result.opportunityCost > 0.5 && (
-              <Figure
-                label="Opportunity cost"
-                detail={`Growth after inflation you’d miss over ${yearsLabel(horizon)} by not investing the money at ${annualReturn}%`}
-              >
-                {formatWholeMoney(result.opportunityCost)}
-              </Figure>
-            )}
-          </dl>
-          {loans.map((scenario) => (
-            <LoanDetails
-              key={scenario.id}
-              scenario={scenario}
-              ahead={
-                scenario.kind === "purchase"
-                  ? compareWithPayingUpfront(scenario, assumptions)
-                  : null
-              }
-              horizon={horizon}
+        <div className="min-w-0 space-y-4">
+          <section>
+            <h2 className="text-base font-semibold">What if…</h2>
+            <div className="mt-1">
+              <AnimatePresence initial={false}>
+                {saved.map((scenario) => (
+                  <Reveal key={scenario.id}>
+                    <div
+                      data-scenario-card={scenario.id}
+                      className="mt-2 overflow-hidden rounded-2xl border border-border bg-card transition-[border-color] duration-200"
+                      style={{
+                        backgroundImage: `radial-gradient(28rem 9rem at 0% 0%, color-mix(in oklab, ${colorOf(scenario.id)} ${scenario.isOff ? 0 : 11}%, transparent), transparent)`,
+                      }}
+                    >
+                    <AnimatePresence initial={false}>
+                      {editing?.id === scenario.id ? (
+                        <Reveal key={editing.coalesceKey}>
+                          <ScenarioEditor
+                            scenario={scenario}
+                            color={colorOf(scenario.id)}
+                            thisMonth={thisMonth}
+                            onChange={change}
+                            onDone={close}
+                            onCancel={cancel}
+                            onRemove={() => remove(scenario.id)}
+                          />
+                        </Reveal>
+                      ) : (
+                        <Reveal key="summary">
+                          <ScenarioRow
+                            scenario={scenario}
+                            color={colorOf(scenario.id)}
+                            thisMonth={thisMonth}
+                            impact={impactOf(scenario, assumptions)}
+                            onOpen={() => open(scenario)}
+                            onToggle={(isOn) => saveScenario({ ...scenario, isOff: !isOn })}
+                          />
+                        </Reveal>
+                      )}
+                    </AnimatePresence>
+                    </div>
+                  </Reveal>
+                ))}
+              </AnimatePresence>
+            </div>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  data-lab-add=""
+                  className="mt-2 -ml-1 text-muted-foreground hover:text-foreground pointer-coarse:h-11"
+                >
+                  <Plus /> Try something else
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
+                {TEMPLATES.map(({ id, title, Icon }) => (
+                  <DropdownMenuItem key={id} onSelect={() => {
+                      const button = document.querySelector("[data-lab-add]");
+                      if (button) add(id, button.getBoundingClientRect());
+                    }}>
+                    <Icon className="size-4" /> {title}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </section>
+
+          <section className="rounded-2xl border border-border bg-card p-4 text-sm sm:p-5">
+            <MonthBar
+              income={income}
+              spending={getMonthlySpending(state)}
+              saving={contribution.saved}
+              leftNow={leftNow}
+              leftThen={leftThen}
+              shares={shares}
             />
-          ))}
-          <div className="mt-4 grid grid-cols-2 gap-2 border-t border-border pt-4">
-            <NumberField
-              label="Net worth today"
-              value={start}
-              allowNegative
-              onChange={(currentNetWorth) => updateSettings({ currentNetWorth }, "lab:net-worth")}
-            />
-            <NumberField
-              label="Yearly return"
-              unit="percent"
-              value={annualReturn}
-              onChange={(next) => updateSettings({ annualReturn: Math.min(next, MAX_ANNUAL_RATE) }, "lab:return")}
-            />
-          </div>
-        </section>
+            <div className="mt-4 divide-y divide-border border-t border-border">
+              {result.opportunityCost > 0.5 && result.spent > 0 && (
+                <OpportunityCost
+                  spent={result.spent}
+                  missed={result.opportunityCost}
+                  annualReturn={annualReturn}
+                  years={yearsLabel(horizon)}
+                />
+              )}
+              {(result.upfront > 0 || loans.length > 0) && (
+                <dl className="divide-y divide-border">
+                  {result.upfront > 0 && (
+                    <Figure
+                      label="Paid up front"
+                      detail={
+                        result.shortfall
+                          ? `${formatWholeMoney(result.shortfall.amount)} more than you’d have by ${monthName(addMonths(thisMonth, result.shortfall.month))}`
+                          : undefined
+                      }
+                      isWarning={result.shortfall !== null}
+                    >
+                      <Money whole value={result.upfront} />
+                    </Figure>
+                  )}
+                  {loans.length > 0 && (
+                    <>
+                      <Figure label={loans.length > 1 ? "Loan payments" : "Loan payment"}>
+                        <Money whole value={result.loanPayments} />
+                        /mo
+                      </Figure>
+                      <Figure label="Interest in total">
+                        <Money whole value={result.interest} />
+                      </Figure>
+                    </>
+                  )}
+                </dl>
+              )}
+              {loans.map((scenario) => (
+                <LoanDetails
+                  key={scenario.id}
+                  scenario={scenario}
+                  ahead={
+                    scenario.kind === "purchase"
+                      ? compareWithPayingUpfront(scenario, assumptions)
+                      : null
+                  }
+                  horizon={horizon}
+                />
+              ))}
+              <div className="grid grid-cols-2 gap-2 pt-4">
+                <NumberField
+                  label="Net worth today"
+                  value={start}
+                  allowNegative
+                  onChange={(currentNetWorth) => updateSettings({ currentNetWorth }, "lab:net-worth")}
+                />
+                <NumberField
+                  label="Yearly return"
+                  unit="percent"
+                  value={annualReturn}
+                  onChange={(next) =>
+                    updateSettings({ annualReturn: Math.min(next, MAX_ANNUAL_RATE) }, "lab:return")
+                  }
+                />
+              </div>
+            </div>
+          </section>
+        </div>
       </div>
-      <p className="mt-4 text-xs text-muted-foreground">
+      <p className="mt-6 text-xs text-muted-foreground">
         An estimate, not advice. Your plan itself doesn’t change. Amounts are in today’s dollars,
         with steady returns, {annualInflation}% inflation a year and no tax. Loan payments stay
         fixed, so inflation makes them lighter over time.
       </p>
     </>
   );
+}
+
+/** On a phone, the answer follows you down to the sliders that change it. */
+function StickyResult({
+  isShown,
+  difference,
+  leftThen,
+  values,
+  baseline,
+}: {
+  isShown: boolean;
+  difference: number;
+  leftThen: number;
+  values: number[];
+  baseline: number[];
+}) {
+  return (
+    <AnimatePresence>
+      {isShown && (
+        <motion.div
+          aria-hidden="true"
+          initial={{ y: -20, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          exit={{ y: -20, opacity: 0 }}
+          transition={{ duration: 0.2, ease: EASE_OUT }}
+          className="fixed inset-x-0 top-[calc(3.5rem+env(safe-area-inset-top))] z-30 border-b border-border bg-background/90 backdrop-blur-xl lg:hidden"
+        >
+          <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4 sm:px-6">
+            <Sparkline values={values} baseline={baseline} className="h-9 w-16 shrink-0 overflow-visible" />
+            <p className="flex min-w-0 flex-1 items-baseline gap-1.5">
+              <Money whole value={Math.abs(difference)} className="text-lg font-semibold tracking-tight tabular-nums" />
+              <Verdict difference={difference} className="text-xs" />
+            </p>
+            <p className="flex shrink-0 items-baseline gap-1.5">
+              <Money
+                whole
+                value={Math.abs(leftThen)}
+                className={cn("text-lg font-semibold tracking-tight tabular-nums", leftThen < 0 && "text-negative")}
+              />
+              <span className="text-xs text-muted-foreground">{leftThen < 0 ? "short/mo" : "left/mo"}</span>
+            </p>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+/** Where a scenario sits on the timeline, and what it says there. */
+function toLane(scenario: Scenario, thisMonth: string, months: number): Omit<Lane, "color"> {
+  const from = getStart(scenario, thisMonth);
+  const on = (month: number) => monthName(addMonths(thisMonth, month), "short");
+  const base = { id: scenario.id, name: nameOf(scenario), from };
+  if (scenario.kind === "cash") {
+    return scenario.repeats === "monthly"
+      ? { ...base, to: months, detail: `from ${on(from)}` }
+      : { ...base, to: from, detail: `in ${on(from)}` };
+  }
+  if (!scenario.loan) return { ...base, to: from, detail: `in ${on(from)}` };
+  const to = from + scenario.loan.months;
+  return { ...base, to, detail: `paid off ${on(to)}` };
 }
 
 /** What one scenario does by itself, whether or not it is switched on. */
@@ -445,12 +568,14 @@ function describe(scenario: Scenario, thisMonth: string): string {
 
 function ScenarioRow({
   scenario,
+  color,
   thisMonth,
   impact,
   onOpen,
   onToggle,
 }: {
   scenario: Scenario;
+  color: string;
   thisMonth: string;
   impact: number;
   onOpen: () => void;
@@ -459,32 +584,42 @@ function ScenarioRow({
   const name = nameOf(scenario);
   const details = describe(scenario, thisMonth);
   return (
-    <div className="flex items-center">
-      <label className="-ml-2.5 flex size-10 shrink-0 cursor-pointer items-center justify-center pointer-coarse:size-11">
-        <input
-          type="checkbox"
-          checked={!scenario.isOff}
-          onChange={(event) => onToggle(event.target.checked)}
-          aria-label={`Include ${name}`}
-          className="size-5 accent-foreground"
-        />
-      </label>
+    <div className="flex items-center pr-1.5">
       <button
         type="button"
         data-scenario-id={scenario.id}
         onClick={onOpen}
         aria-label={`Edit ${name}: ${details}`}
-        className={cn(
-          "flex min-h-14 min-w-0 flex-1 items-center justify-between gap-4 rounded-lg px-2.5 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          scenario.isOff && "text-muted-foreground",
-        )}
+        className="flex min-h-[4.5rem] min-w-0 flex-1 items-center gap-3 rounded-2xl px-3 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <span className="min-w-0">
-          <span className="block truncate font-medium">{name}</span>
-          <span className="block truncate text-xs tabular-nums text-muted-foreground">{details}</span>
+        <span
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-3 transition-opacity duration-200",
+            scenario.isOff && "opacity-50",
+          )}
+        >
+          <ScenarioIcon Icon={getScenarioIcon(scenario)} color={color} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium">{name}</span>
+            <span className="block truncate text-xs tabular-nums text-muted-foreground">{details}</span>
+          </span>
+          <span className="shrink-0 font-medium tabular-nums">{signed(impact)}</span>
         </span>
-        <span className="shrink-0 font-medium tabular-nums">{signed(impact)}</span>
       </button>
+      <label className="relative flex h-11 shrink-0 cursor-pointer items-center px-2">
+        <input
+          type="checkbox"
+          checked={!scenario.isOff}
+          onChange={(event) => onToggle(event.target.checked)}
+          aria-label={`Include ${name}`}
+          className="peer absolute inset-0 z-10 size-full cursor-pointer opacity-0"
+        />
+        <span
+          aria-hidden="true"
+          className="relative h-6 w-10 rounded-full bg-[var(--track)] transition-colors duration-200 after:absolute after:left-0.5 after:top-0.5 after:size-5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform after:duration-200 after:ease-out peer-checked:bg-[var(--switch)] peer-checked:after:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-card"
+          style={{ "--switch": color } as React.CSSProperties}
+        />
+      </label>
     </div>
   );
 }
@@ -526,7 +661,7 @@ function LoanDetails({
   const name = nameOf(scenario);
   const years = getAmortization(scenario, scenario.loan);
   return (
-    <div className="border-t border-border py-3 text-sm">
+    <div className="py-3">
       {ahead !== null && (
         <p className="mb-1 text-muted-foreground">
           Financing {name} leaves you{" "}

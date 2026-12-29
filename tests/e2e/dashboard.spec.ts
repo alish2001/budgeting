@@ -182,7 +182,7 @@ test.describe("phone", () => {
 
     for (const view of ["Flow", "Future", "Lab", "Plan"]) {
       await page.getByRole("navigation").getByRole("radio", { name: view }).tap();
-      if (view === "Lab") await expect(page.getByRole("heading", { name: "What if…" })).toBeVisible();
+      if (view === "Lab") await expect(page.getByRole("heading", { name: /what if/i })).toBeVisible();
       else await expect(headline(page)).toBeVisible();
       const overflow = await page.evaluate(
         // Not innerWidth: phones zoom out to fit content that overflows

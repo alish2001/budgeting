@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { AnimatePresence, useReducedMotion } from "framer-motion";
+import { AnimatePresence } from "framer-motion";
 import { ChevronDown, Trash2 } from "lucide-react";
-import { MonthField, NumberField, SelectField, TextField } from "@/components/dashboard/lab-fields";
+import { AmountSlider, MonthField, NumberField, SelectField, TextField } from "@/components/dashboard/lab-fields";
 import { Reveal } from "@/components/dashboard/ledger-row";
 import { Segmented } from "@/components/dashboard/segmented";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,7 @@ import type { CashScenario, PurchaseScenario, Scenario, ScenarioLoan } from "@/t
 
 interface ScenarioEditorProps {
   scenario: Scenario;
-  isNew: boolean;
+  color: string;
   thisMonth: string;
   onChange: (scenario: Scenario) => void;
   onDone: () => void;
@@ -26,7 +26,7 @@ interface ScenarioEditorProps {
 /** Every edit counts straight away, so the figures above follow along. */
 export function ScenarioEditor({
   scenario,
-  isNew,
+  color,
   thisMonth,
   onChange,
   onDone,
@@ -34,15 +34,11 @@ export function ScenarioEditor({
   onRemove,
 }: ScenarioEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const reduceMotion = useReducedMotion();
   const name = scenario.label || "this";
 
   useEffect(() => {
-    const container = containerRef.current;
-    container?.querySelector("input")?.focus({ preventScroll: true });
-    // An opened row is already in view. A new one can start below the fold.
-    if (isNew) container?.scrollIntoView({ block: "start", behavior: reduceMotion ? "auto" : "smooth" });
-  }, [isNew, reduceMotion]);
+    containerRef.current?.querySelector("input")?.focus({ preventScroll: true });
+  }, []);
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === "Escape") {
@@ -60,12 +56,12 @@ export function ScenarioEditor({
       role="group"
       aria-label={`Edit ${name}`}
       onKeyDown={handleKeyDown}
-      className="my-1 scroll-mt-28 space-y-3 rounded-xl border border-border bg-muted/50 p-3"
+      className="space-y-3 p-3"
     >
       {scenario.kind === "cash" ? (
-        <CashFields scenario={scenario} thisMonth={thisMonth} onChange={onChange} />
+        <CashFields scenario={scenario} color={color} thisMonth={thisMonth} onChange={onChange} />
       ) : (
-        <PurchaseFields scenario={scenario} thisMonth={thisMonth} onChange={onChange} />
+        <PurchaseFields scenario={scenario} color={color} thisMonth={thisMonth} onChange={onChange} />
       )}
       <div className="flex items-center justify-end gap-1">
         <Button
@@ -90,10 +86,12 @@ const PAIR = "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-2 gap-y-3";
 
 function CashFields({
   scenario,
+  color,
   thisMonth,
   onChange,
 }: {
   scenario: CashScenario;
+  color: string;
   thisMonth: string;
   onChange: (scenario: Scenario) => void;
 }) {
@@ -118,6 +116,13 @@ function CashFields({
           onChange={(next) => onChange({ ...scenario, amount: isOut ? -next : next })}
         />
       </div>
+      <AmountSlider
+        label={`${scenario.label || "Amount"} slider`}
+        value={size}
+        atLeast={1_000}
+        color={color}
+        onChange={(next) => onChange({ ...scenario, amount: isOut ? -next : next })}
+      />
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:gap-2">
         <Segmented
           label="Direction"
@@ -157,7 +162,7 @@ function CashFields({
 const LOAN_MONTHS = [3, 6, 12, 24, 36, 48, 60, 72, 84, 96];
 const MORTGAGE_MONTHS = [120, 180, 240, 300, 360];
 
-function lengthOptions(isHome: boolean, current: number) {
+export function lengthOptions(isHome: boolean, current: number) {
   const months = new Set(isHome ? MORTGAGE_MONTHS : LOAN_MONTHS).add(current);
   return [...months]
     .sort((a, b) => a - b)
@@ -169,10 +174,12 @@ function lengthOptions(isHome: boolean, current: number) {
 
 function PurchaseFields({
   scenario,
+  color,
   thisMonth,
   onChange,
 }: {
   scenario: PurchaseScenario;
+  color: string;
   thisMonth: string;
   onChange: (scenario: Scenario) => void;
 }) {
@@ -198,6 +205,13 @@ function PurchaseFields({
         />
         <NumberField label="Price" value={price} placeholder="$0" onChange={(next) => set({ price: next })} />
       </div>
+      <AmountSlider
+        label="Price slider"
+        value={price}
+        atLeast={isHome ? 1_000_000 : 5_000}
+        color={color}
+        onChange={(next) => set({ price: next })}
+      />
 
       {!isHome && (
         <Segmented
@@ -230,7 +244,8 @@ function PurchaseFields({
                 max={Math.max(price, 1)}
                 step={price >= 100_000 ? 5_000 : price >= 10_000 ? 500 : price >= 1_000 ? 50 : 5}
                 onValueChange={([downPayment]) => setLoan({ downPayment })}
-                aria-label="Down payment"
+                aria-label="Down payment slider"
+                style={{ "--slider-color": color } as React.CSSProperties}
               />
               <NumberField
                 label="Interest rate"

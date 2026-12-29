@@ -141,17 +141,40 @@ for (const { name, options } of [
       await page.goto("/?view=lab");
       await page.getByRole("button", { name: "Try a sample plan" }).click();
       await page.waitForTimeout(400);
-      if (name === "lab-desktop") {
-        await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "lab-start.png"), clip: { x: 0, y: 0, width: 1280, height: 620 } });
-      }
+      const flow = page.getByRole("dialog");
+      const next = async (label = "Next", shot?: string) => {
+        if (shot) {
+          await page.waitForTimeout(1300);
+          await page.screenshot({ path: path.join(SCREENSHOTS_DIR, `${name}-${shot}.png`) });
+        }
+        await flow.getByRole("button", { name: label, exact: true }).click();
+      };
+      const tall = page.viewportSize()!;
+      await page.setViewportSize({ width: tall.width, height: 844 });
+      await page.waitForTimeout(1800);
+      await page.screenshot({ path: path.join(SCREENSHOTS_DIR, `${name}-start.png`) });
       await page.getByRole("button", { name: /buy a car/i }).click();
-      await page.getByLabel("Net worth today").fill("42000");
-      await page.getByRole("button", { name: "Done" }).click();
+      await next();
+      await flow.getByRole("button", { name: /finance it/i }).click();
+      await next("Next", "loan");
+      await next("See what happens");
+      await next("Save to Lab");
+      await expect(flow).toHaveCount(0);
       await page.getByRole("button", { name: "Try something else" }).click();
       await page.getByRole("menuitem", { name: "Buy something" }).click();
-      await page.getByLabel("Name").fill("Eight Sleep");
-      await page.getByLabel("Price").fill("4500");
-      await page.getByRole("radio", { name: "Finance it" }).click();
+      await flow.getByLabel("Name").pressSequentially("Eight Sleep");
+      await next("Next", "name");
+      await flow.getByLabel("Amount").pressSequentially("4500");
+      await next("Next", "amount");
+      await page.waitForTimeout(700);
+      await page.screenshot({ path: path.join(SCREENSHOTS_DIR, `${name}-pay.png`) });
+      await flow.getByRole("button", { name: /finance it/i }).click();
+      await next();
+      await next("See what happens", "when");
+      await next("Save to Lab", "result");
+      await expect(flow).toHaveCount(0);
+      await page.setViewportSize(tall);
+      await page.getByLabel("Net worth today").fill("42000");
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       await expect(page.getByRole("status").filter({ hasText: "Opened the sample" })).toHaveCount(0, { timeout: 10000 });
       await page.waitForTimeout(600);

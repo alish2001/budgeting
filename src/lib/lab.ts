@@ -187,12 +187,16 @@ export interface Simulation {
   values: number[];
   /** What a normal month gains or loses: the tightest one, if any get tighter. */
   monthlyChange: number;
+  /** That month's gain or loss, by scenario id. */
+  monthlyShares: Record<string, number>;
   /** One-off payments, added up. */
   upfront: number;
   loanPayments: number;
   interest: number;
   /** Growth, after inflation, missed by spending the money instead of investing it. */
   opportunityCost: number;
+  /** What goes out over the whole projection, less anything that comes in. */
+  spent: number;
   /** The first month that spends money you wouldn't have. */
   shortfall: { month: number; amount: number } | null;
 }
@@ -231,7 +235,11 @@ export function simulate(input: SimulationInput): Simulation {
   const shortMonth = projected.find((month) => cash[month] < -0.005 && baseline[month] >= 0);
   const lastStart = Math.min(months, Math.max(1, ...timelines.map((timeline) => timeline.start + 1)));
 
-  const tightest = Math.min(...projected.map(recurringAt));
+  const tightest = projected.reduce(
+    (worst, month) => (recurringAt(month) < recurringAt(worst) ? month : worst),
+    1,
+  );
+  const shownMonth = recurringAt(tightest) < 0 ? tightest : lastStart;
 
   const loans = scenarios.flatMap((scenario) =>
     scenario.kind !== "cash" && scenario.loan ? [summarizeLoan(scenario, scenario.loan)] : [],
@@ -241,11 +249,15 @@ export function simulate(input: SimulationInput): Simulation {
   return {
     baseline,
     values,
-    monthlyChange: tightest < 0 ? tightest : recurringAt(lastStart),
+    monthlyChange: recurringAt(shownMonth),
+    monthlyShares: Object.fromEntries(
+      scenarios.map((scenario, index) => [scenario.id, timelines[index].recurring[shownMonth]]),
+    ),
     upfront: -sum(timelines.map((timeline) => Math.min(0, timeline.once))),
     loanPayments: sum(loans.map((loan) => loan.payment)),
     interest: sum(loans.map((loan) => loan.interest)),
     opportunityCost: couldBeWorth - spent,
+    spent,
     shortfall: shortMonth ? { month: shortMonth, amount: -cash[shortMonth] } : null,
   };
 }
