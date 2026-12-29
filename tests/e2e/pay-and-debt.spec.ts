@@ -54,6 +54,52 @@ test("a debt uses a payment already in the plan and shows up in the future", asy
   await expect(page.getByText("What you own today")).toBeVisible();
 });
 
+test("cards, credit lines and promos are repaid their own way and stay out of Needs", async ({ page }) => {
+  const dialog = page.getByRole("dialog");
+  const debts = page.getByRole("region", { name: "Debts" });
+  const add = page.getByRole("button", { name: "Add debt" });
+  const submit = dialog.getByRole("button", { name: "Add debt" });
+
+  await add.click();
+  await dialog.getByLabel("Name").fill("AMEX Cobalt");
+  await dialog.getByLabel("You owe").fill("762");
+  await expect(dialog.getByLabel("Repayment")).toHaveValue("statement");
+  await submit.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(debts).toContainText("Paid in full every statement");
+
+  await add.click();
+  await dialog.getByLabel("Name").fill("Student Line of Credit");
+  await dialog.getByLabel("You owe").fill("12000");
+  await expect(dialog.getByLabel("Repayment")).toHaveValue("interest");
+  await dialog.getByLabel("Extra payment").fill("2000");
+  await dialog.getByLabel("How often").selectOption("2");
+  await expect(dialog).toContainText("1 year");
+  await submit.click();
+  await expect(dialog).toHaveCount(0);
+  // Its payment is worked out, so its row opens the form.
+  await page.getByRole("button", { name: "Edit Student Line of Credit: $1,000 a month" }).click();
+  await expect(dialog.getByLabel("How often")).toHaveValue("2");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  await add.click();
+  await dialog.getByLabel("Name").fill("Promo balance");
+  await dialog.getByLabel("You owe").fill("3000");
+  await dialog.getByLabel("Repayment").selectOption("once");
+  await expect(dialog).toContainText("Setting aside $1,000 a month would cover it.");
+  await submit.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(debts).toContainText("All at once in");
+
+  await expect(page.getByRole("button", { name: /^Edit (AMEX|Promo)/ })).toHaveCount(0);
+  await page.waitForTimeout(400);
+  await page.reload();
+  await expect(debts.getByRole("button", { name: /^Edit debt/ })).toHaveCount(3);
+  await page.keyboard.press("3");
+  await expect(page.getByText("Besides cards you pay in full")).toBeVisible();
+});
+
 test("take-home typed in earlier can be switched to before tax from its row", async ({ page }) => {
   await page.getByRole("button", { name: /^Edit Salary/ }).click();
   await page.getByRole("button", { name: "Enter before tax instead" }).click();
