@@ -17,6 +17,8 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Pay before tax** (Canada): enter a salary, province and RRSP match; the plan gets take-home pay and counts both RRSP contributions as saving
 - **Debts** (optional): balance, interest and how it’s repaid (monthly, each statement, interest plus extras, all at once) give a payoff date and count against net worth
 - **Transactions** (`?view=transactions&month=YYYY-MM`), optional and off the main tabs: import bank CSVs or type purchases, and compare a month with the plan. Never shared
+- **Explore spending** (`?view=explore`), an experiment opened from the palette: purchases an AI has tagged, at any level of detail, as bubbles, streams or categories
+- **Lunch Money import** (`Cmd/Ctrl+K`): paste an API key to bring in balances as assets and debts, transactions, and a plan with the same categories and typical amounts. The key is never stored
 - **Assets** (optional): what you own, by type, each growing or losing value at its own rate; with debts they make up net worth
 - **Undo/redo** for every change to the current plan, plus downloadable backups
 - **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server. A Lab simulation can be shared by itself, and opens as a Lab to look around in
@@ -87,7 +89,7 @@ The application provides real-time visualization, income tracking, and detailed 
 ## 📁 Project Structure
 
 ```
-budgeting/
+oversight/
 ├── src/
 │   ├── app/                    # Next.js App Router
 │   │   ├── layout.tsx          # Root layout with ThemeProvider + DesignLanguageProvider
@@ -100,9 +102,13 @@ budgeting/
 │   │   │   ├── top-bar.tsx, mobile-nav.tsx
 │   │   │   ├── plan-view.tsx      # Hero + allocation bar + grid
 │   │   │   ├── plan-hero.tsx, allocation-bar.tsx
-│   │   │   ├── plan-grid.tsx      # Income, categories, drag and drop
+│   │   │   ├── plan-grid.tsx      # The stack of sections, drag and drop
+│   │   │   ├── income-section.tsx # Income on one line
+│   │   │   ├── plan-section.tsx, plan-order.tsx, reveal.tsx  # Columns, headings and folding; what comes first
 │   │   │   ├── category-section.tsx, ledger-row.tsx, quick-entry.tsx
 │   │   │   ├── transactions-view.tsx, bank-dialog.tsx  # Actual spending and its CSV import
+│   │   │   ├── lens-view.tsx, lens-bubbles.tsx, lens-flow.tsx, lens-categories.tsx  # Explore spending, loaded only when opened
+│   │   │   ├── lunch-money-dialog.tsx  # Key, live progress, then a review before anything changes
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
 │   │   │   ├── future-view.tsx, value-chart.tsx, net-worth-breakdown.tsx
 │   │   │   ├── lab-view.tsx, lab-board.tsx, lab-start.tsx, lab-visuals.tsx, scenario-editor.tsx, lab-fields.tsx
@@ -128,6 +134,10 @@ budgeting/
 │   │   ├── canada-tax.ts, pay.ts  # Yearly tax tables; salary → take-home and RRSP lines
 │   │   ├── loan.ts, debt.ts       # Payoff maths; the plan’s debts
 │   │   ├── spending.ts, bank-csv.ts # Purchases against the plan; reading bank files
+│   │   ├── lens.ts, lens-layout.ts, lens-storage.ts, lens-prompt.ts, lens-sample.ts # AI-tagged purchases as a tree; use-morph.ts animates it
+│   │   ├── lunch-money.ts         # Reads Lunch Money’s v2 API into `ImportedData`; knows nothing about plans
+│   │   ├── account-import.ts      # `ImportedData`, what every source produces, and applying it to a plan
+│   │   ├── plan-draft.ts          # A typical month by category, and adding it to the plan
 │   │   ├── assets.ts              # What you own, usual rates by type, and the net worth outlook
 │   │   ├── lab.ts                 # Lab simulation: scenarios on a timeline, what they cost, when to wait, how much to set aside
 │   │   ├── lab-share.ts, share-code.ts # Links to a simulation; packing anything into a link
@@ -214,7 +224,7 @@ budgeting/
 ```bash
 # Clone the repository (if applicable)
 git clone <repository-url>
-cd budgeting
+cd oversight
 
 # Install dependencies
 bun install
@@ -339,6 +349,12 @@ The application uses a dedicated context for UI design language selection:
 - **Adding a tour step**: put `data-tour="name"` on the element and add an entry to `STEPS` in `tour.tsx`.
 - **Only one row is open at a time**, tracked by `EditingProvider` in `ledger-row.tsx`.
 - **Amounts are always stored monthly.** Year view multiplies for display only.
+- **Plan is one column of cards**, one for each top-level category (`CARD_CLASS`), never side by side. Every line, whatever its level, has the same columns: name, bar, share of income, amount (`COLUMNS_CLASS`, `Figures`). They line up down the page because a nested box makes up for its inset with `--end`. All bars share one scale. Headings have a band in the category’s colour; what’s under them starts where the heading’s name does.
+- **The gutter before a name** (`--gutter`) holds the drag handle, then the icon or the plus, never anything outside the line.
+- **Category icons follow the name** (`guessCategoryIcon` in `lib/category-icons.ts`) until someone picks one; only a picked icon is stored (`icon`). To add one, give it a label and words there and a glyph in `category-icon.tsx`. Never rename an icon’s key: plans and links hold it. Share links carry picked icons, and colours that differ from what the category’s position gives.
+- **Largest first** is the default order (`plan-order.tsx`, `lib/plan-sort.ts`); “My order” is `sortOrder` and the only one that can be rearranged by hand. The order holds still while a row is open. It’s for display only and never changes the plan.
+- **Any section folds**; `lib/collapsed-sections.ts` remembers which on this device, outside the plan. Clicking a heading folds it; renaming is in the ⋯ menu. Open a section (`setCollapsed([id], false)`) before pointing someone into it.
+- **Subcategories** sit among their parent’s items, each in an inset box.
 - **Rows ease their height** (`Reveal`). This is the one deliberate exception to transform/opacity-only animation: neighbours have to move with the panel.
 - **Savings** are categories with `kind: "save"`, or named like savings when unset; use `isSavingsCategory()`.
 - **A new Lab scenario goes through `LabFlow`**, full screen with one question at a time. It keeps its own draft and saves once, then shrinks into the scenario’s card. Editing afterwards happens in the card (`ScenarioEditor`), never in the flow. Steps that open with a text field must mount it synchronously (`flushSync`) from the tap, or iOS won’t open its keyboard. Results say what something costs, what financing adds and when saving up would cover it, never that spending puts someone “behind” (`getAnswer`, `getWait`). Nothing is filled in for people: the ideas on the start screen are only inspiration. Naming a home or a car (`guessTemplate`) swaps in its questions. Each answer moves the scenario’s colour by less than the last (`lib/lab-colors.ts`), and the glow and stray paths close in with it. The result is stored as `tint` on save, so later edits don’t change it. `SimulationField` bends are drawn larger than life; charts are to scale.
@@ -350,15 +366,27 @@ The application uses a dedicated context for UI design language selection:
 - **Projections are in today’s dollars.** `projectNetWorth` removes inflation from returns and assumes monthly amounts rise with prices. Convert anything fixed in ordinary dollars, such as a loan payment, before adding it.
 - **Salaries entered before tax** (`IncomeItem.pay`) are worked out by `lib/pay.ts` from the tables in `lib/canada-tax.ts`. `syncPay` runs after every plan change: it sets the income amount (take-home plus RRSP) and keeps one budget item per RRSP contribution (`fromPay`), so totals, Flow and savings need no special cases. Never edit those amounts directly.
 - **Each January**, update the tables and `TAX_YEAR` in `lib/canada-tax.ts` from the CRA’s T4127 and Revenu Québec. Stored plans pick the new rates up when they load.
-- **Debts** are details on a budget item (`BudgetLineItem.debt`); the item’s amount is what the debt takes out of a normal month. `debt.repayment` says how it’s paid: unset is the amount every month, `statement` in full each statement (the amount is card spending not listed elsewhere), `interest` interest plus an extra every few months (the amount is worked out, so its row opens the form), `once` everything in one month (the amount is set aside until then). A debt with no amount and no repayment is undecided: ask, don’t warn. Debts at $0 have no category and never show as budget rows. `describeDebt` words the line under a debt. Payoff maths is in `lib/loan.ts` (ordinary dollars), the effect on net worth in `lib/debt.ts` (today’s dollars).
+- **Debts** are details on a budget item (`BudgetLineItem.debt`); the item’s amount is what the debt takes out of a normal month. `debt.repayment` says how it’s paid: unset is the amount every month, `statement` in full each statement (the amount is card spending not listed elsewhere), `interest` interest plus an extra every few months (the amount is worked out, so its row opens the form), `once` everything in one month (the amount is set aside until then). A debt with no amount and no repayment is undecided: ask, don’t warn. Imported credit cards start as `statement` with `isAssumed`, which saving the debt’s form clears. Debts at $0 have no category and never show as budget rows. `describeDebt` words the line under a debt. Payoff maths is in `lib/loan.ts` (ordinary dollars), the effect on net worth in `lib/debt.ts` (today’s dollars).
 - **Assets** (`settings.assets`) belong to the person, not the plan, so they stay when another plan is opened. `settings.currentNetWorth` is whatever they own beyond that list, so totals come from `getTotalOwned()`, never from it alone.
 - **Project net worth from `getNetWorthOutlook()`**. It gives three starting points for `projectNetWorth`: everything, only money (no homes or cars), and only money within reach (no RRSP either). Pick the one the figure is about: an emergency fund can’t be a house.
 - **Future holds the full list of assets and debts** (`NetWorthBreakdown`). Its bars have one segment each; hover, a tap or a sliding finger names the nearest one in the section’s heading. A mouse click opens it; a tap only looks, and the lists open things.
 - `pay`, `debt` and `fromPay` stay on the device: `serializePlan` leaves them out unless `includePrivate` is set, which only saved plans use.
 - **Transactions are secondary.** The app has to make sense without them, so they get a button, not a tab, and Plan mentions them only once there are some.
+- **Imports are decoupled.** A source (`lib/lunch-money.ts`) only produces `ImportedData`; `applyImport` puts that into a plan. A new source or a database slots in there and shouldn’t touch the plan itself.
+- **An import drafts the plan too** (`lib/plan-draft.ts`): the source’s groups become categories and its categories become items, at their average over full months, with every purchase pointed at its own item. It only adds what the plan lacks and never changes an amount already there. Unused starter categories go when the source’s groups are used.
+- **Imported ids are the source’s own**, prefixed (`lunchmoney:123`), so importing again updates and never duplicates. What was corrected here (names, kinds, rates, payments, sorting) wins over the import; balances, amounts and dates follow it.
+- **The Lunch Money key lives in the open dialog only.** Never store, log or put it in a URL. Lunch Money’s API allows calls from the browser (CORS), so it needs no server of ours. Only ever send GET requests.
+- **A debt without a payment** (`isBalanceOnly`) shows among Debts only: not in its category, and not in share links.
+- **One purchase, two sources**: `findTwins` pairs a bank file’s row with an app’s by amount, then shop name and date (up to 3 days apart), whichever came first. Prefixed ids are how it tells an app’s purchases from the rest.
+- Purchases with an imported `category` wait in “To sort” by category instead of by shop.
 - **Transactions never go into a share link.** `BudgetStoreState.spending` is stored apart from the plan (`oversight-spending-v1`) and in backups, not in links or saved plans. Change it only through `updateSpending`, so undo works. About 150 characters each in localStorage.
 - Purchases point at a plan item or category by id, with names kept beside them because opening a saved plan creates new ids. Read them through `createResolver`.
 - Spending more than planned is information, not an error: no red, no “over budget”.
+- **A lens** (`lib/lens.ts`, Explore spending) is a file an AI writes from the instructions in `lens-prompt.ts`. It describes each shop once, in a `path` from broad to narrow plus a tag per angle. Zooming and regrouping only re-add the same purchases, so every level has the same total; never ask an AI to re-sort on zoom. Change the prompt and `parseLens` together.
+- A lens is stored by itself (`oversight-lens-v1`), not in the plan, transactions, links or backups. Shop names must never reach the URL, because analytics sees it.
+- Bubbles are laid out once, all the way down, and looked at through a camera (`View` in `lens-layout.ts`): scrolling, pinching and dragging move it, and a bubble opens as it fills the view. Whatever fills the view is where you are, which `lens-view.tsx` keeps in `history.state`, so the browser’s back button works.
+- **Explore’s categories share Plan’s building blocks** (`COLUMNS_CLASS`, `Figures`, `IconTile`), so a change to Plan’s lines shows up there too. Clicking a line goes into it; it never folds.
+- `useMorph`, which moves the streams, writes to the DOM on every frame. Node ids leave out the angle, so a shop travels when it’s regrouped.
 - Private settings (`currentNetWorth`, `assets`, `annualReturn`, `annualInflation`, `keepUnplanned`, `showTargets`) are never serialized into links.
 
 ### Serialization System

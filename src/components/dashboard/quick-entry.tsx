@@ -14,6 +14,8 @@ interface QuickEntryProps {
   autoFocus?: boolean;
   /** Take part in arrow-key navigation between rows. */
   isRow?: boolean;
+  /** Lines its text up with the names in a section. */
+  isInColumns?: boolean;
   /** Shown after the amount. Empty for something that happened once. */
   unit?: string;
   name?: string;
@@ -28,6 +30,7 @@ export function QuickEntry({
   onAdd,
   autoFocus,
   isRow,
+  isInColumns,
   unit = "/mo",
   name = "quick-entry",
   className,
@@ -67,7 +70,10 @@ export function QuickEntry({
       >
         <Plus
           aria-hidden="true"
-          className="ml-2.5 size-4 shrink-0 text-muted-foreground transition-colors group-focus-within/entry:text-foreground"
+          className={cn(
+            "size-4 shrink-0 text-muted-foreground transition-colors group-focus-within/entry:text-foreground",
+            isInColumns ? "ml-[calc(var(--gutter)-1.75rem)] mr-0.5" : "ml-2.5",
+          )}
         />
         <input
           name={name}

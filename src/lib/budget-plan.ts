@@ -17,6 +17,7 @@ import {
   CATEGORY_PALETTE_LENGTH,
   getCategoryColorByIndex,
   DEFAULT_DESIGN_LANGUAGE,
+  resolveCategoryColor,
   type DesignLanguage,
 } from "@/lib/design-language";
 
@@ -140,13 +141,14 @@ export function getItemsForCategory(
     .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
+/** A debt that takes nothing out of the month. It belongs with the debts, not among what's paid. */
+export function isBalanceOnly(item: BudgetLineItem): boolean {
+  return item.debt !== undefined && item.amount === 0;
+}
+
 /** Leaves out debts that take nothing out of the month: there's nothing to assign. */
 export function getUnassignedItems(plan: BudgetPlan): BudgetLineItem[] {
   return getItemsForCategory(plan, null).filter((item) => !isBalanceOnly(item));
-}
-
-export function isBalanceOnly(item: BudgetLineItem): boolean {
-  return item.debt !== undefined && item.amount === 0;
 }
 
 export function getSortedIncomeItems(plan: BudgetPlan): IncomeItem[] {
@@ -240,7 +242,7 @@ const SAVINGS_NAME =
 const EMERGENCY_SAVINGS_NAME =
   /^\W*emergency\W*$|\bemergency\s+(?:funds?|money|cash|reserves?|cushion|buffer)(?!\w)/i;
 
-function isSavingsName(name: string): boolean {
+export function isSavingsName(name: string): boolean {
   return SAVINGS_NAME.test(name) || EMERGENCY_SAVINGS_NAME.test(name);
 }
 
@@ -541,6 +543,8 @@ export function serializePlan(
   { includePrivate = false }: { includePrivate?: boolean } = {},
 ): SerializedBudgetV4 {
   const income = getSortedIncomeItems(plan);
+  // A bare balance would give away an account's name and nothing about the plan.
+  const isSerialized = (item: BudgetLineItem) => includePrivate || !isBalanceOnly(item);
   const serializeItem = (item: BudgetLineItem): SerializedBudgetItem => {
     const serialized: SerializedBudgetItem = { label: item.label, amount: item.amount };
     if (!includePrivate) return serialized;
@@ -551,15 +555,31 @@ export function serializePlan(
     }
     return serialized;
   };
-  const serializeCategory = (category: BudgetCategory): SerializedCategoryV4 => {
+  // Counts the way planFromSerializedV4 does, to leave out colours it would give anyway.
+  const topLevel = getTopLevelCategories(plan);
+  let nextChildColor = topLevel.length;
+  const serializeCategory = (
+    category: BudgetCategory,
+    siblingIndex: number,
+  ): SerializedCategoryV4 => {
+    const isTopLevel = topLevel.includes(category);
+    const colorIndex =
+      (isTopLevel ? siblingIndex : nextChildColor++) % CATEGORY_PALETTE_LENGTH;
     const children = getChildCategories(plan, category.id).map(serializeCategory);
     const serialized: SerializedCategoryV4 = {
       name: category.name,
       targetPercentage: category.targetPercentage,
-      items: getItemsForCategory(plan, category.id).map(serializeItem),
+      items: getItemsForCategory(plan, category.id).filter(isSerialized).map(serializeItem),
     };
     if (category.kind) {
       serialized.kind = category.kind;
+    }
+    if (category.icon) {
+      serialized.icon = category.icon;
+    }
+    const color = resolveCategoryColor(category.colorToken, 0, DEFAULT_DESIGN_LANGUAGE);
+    if (color !== colorTokenForIndex(colorIndex)) {
+      serialized.color = color;
     }
     if (children.length > 0) {
       serialized.children = children;
@@ -567,9 +587,7 @@ export function serializePlan(
     return serialized;
   };
 
-  // A debt that isn't in the budget has no business in a shared one
-  const unassigned = (includePrivate ? getItemsForCategory(plan, null) : getUnassignedItems(plan))
-    .map(serializeItem);
+  const unassigned = getItemsForCategory(plan, null).filter(isSerialized).map(serializeItem);
 
   const serialized: SerializedBudgetV4 = {
     version: 4,
@@ -578,7 +596,7 @@ export function serializePlan(
       amount: item.amount,
       ...(includePrivate && item.pay ? { pay: item.pay } : {}),
     })),
-    categories: getTopLevelCategories(plan).map(serializeCategory),
+    categories: topLevel.map(serializeCategory),
   };
 
   if (plan.name && plan.name.trim()) {
@@ -624,17 +642,17 @@ export function planFromSerializedV4(
     siblingIndex: number,
   ) => {
     const id = createId();
+    const colorIndex =
+      (parentCategoryId === null ? siblingIndex : nextChildColor++) % CATEGORY_PALETTE_LENGTH;
     categories.push({
       id,
       name: node.name,
       targetPercentage: node.targetPercentage,
-      colorToken: colorTokenForIndex(
-        (parentCategoryId === null ? siblingIndex : nextChildColor++) % CATEGORY_PALETTE_LENGTH,
-        designLanguage,
-      ),
+      colorToken: node.color ?? colorTokenForIndex(colorIndex, designLanguage),
       sortOrder: siblingIndex,
       parentCategoryId,
       ...(node.kind ? { kind: node.kind } : {}),
+      ...(node.icon ? { icon: node.icon } : {}),
       isDefault: false,
       createdAt: now,
       updatedAt: now,

@@ -1,4 +1,5 @@
 import type { BudgetLineItem, BudgetPlan, DebtDetails, Repayment } from "@/types/budget";
+import { getCategoriesInTreeOrder, isSavingsCategory } from "@/lib/budget-plan";
 import { getMonthlyContribution, type ProjectionInput } from "@/lib/projection";
 import { addMonths, monthName, monthsBetween, toMonthKey } from "@/lib/lab";
 import { loanPayoff, loanSchedule, type Loan } from "@/lib/loan";
@@ -62,7 +63,9 @@ function describeRepayment(
 ): { text: string; isProblem?: boolean } {
   const { balance, repayment } = item.debt;
   if (needsRepayment(item)) return { text: "Choose how you’ll pay it" };
-  if (repayment?.kind === "statement") return { text: "Paid in full every statement" };
+  if (repayment?.kind === "statement") {
+    return { text: repayment.isAssumed ? "Assumed paid in full" : "Paid in full every statement" };
+  }
   if (balance === 0) return { text: "Nothing owed" };
   if (repayment?.kind === "once") {
     const month = monthName(repayment.month);
@@ -83,6 +86,26 @@ export function guessRepayment(name: string): Repayment["kind"] | "monthly" {
   if (/\b(line of credit|s?loc|heloc)\b/i.test(name)) return "interest";
   if (/\b(card|visa|master\s?card|amex|american express)\b/i.test(name)) return "statement";
   return "monthly";
+}
+
+/** A debt's name, and the categories its payment would fit in. */
+const PAYMENT_FITS: [debt: RegExp, category: RegExp][] = [
+  [/./, /debt|loan|credit/i],
+  [/mortgage|condo|house|\bhome\b/i, /hous|\bhome\b|\brent\b|mortgage/i],
+  [/\bcar\b|\bauto\b|truck|vehicle/i, /\bcar\b|\bauto|transport|vehicle/i],
+  [/./, /\bneeds?\b|essential|\bbills?\b/i],
+];
+
+/** Where a debt's payment probably belongs. Null when nothing fits: a mortgage isn't Food. */
+export function suggestDebtCategory(plan: BudgetPlan, name: string): string | null {
+  const spending = getCategoriesInTreeOrder(plan)
+    .map(({ category }) => category)
+    .filter((category) => !isSavingsCategory(plan, category.id));
+  for (const [debt, fits] of PAYMENT_FITS) {
+    const match = debt.test(name || " ") && spending.find((category) => fits.test(category.name));
+    if (match) return match.id;
+  }
+  return null;
 }
 
 export function getTotalOwed(plan: BudgetPlan): number {

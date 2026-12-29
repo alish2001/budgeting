@@ -125,6 +125,9 @@ export interface BudgetStoreState {
 // Actions
 // ---------------------------------------------------------------------------
 
+/** What a category looks like. An undefined icon goes back to following the name. */
+export type CategoryLook = Partial<Pick<BudgetCategory, "icon" | "colorToken">>;
+
 type BudgetAction =
   | { type: "HYDRATE"; storeState: BudgetStoreState }
   | { type: "ADD_INCOME_ITEM"; item: IncomeItem }
@@ -146,6 +149,7 @@ type BudgetAction =
   | { type: "UPDATE_CATEGORY_TARGET"; categoryId: string; targetPercentage: number }
   | { type: "SET_CATEGORY_TARGETS"; targets: Record<string, number>; coalesceKey?: string }
   | { type: "SET_CATEGORY_KIND"; categoryId: string; kind: CategoryKind }
+  | { type: "UPDATE_CATEGORY_LOOK"; categoryId: string; look: CategoryLook }
   | { type: "UPDATE_SETTINGS"; settings: Partial<BudgetPlanSettings>; coalesceKey?: string }
   | {
       type: "DELETE_CATEGORY";
@@ -183,6 +187,8 @@ type BudgetAction =
 interface UpdateSpendingAction {
   type: "UPDATE_SPENDING";
   spending: SpendingLog;
+  /** When accounts come in with the purchases, so both undo as one step. */
+  plan?: BudgetPlan;
   label: string;
   announce: boolean;
 }
@@ -650,6 +656,14 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
           category.id === action.categoryId
             ? { ...category, kind: action.kind }
             : category,
+        ),
+      }));
+
+    case "UPDATE_CATEGORY_LOOK":
+      return withPlan(state, (plan) => ({
+        ...plan,
+        categories: plan.categories.map((category) =>
+          category.id === action.categoryId ? { ...category, ...action.look } : category,
         ),
       }));
 
@@ -1134,7 +1148,12 @@ export function historyReducer(state: HistoryState, action: HistoryAction): Hist
   if (action.type === "UPDATE_SPENDING") {
     const noticeCount = action.announce ? state.noticeCount + 1 : state.noticeCount;
     return {
-      store: { ...state.store, spending: action.spending, revision: state.store.revision + 1 },
+      store: {
+        ...state.store,
+        currentPlan: action.plan ?? state.store.currentPlan,
+        spending: action.spending,
+        revision: state.store.revision + 1,
+      },
       past: [...state.past, toEntry(state.store, action.label)].slice(-HISTORY_LIMIT),
       future: [],
       coalesceKey: null,
@@ -1183,7 +1202,7 @@ interface BudgetContextType {
 
   /** What was actually spent. Never part of a share link or saved plan. */
   spending: SpendingLog;
-  updateSpending: (spending: SpendingLog, label: string, options?: { announce?: boolean }) => void;
+  updateSpending: (spending: SpendingLog, label: string, options?: { announce?: boolean; plan?: BudgetPlan }) => void;
 
   // income
   addIncomeItem: (label: string, amount: number) => void;
@@ -1230,6 +1249,7 @@ interface BudgetContextType {
   updateCategoryTarget: (categoryId: string, targetPercentage: number) => void;
   setCategoryTargets: (targets: Record<string, number>, coalesceKey?: string) => void;
   setCategoryKind: (categoryId: string, kind: CategoryKind) => void;
+  updateCategoryLook: (categoryId: string, look: CategoryLook) => void;
   updateSettings: (settings: Partial<BudgetPlanSettings>, coalesceKey?: string) => void;
 
   // budget items
@@ -1674,6 +1694,10 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     dispatch({ type: "SET_CATEGORY_KIND", categoryId, kind });
   }, []);
 
+  const updateCategoryLook = useCallback((categoryId: string, look: CategoryLook) => {
+    dispatch({ type: "UPDATE_CATEGORY_LOOK", categoryId, look });
+  }, []);
+
   const updateSettings = useCallback(
     (settings: Partial<BudgetPlanSettings>, coalesceKey?: string) => {
       dispatch({ type: "UPDATE_SETTINGS", settings, coalesceKey });
@@ -1798,8 +1822,12 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateSpending = useCallback(
-    (next: SpendingLog, label: string, { announce = false }: { announce?: boolean } = {}) =>
-      dispatch({ type: "UPDATE_SPENDING", spending: next, label, announce }),
+    (
+      next: SpendingLog,
+      label: string,
+      { announce = false, plan }: { announce?: boolean; plan?: BudgetPlan } = {},
+    ) =>
+      dispatch({ type: "UPDATE_SPENDING", spending: next, plan, label, announce }),
     [],
   );
 
@@ -1906,6 +1934,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         updateCategoryTarget,
         setCategoryTargets,
         setCategoryKind,
+        updateCategoryLook,
         updateSettings,
         undo,
         redo,

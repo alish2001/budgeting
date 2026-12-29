@@ -31,8 +31,9 @@ import {
   Inbox,
   Signpost,
   Landmark,
-  PiggyBank,
+  Gem,
   Receipt,
+  ZoomIn,
 } from "lucide-react";
 import type { BudgetLineItem, IncomeItem } from "@/types/budget";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
@@ -75,7 +76,7 @@ const groupClass = "px-2 py-1.5 text-xs font-medium text-muted-foreground";
 
 interface CommandPaletteProps {
   /** Open one of the dashboard's own dialogs once the palette is out of the way. */
-  onOpen: (dialog: "share" | "import") => void;
+  onOpen: (dialog: "share" | "import" | "lunch-money") => void;
   onStartTour: () => void;
 }
 
@@ -237,12 +238,17 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           closePalette();
           openTransactions();
           break;
+        case "explore":
+          closePalette();
+          setDashboardView("explore");
+          break;
         case "import-bank":
           closePalette();
           setTimeout(openBank, 170);
           break;
         case "share":
         case "import":
+        case "lunch-money":
           closePalette();
           setTimeout(() => onOpen(action), 170);
           break;
@@ -566,7 +572,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                           <span className="flex-1">Add salary before tax…</span>
                         </Command.Item>
                         <Command.Item value="Add Asset" keywords={["net worth", "own", "tfsa", "rrsp", "investments", "savings", "house", "car"]} onSelect={() => handleSelect("add-asset")} className={itemClass}>
-                          <PiggyBank className="size-4" />
+                          <Gem className="size-4" />
                           <span className="flex-1">Add asset…</span>
                         </Command.Item>
                         <Command.Item value="Add Debt" keywords={["loan", "mortgage", "credit card", "owe"]} onSelect={() => handleSelect("add-debt")} className={itemClass}>
@@ -652,9 +658,17 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                           <Receipt className="size-4 text-muted-foreground" />
                           <span className="flex-1">Transactions</span>
                         </Command.Item>
+                        <Command.Item value="Explore spending" keywords={["zoom", "bubbles", "ai", "claude", "breakdown", "tagged", "wrapped"]} onSelect={() => handleSelect("explore")} className={itemClass}>
+                          <ZoomIn className="size-4 text-muted-foreground" />
+                          <span className="flex-1">Explore Spending</span>
+                        </Command.Item>
                         <Command.Item value="Import bank transactions" keywords={["csv", "statement", "purchases"]} onSelect={() => handleSelect("import-bank")} className={itemClass}>
                           <Download className="size-4 text-muted-foreground" />
                           <span className="flex-1">Import Bank Transactions</span>
+                        </Command.Item>
+                        <Command.Item value="Import from Lunch Money" keywords={["lunchmoney", "sync", "accounts", "balances", "transactions"]} onSelect={() => handleSelect("lunch-money")} className={itemClass}>
+                          <Download className="size-4 text-muted-foreground" />
+                          <span className="flex-1">Import from Lunch Money</span>
                         </Command.Item>
                         <Command.Item value="Import Budget" onSelect={() => handleSelect("import")} className={itemClass}>
                           <Download className="size-4" />

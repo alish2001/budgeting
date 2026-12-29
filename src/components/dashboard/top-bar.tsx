@@ -63,7 +63,8 @@ export type DashboardDialog =
   | "pay"
   | "debt"
   | "asset"
-  | "bank";
+  | "bank"
+  | "lunch-money";
 
 interface TopBarProps {
   /** The hero has scrolled away, so keep its figures in reach here. */

@@ -18,6 +18,7 @@ import type {
 } from "@/types/budget";
 import { isAssetKind } from "@/lib/assets";
 import { createId, repairCategoryTree } from "@/lib/budget-plan";
+import { isCategoryIconId } from "@/lib/category-icons";
 import { isRegionCode } from "@/lib/canada-tax";
 import { syncPay } from "@/lib/pay";
 import { MAX_ANNUAL_RATE } from "@/lib/projection";
@@ -145,7 +146,7 @@ function normalizeRepayment(value: unknown): Repayment | undefined {
   if (!isRecord(value)) return undefined;
   switch (value.kind) {
     case "statement":
-      return { kind: "statement" };
+      return { kind: "statement", ...(value.isAssumed === true && { isAssumed: true }) };
     case "interest":
       return { kind: "interest", ...normalizeExtra(value.extra, value.everyMonths) };
     case "once":
@@ -218,6 +219,7 @@ export function normalizePlan(value: unknown): BudgetPlan | null {
         parentCategoryId:
           typeof raw.parentCategoryId === "string" ? raw.parentCategoryId : null,
         ...(raw.kind === "save" || raw.kind === "spend" ? { kind: raw.kind } : {}),
+        ...(isCategoryIconId(raw.icon) ? { icon: raw.icon } : {}),
         isDefault: raw.isDefault === true,
         createdAt: normalizeIsoDate(raw.createdAt, now),
         updatedAt: normalizeIsoDate(raw.updatedAt, now),
@@ -385,6 +387,10 @@ export function normalizeSerializedBudget(value: unknown): SerializedBudgetV4 | 
               items: cleanItems(entry.items),
             };
             if (entry.kind === "save" || entry.kind === "spend") category.kind = entry.kind;
+            if (isCategoryIconId(entry.icon)) category.icon = entry.icon;
+            if (typeof entry.color === "string" && /^#[0-9a-f]{6}$/i.test(entry.color)) {
+              category.color = entry.color;
+            }
             const children = cleanCategories(entry.children, depth + 1);
             if (children.length > 0) category.children = children;
             return category;
