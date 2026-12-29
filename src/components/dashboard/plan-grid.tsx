@@ -22,7 +22,7 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import { Plus, Receipt } from "lucide-react";
+import { Landmark, PiggyBank, Receipt, Shapes, type LucideIcon } from "lucide-react";
 import { AssetSection } from "@/components/dashboard/asset-section";
 import { CategorySection, InlineField } from "@/components/dashboard/category-section";
 import { DebtSection } from "@/components/dashboard/debt-section";
@@ -37,6 +37,7 @@ import { Money } from "@/components/dashboard/money";
 import { QuickEntry } from "@/components/dashboard/quick-entry";
 import { useBudget } from "@/lib/budget-context";
 import {
+  createCategory,
   getCategoryById,
   getSortedIncomeItems,
   getTopLevelCategories,
@@ -385,7 +386,8 @@ function AddCategory({
   offersDebt: boolean;
 }) {
   const { openAsset, openDebt } = useDetailDialogs();
-  const { addCategory } = useBudget();
+  const { state, addCategory } = useBudget();
+  const { designLanguage } = useDesignLanguage();
   const [isAdding, setIsAdding] = useState(false);
   const [addedId, setAddedId] = useState<string | null>(null);
 
@@ -397,9 +399,9 @@ function AddCategory({
       ?.focus();
   }, [addedId]);
 
-  return (
-    <div className={cn("flex min-h-16 flex-wrap items-center bg-card px-4 sm:px-6", isWide && "lg:col-span-2")}>
-      {isAdding ? (
+  if (isAdding) {
+    return (
+      <div className={cn("flex min-h-16 items-center bg-card px-4 sm:px-6", isWide && "lg:col-span-2")}>
         <InlineField
           label="New category name"
           initialValue=""
@@ -408,36 +410,66 @@ function AddCategory({
           onCommit={(name) => setAddedId(addCategory(name).id)}
           onClose={() => setIsAdding(false)}
         />
-      ) : (
-        <button
-          type="button"
-          onClick={() => setIsAdding(true)}
-          className="flex h-11 items-center gap-2.5 rounded-lg px-2.5 text-sm text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <Plus className="size-4" aria-hidden="true" />
-          Add category
-        </button>
-      )}
-      {!isAdding && offersAsset && (
-        <button
-          type="button"
-          onClick={() => openAsset()}
-          className="flex h-11 items-center gap-2.5 rounded-lg px-2.5 text-sm text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <Plus className="size-4" aria-hidden="true" />
+      </div>
+    );
+  }
+
+  return (
+    <div className={cn("flex min-h-16 items-center bg-card px-1.5 py-2 sm:gap-2 sm:px-6", isWide && "lg:col-span-2")}>
+      <AddButton
+        Icon={Shapes}
+        // The colour it's about to get
+        color={resolveCategoryColor(createCategory(state, "").colorToken, 0, designLanguage)}
+        isStacked={offersAsset || offersDebt}
+        onClick={() => setIsAdding(true)}
+      >
+        Add category
+      </AddButton>
+      {offersAsset && (
+        <AddButton Icon={PiggyBank} color="var(--positive)" isStacked onClick={() => openAsset()}>
           Add asset
-        </button>
+        </AddButton>
       )}
-      {!isAdding && offersDebt && (
-        <button
-          type="button"
-          onClick={() => openDebt()}
-          className="flex h-11 items-center gap-2.5 rounded-lg px-2.5 text-sm text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <Plus className="size-4" aria-hidden="true" />
+      {offersDebt && (
+        <AddButton Icon={Landmark} color="var(--negative)" isStacked onClick={() => openDebt()}>
           Add debt
-        </button>
+        </AddButton>
       )}
     </div>
+  );
+}
+
+function AddButton({
+  Icon,
+  color,
+  isStacked,
+  onClick,
+  children,
+}: {
+  Icon: LucideIcon;
+  color: string;
+  /** On a phone, puts the label under the icon so a few fit side by side. */
+  isStacked: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "group/add flex min-h-11 items-center gap-2.5 rounded-lg px-2.5 text-sm text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+        isStacked && "max-sm:flex-1 max-sm:flex-col max-sm:gap-1.5 max-sm:px-1 max-sm:py-2 max-sm:text-xs",
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className="flex size-8 shrink-0 items-center justify-center rounded-lg transition-transform duration-150 group-hover/add:scale-110 group-active/add:scale-95 motion-reduce:transform-none"
+        style={{ color, background: `color-mix(in oklab, ${color} 14%, transparent)` }}
+      >
+        <Icon className="size-4" />
+      </span>
+      {children}
+    </button>
   );
 }
