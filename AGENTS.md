@@ -469,11 +469,15 @@ Off unless the app is built with `NEXT_PUBLIC_BACKEND=on` and runs with `DATABAS
 - **One idea**: you hold *units* of an *asset* in an *account*. Cash is units of CAD, a card is negative units, a condo is one unit. Value is units × price
 - **Three separate parts**: imports (`imports/`) turn a source into one `Batch` and `writeBatch` stores it; storage is `migrations/*.sql`; anything that works out a price or balance (`prices/`) only writes rows to `prices` or `balances`
 - **Recorded beats worked out**: rows with `is_estimate` can be deleted and rebuilt at any time, and never replace a recorded one
+- **Anything that changes over time is dated**: interest (`account_rates`), loan payments (`loan_payments`), the plan (`plan_item_history`, read with `plan_in(day)`), stock splits (`asset_splits`). Add a row, don't overwrite. Units and prices stay as they were on their day; `holding_history` lines them up across splits
+- **Sources**: `source_records` keeps each account and transaction exactly as the source gave it, and which row it became. Several can point at one row. One that points at nothing was removed by the person, so imports skip it
 - **Reading**: `holding_history(since, until, step_days)` answers net worth on any day; the `holdings` and `spending` views cover today
-- **Privacy**: every table has row-level security. Go through `Database.asUser`, which sets who is asking for one transaction. `asSystem` skips it: migrations and shared prices only
+- **Spaces**: rows belong to a `space_id`, not a person; `members` says who may see one. Everyone starts with their own (`addPerson`). A space's id is never the user's id
+- **Privacy**: every table has row-level security. Go through `Database.asUser`, which sets who is asking for one transaction and hands you the space id. A new table with a `space_id` calls `keep_in_space('its_name')`. `asSystem` skips it: migrations and shared prices only
 - **Same SQL in the browser**: `/rewind` runs it in PGlite in a worker when there is no backend, so migrations must work in both
 - **App sync** (`src/lib/backend-sync.tsx`): the app still works from localStorage. `/api/state` refuses a save made from an old revision (409); the other copy is kept as a saved plan
-- **Ids**: ids that aren’t UUIDs (`lunchmoney:123`) become one per person, and `app_ids` gives the app its own back, so importing again still updates instead of duplicating
+- **Ids**: ids that aren’t UUIDs (`lunchmoney:123`) become one per space, and `app_ids` gives the app its own back. Lunch Money ids map to `source_records` instead (`toRecord`), so importing in the app and on the server is the same row
+- **Imports bump `plans.revision`**: a save sends everything the app knows, so one made before it saw an import would delete it
 - **Changing the schema**: add a new numbered migration, never edit one that has run on real data
 - Never put real finances or keys in this public repo. `sample.ts` is invented
 

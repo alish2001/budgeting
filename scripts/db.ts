@@ -5,9 +5,9 @@
 import { Pool } from "pg";
 import type { Database } from "@/backend/db";
 import { readLunchMoneyData, type LunchMoneyData } from "@/backend/imports/lunch-money";
-import { currency } from "@/backend/imports/batch";
-import { findAssets, writeBatch } from "@/backend/imports/write";
+import { writeBatch } from "@/backend/imports/write";
 import { migrate } from "@/backend/migrations";
+import { addPerson } from "@/backend/people";
 import { createPostgres } from "@/backend/postgres";
 import { refreshEstimates } from "@/backend/prices/estimates";
 import { bankOfCanada, refreshMarketPrices } from "@/backend/prices/market";
@@ -23,8 +23,7 @@ const today = new Date().toISOString().slice(0, 10);
 async function findPerson(db: Database): Promise<string> {
   const [row] = await db.asSystem((tx) => tx.query<{ id: string }>("select id from auth_users where email = $1", [email ?? ""]));
   if (!row) throw new Error("Give the email of someone who has signed up");
-  await db.asSystem((tx) => tx.query("insert into profiles (id) values ($1) on conflict do nothing", [row.id]));
-  await findAssets(db, [currency("CAD"), currency("USD")]);
+  await addPerson(db, row.id);
   return row.id;
 }
 
@@ -42,16 +41,17 @@ const COMMANDS: Record<string, () => Promise<unknown>> = {
     return "demo@example.com / oversight-demo";
   },
 
-  /** Every day: new market prices for everyone, then each person's estimates. */
+  /** Every day: new market prices for everyone, then each space's estimates. */
   async prices() {
     await database.asSystem((db) =>
       db.query(`insert into price_rules (asset_id, method, provider, provider_symbol)
                 select id, 'market', 'bank-of-canada', 'FXUSDCAD' from assets where kind = 'currency' and symbol = 'CAD'
                 on conflict do nothing`));
     const market = await refreshMarketPrices(database, [bankOfCanada()], today);
-    const people = await database.asSystem((db) => db.query<{ id: string }>("select id from profiles"));
-    for (const { id } of people) await database.asUser(id, (db) => refreshEstimates(db, today));
-    return { ...market, people: people.length };
+    const spaces = await database.asSystem((db) =>
+      db.query<{ space_id: string; user_id: string }>("select distinct on (space_id) space_id, user_id from members"));
+    for (const { space_id, user_id } of spaces) await database.asUser(user_id, (db) => refreshEstimates(db, today), space_id);
+    return { ...market, spaces: spaces.length };
   },
 
   /** `LUNCH_MONEY_KEY=... bun run db lunch-money you@example.com`. The key isn't kept. */

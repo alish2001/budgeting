@@ -1,5 +1,5 @@
 import { Pool, types, type PoolClient } from "pg";
-import { BECOME_USER, DATE_TYPE, type Database, type Db } from "@/backend/db";
+import { DATE_TYPE, workAs, type Database, type Db } from "@/backend/db";
 
 types.setTypeParser(DATE_TYPE, (value) => value);
 
@@ -28,11 +28,7 @@ export function createPostgres(pool: Pool): Database {
 
   return {
     asSystem: transact,
-    asUser: (userId, work) =>
-      transact(async (db) => {
-        await db.query(BECOME_USER, [userId]);
-        return work(db);
-      }),
+    asUser: (userId, work, spaceId) => transact((db) => workAs(db, userId, work, spaceId)),
     run: async (sql) => void (await pool.query(sql)),
     close: () => pool.end(),
   };

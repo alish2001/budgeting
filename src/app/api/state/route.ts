@@ -22,11 +22,11 @@ export const PUT = withUser(async ({ request, database, userId }) => {
   }
   if (body.spending !== undefined) changes.spending = normalizeSpending(body.spending);
   try {
-    return await database.asUser(userId, async (db) => {
-      const saved = await saveState(db, userId, changes, { revision: body.revision as number, today: today() });
+    return await database.asUser(userId, async (db, spaceId) => {
+      const saved = await saveState(db, spaceId, changes, { revision: body.revision as number, today: today() });
       if (changes.currentPlan) await refreshEstimates(db, today());
       // The first save meets anything imported before it, so send back the two together.
-      return { revision: saved, state: body.revision === 0 ? await loadState(db) : undefined };
+      return { revision: saved, state: body.revision === 0 ? await loadState(db, spaceId) : undefined };
     });
   } catch (error) {
     if (error instanceof RevisionConflict) return Response.json({ error: error.message }, { status: 409 });

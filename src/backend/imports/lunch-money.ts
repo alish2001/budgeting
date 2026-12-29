@@ -22,6 +22,36 @@ const text = (value: unknown) => (typeof value === "string" ? value.trim() : "")
 const listIn = (value: unknown): Json[] => (Array.isArray(value) ? (value as Json[]) : []);
 const OWED = new Set(["credit", "loan", "other liability", "mortgage"]);
 const NO_ACCOUNT = "none";
+const LUNCH_MONEY = "lunch-money";
+
+/** What the in-app importer calls each kind of thing, and what it is here. */
+const APP_PREFIXES: Record<string, { kind: "account" | "transaction"; prefix: string }> = {
+  lunchmoney: { kind: "transaction", prefix: "" },
+  "lunchmoney-manual": { kind: "account", prefix: "manual:" },
+  "lunchmoney-plaid": { kind: "account", prefix: "plaid:" },
+  "lunchmoney-crypto": { kind: "account", prefix: "crypto_manual:" },
+  "lunchmoney-wallet": { kind: "account", prefix: "crypto_synced:" },
+};
+
+export interface RecordName {
+  source: string;
+  kind: "account" | "transaction";
+  externalId: string;
+}
+
+/** Which record an app id like "lunchmoney:123" is about, so both importers mean the same row. */
+export function toRecord(appId: string): RecordName | null {
+  const [, start, id] = /^([^:]+):(.+)$/.exec(appId) ?? [];
+  const known = start !== undefined && Object.hasOwn(APP_PREFIXES, start) ? APP_PREFIXES[start] : null;
+  return known && { source: LUNCH_MONEY, kind: known.kind, externalId: known.prefix + id };
+}
+
+/** The other way around. */
+export function toAppId({ source, kind, externalId }: RecordName): string | null {
+  if (source !== LUNCH_MONEY) return null;
+  const found = Object.entries(APP_PREFIXES).find(([, known]) => known.kind === kind && externalId.startsWith(known.prefix));
+  return found ? `${found[0]}:${externalId.slice(found[1].prefix.length)}` : null;
+}
 
 function kindOf(type: string, about: string): AccountKind {
   if (type === "credit") return /line of credit|\bs?loc\b|heloc/i.test(about) ? "line_of_credit" : "credit_card";
@@ -53,7 +83,7 @@ export function readLunchMoneyData(data: LunchMoneyData, today: string): ImportB
     const name = text(raw.display_name) || text(raw.name) || "Account";
     const kind = kindOf(type, `${name} ${text(raw.name)} ${text(raw.subtype)}`);
     if (OWED.has(type)) owed.add(id);
-    accounts.push({ id, name, institution: text(raw.institution_name) || undefined, kind, closedOn });
+    accounts.push({ id, name, institution: text(raw.institution_name) || undefined, kind, closedOn, raw });
   };
   const addBalance = (account: string, asset: AssetRef, on: string, amount: unknown) => {
     const units = Number(amount);
@@ -137,10 +167,11 @@ export function readLunchMoneyData(data: LunchMoneyData, today: string): ImportB
       label: text(raw.payee) || text(raw.original_name) || "No name",
       ...(category?.path.length ? { category: category.path } : {}),
       ...(text(raw.notes) ? { note: text(raw.notes) } : {}),
+      raw,
     });
   }
   if (transactions.some(({ account }) => account === NO_ACCOUNT)) {
     accounts.push({ id: NO_ACCOUNT, name: "Not in an account", kind: "untracked" });
   }
-  return { source: "lunch-money", accounts, balances, transactions };
+  return { source: LUNCH_MONEY, accounts, balances, transactions };
 }

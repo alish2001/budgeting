@@ -3,10 +3,12 @@ import type {
 } from "@/types/budget";
 import { insertRows, type Db } from "@/backend/db";
 import type { AccountKind } from "@/backend/imports/batch";
+import { toAppId, toRecord, type RecordName } from "@/backend/imports/lunch-money";
+import { saveRecords } from "@/backend/imports/write";
 import { isCategoryIconId } from "@/lib/category-icons";
 import { getUsualRate } from "@/lib/assets";
 import { guessRepayment } from "@/lib/debt";
-import { NOT_SPENDING, type SpendingLog, type Transaction } from "@/lib/spending";
+import { merchantKey, NOT_SPENDING, type SpendingLog, type Transaction } from "@/lib/spending";
 
 /**
  * The app's own state, taken apart into tables and put back together. The app
@@ -32,9 +34,9 @@ export class RevisionConflict extends Error {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The app’s ids are UUIDs, except old and imported ones. Those always turn into the same UUID, a different one for each person. */
-export function toUuid(id: string, userId: string): string {
+export function toUuid(id: string, spaceId: string): string {
   if (UUID.test(id)) return id.toLowerCase();
-  const text = `${userId}/${id}`;
+  const text = `${spaceId}/${id}`;
   let hex = "";
   for (let part = 0; part < 4; part += 1) {
     let hash = 0x811c9dc5 ^ (part * 0x9e3779b1);
@@ -44,10 +46,38 @@ export function toUuid(id: string, userId: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20)}`;
 }
 
-/** "lunchmoney:123" came from an app; anything else was typed or read from a file. */
-function sourceOf(id: string): { source: string; external_id: string | null } {
-  const [, source, external] = /^([^:]+):(.+)$/.exec(id) ?? [];
-  return source && external ? { source, external_id: external } : { source: "person", external_id: null };
+/** Both names of every row that has two: the app's own and the database's. */
+interface Ids {
+  toRow(appId: string): string;
+  /** Swaps every known uuid in `value`, keys included, for the app's own id. */
+  toApp<T>(value: T): T;
+}
+
+async function readIds(db: Db, spaceId: string): Promise<Ids> {
+  const rows = await db.query<{ id: string; app_id: string | null; source: string; kind: RecordName["kind"]; external_id: string }>(`
+    select id, app_id, null as source, null as kind, null as external_id from app_ids
+    union all
+    select coalesce(r.transaction_id, r.account_id), null, c.source, r.kind, r.external_id
+    from source_records r join connections c on c.id = r.connection_id
+    where coalesce(r.transaction_id, r.account_id) is not null and r.kind in ('account', 'transaction')`);
+  const toUuids = new Map<string, string>();
+  const toAppIds = new Map<string, string>();
+  for (const { id, app_id, source, kind, external_id } of rows) {
+    const appId = app_id ?? toAppId({ source, kind, externalId: external_id });
+    if (!appId) continue;
+    toUuids.set(appId, id);
+    if (!toAppIds.has(id)) toAppIds.set(id, appId);
+  }
+  const walk = (part: unknown): unknown => {
+    if (typeof part === "string") return toAppIds.get(part) ?? part;
+    if (Array.isArray(part)) return part.map(walk);
+    if (typeof part !== "object" || part === null) return part;
+    return Object.fromEntries(Object.entries(part).map(([key, inner]) => [toAppIds.get(key) ?? key, walk(inner)]));
+  };
+  return {
+    toRow: (appId) => toUuids.get(appId) ?? toUuid(appId, spaceId),
+    toApp: <T,>(value: T) => (toAppIds.size === 0 ? value : (walk(value) as T)),
+  };
 }
 
 const APP_KIND: Record<AccountKind, AssetKind | "debt" | null> = {
@@ -76,46 +106,54 @@ function debtKind(label: string, debt: DebtDetails): AccountKind {
 /** Returns the new revision. Throws RevisionConflict if `revision` isn't the latest. */
 export async function saveState(
   db: Db,
-  userId: string,
+  spaceId: string,
   changes: AppChanges,
   { revision, today }: { revision: number; today: string },
 ): Promise<number> {
+  const ids = await readIds(db, spaceId);
   const [before] = await db.query<{ seen: string[] | null }>("select settings->'accountIds' as seen from plans where is_current");
-  const plan = await claimPlan(db, userId, revision, changes.currentPlan);
-  if (changes.currentPlan) await savePlan(db, userId, plan.id, changes.currentPlan, new Set(before?.seen ?? []), today);
-  await saveIds(db, userId, [
-    ...(changes.currentPlan ? [...changes.currentPlan.budgetItems, ...changes.currentPlan.incomeItems, ...changes.currentPlan.categories] : []),
-    ...(changes.currentPlan?.settings.assets ?? []), ...(changes.spending?.transactions ?? []), ...(changes.savedBudgets ?? []),
-  ].map(({ id }) => id));
-  if (changes.savedBudgets) await saveSavedPlans(db, userId, changes.savedBudgets);
-  if (changes.spending) await saveSpending(db, userId, plan.id, changes.spending);
+  const plan = await claimPlan(db, spaceId, ids, revision, changes.currentPlan);
+  if (changes.currentPlan) await savePlan(db, spaceId, ids, plan.id, changes.currentPlan, new Set(before?.seen ?? []), today);
+  if (changes.savedBudgets) await saveSavedPlans(db, spaceId, ids, changes.savedBudgets);
+  if (changes.spending) await saveSpending(db, spaceId, ids, changes.spending, revision === 0);
+  await saveIds(db, spaceId, ids, changes.currentPlan, changes);
   return plan.revision;
 }
 
-/** Remembers ids that aren't uuids, so the app gets back the ones it knows. */
-async function saveIds(db: Db, userId: string, ids: string[]): Promise<void> {
-  const rows = [...new Set(ids)].filter((id) => !UUID.test(id)).map((id) => ({ user_id: userId, id: toUuid(id, userId), app_id: id }));
-  if (rows.length > 0) await insertRows(db, "app_ids", { user_id: "uuid", id: "uuid", app_id: "text" }, rows, "on conflict do nothing");
+/**
+ * Remembers ids that aren't uuids, so the app gets back the ones it knows. One that
+ * names something at a source becomes that source's record instead, so importing the
+ * same thing on the server finds it here.
+ */
+async function saveIds(db: Db, spaceId: string, ids: Ids, plan: BudgetPlan | undefined, changes: AppChanges): Promise<void> {
+  const accounts = [...(plan?.settings.assets ?? []), ...(plan?.budgetItems ?? []).filter(({ debt }) => debt)].map(({ id }) => id);
+  const transactions = (changes.spending?.transactions ?? []).map(({ id }) => id);
+  const records = [
+    ...accounts.map((id) => ({ name: toRecord(id), account_id: ids.toRow(id) })),
+    ...transactions.map((id) => ({ name: toRecord(id), transaction_id: ids.toRow(id) })),
+  ].flatMap(({ name, ...row }) => (name ? [{ ...row, ...name, external_id: name.externalId }] : []));
+  for (const [source, rows] of Map.groupBy(records, (row) => row.source)) {
+    const [connection] = await db.query<{ id: string }>(
+      `insert into connections (space_id, source) values ($1, $2)
+       on conflict (space_id, source, external_id) do update set source = excluded.source returning id`, [spaceId, source]);
+    for (const [kind, some] of Map.groupBy(rows, (row) => row.kind)) await saveRecords(db, spaceId, connection.id, kind, some);
+  }
+  const others = [
+    ...(plan ? [...plan.budgetItems, ...plan.incomeItems, ...plan.categories].map(({ id }) => id) : []),
+    ...accounts, ...transactions, ...(changes.savedBudgets ?? []).map(({ id }) => id),
+  ];
+  await insertRows(db, "app_ids", { space_id: "uuid", id: "uuid", app_id: "text" },
+    [...new Set(others)].filter((id) => !UUID.test(id) && !toRecord(id)).map((id) => ({ space_id: spaceId, id: ids.toRow(id), app_id: id })),
+    "on conflict do nothing");
 }
 
-/** Swaps every known uuid in `value`, keys included, for the app's own id. */
-function restoreIds<T>(value: T, appIds: Map<string, string>): T {
-  const walk = (part: unknown): unknown => {
-    if (typeof part === "string") return appIds.get(part) ?? part;
-    if (Array.isArray(part)) return part.map(walk);
-    if (typeof part !== "object" || part === null) return part;
-    return Object.fromEntries(Object.entries(part).map(([key, inner]) => [appIds.get(key) ?? key, walk(inner)]));
-  };
-  return appIds.size === 0 ? value : (walk(value) as T);
-}
-
-async function claimPlan(db: Db, userId: string, revision: number, plan?: BudgetPlan) {
+async function claimPlan(db: Db, spaceId: string, ids: Ids, revision: number, plan?: BudgetPlan) {
   const kept = plan && {
     ...plan.settings, assets: undefined, planId: plan.id, planCreatedAt: plan.createdAt,
     // What the app knows about. Leaving one of these out later means it was removed.
     accountIds: [
-      ...(plan.settings.assets ?? []).map(({ id }) => toUuid(id, userId)),
-      ...plan.budgetItems.flatMap(({ id, debt }) => (debt ? [toUuid(id, userId)] : [])),
+      ...(plan.settings.assets ?? []).map(({ id }) => ids.toRow(id)),
+      ...plan.budgetItems.flatMap(({ id, debt }) => (debt ? [ids.toRow(id)] : [])),
     ],
   };
   const [updated] = await db.query<{ id: string; revision: number }>(
@@ -126,9 +164,9 @@ async function claimPlan(db: Db, userId: string, revision: number, plan?: Budget
   if (updated) return updated;
   if (revision !== 0) throw new RevisionConflict();
   const [added] = await db.query<{ id: string; revision: number }>(
-    `insert into plans (user_id, name, settings) values ($1, $2, coalesce($3::jsonb, '{}'))
+    `insert into plans (space_id, name, settings) values ($1, $2, coalesce($3::jsonb, '{}'))
      on conflict do nothing returning id, revision`,
-    [userId, plan?.name ?? null, kept ? JSON.stringify(kept) : null]);
+    [spaceId, plan?.name ?? null, kept ? JSON.stringify(kept) : null]);
   if (!added) throw new RevisionConflict();
   return added;
 }
@@ -155,7 +193,7 @@ function readMoney(db: Db) {
            (select r.annual_rate::float8 from account_rates r where r.account_id = ac.id and r.starts_on <= current_date
              order by r.starts_on desc limit 1) as rate,
            max(pr.annual_rate)::float8 as rule_rate,
-           exists (select 1 from account_links l where l.account_id = ac.id) as is_linked
+           exists (select 1 from source_records r where r.account_id = ac.id) as is_linked
     from accounts ac
     left join holdings_on(current_date) h on h.account_id = ac.id
     left join assets a on a.id = h.asset_id
@@ -164,16 +202,16 @@ function readMoney(db: Db) {
     group by ac.id order by ac.sort_order, ac.created_at, ac.id`);
 }
 
-async function savePlan(db: Db, userId: string, planId: string, plan: BudgetPlan, seen: Set<string>, today: string) {
+async function savePlan(db: Db, spaceId: string, ids: Ids, planId: string, plan: BudgetPlan, seen: Set<string>, today: string) {
   await db.query("update categories set is_archived = true where id in (select category_id from plan_categories where plan_id = $1)", [planId]);
   await insertRows(db, "categories",
     {
-      id: "uuid", user_id: "uuid", parent_id: "uuid", name: "text", kind: "text", color: "text", icon: "text",
+      id: "uuid", space_id: "uuid", parent_id: "uuid", name: "text", kind: "text", color: "text", icon: "text",
       sort_order: "int", is_archived: "boolean",
     },
     plan.categories.map((category) => ({
-      id: toUuid(category.id, userId), user_id: userId,
-      parent_id: category.parentCategoryId ? toUuid(category.parentCategoryId, userId) : null,
+      id: ids.toRow(category.id), space_id: spaceId,
+      parent_id: category.parentCategoryId ? ids.toRow(category.parentCategoryId) : null,
       name: category.name, kind: category.kind ?? null, color: category.colorToken,
       icon: category.icon ?? null, sort_order: category.sortOrder, is_archived: false,
     })),
@@ -181,23 +219,24 @@ async function savePlan(db: Db, userId: string, planId: string, plan: BudgetPlan
        color = excluded.color, icon = excluded.icon, sort_order = excluded.sort_order, is_archived = false`);
   await db.query("delete from plan_categories where plan_id = $1", [planId]);
   await insertRows(db, "plan_categories",
-    { user_id: "uuid", plan_id: "uuid", category_id: "uuid", target_percentage: "numeric" },
+    { space_id: "uuid", plan_id: "uuid", category_id: "uuid", target_percentage: "numeric" },
     plan.categories.map((category) => ({
-      user_id: userId, plan_id: planId, category_id: toUuid(category.id, userId), target_percentage: category.targetPercentage,
+      space_id: spaceId, plan_id: planId, category_id: ids.toRow(category.id), target_percentage: category.targetPercentage,
     })));
 
-  await saveMoney(db, userId, plan, seen, today);
+  await saveMoney(db, spaceId, ids, plan, seen, today);
 
+  const month = `${today.slice(0, 7)}-01`;
   const items = [
     ...plan.incomeItems.map((item) => ({
-      id: toUuid(item.id, userId), user_id: userId, plan_id: planId, category_id: null, direction: "in", label: item.label,
+      id: ids.toRow(item.id), space_id: spaceId, plan_id: planId, category_id: null, direction: "in", label: item.label,
       monthly_amount: item.amount, sort_order: item.sortOrder, account_id: null, repayment: null,
       pay: item.pay ?? null, from_pay: null, is_archived: false,
     })),
     ...plan.budgetItems.map((item) => ({
-      id: toUuid(item.id, userId), user_id: userId, plan_id: planId,
-      category_id: item.categoryId ? toUuid(item.categoryId, userId) : null, direction: "out", label: item.label,
-      monthly_amount: item.amount, sort_order: item.sortOrder, account_id: item.debt ? toUuid(item.id, userId) : null,
+      id: ids.toRow(item.id), space_id: spaceId, plan_id: planId,
+      category_id: item.categoryId ? ids.toRow(item.categoryId) : null, direction: "out", label: item.label,
+      monthly_amount: item.amount, sort_order: item.sortOrder, account_id: item.debt ? ids.toRow(item.id) : null,
       repayment: item.debt?.repayment ?? null, pay: null, from_pay: item.fromPay ?? null, is_archived: false,
     })),
   ];
@@ -209,10 +248,12 @@ async function savePlan(db: Db, userId: string, planId: string, plan: BudgetPlan
   await db.query(
     `delete from plan_items i where plan_id = $1 and is_archived
        and not exists (select 1 from transactions t where t.plan_item_id = i.id)
-       and not exists (select 1 from merchants m where m.plan_item_id = i.id)`, [planId]);
+       and not exists (select 1 from merchants m where m.plan_item_id = i.id)
+       -- Part of what an earlier month's plan said.
+       and not exists (select 1 from plan_item_history h where h.plan_item_id = i.id and h.starts_on < $2)`, [planId, month]);
   await insertRows(db, "plan_items",
     {
-      id: "uuid", user_id: "uuid", plan_id: "uuid", category_id: "uuid", direction: "text", label: "text",
+      id: "uuid", space_id: "uuid", plan_id: "uuid", category_id: "uuid", direction: "text", label: "text",
       monthly_amount: "numeric", sort_order: "int", account_id: "uuid", repayment: "jsonb", pay: "jsonb",
       from_pay: "jsonb", is_archived: "boolean",
     }, items,
@@ -220,46 +261,60 @@ async function savePlan(db: Db, userId: string, planId: string, plan: BudgetPlan
        monthly_amount = excluded.monthly_amount, sort_order = excluded.sort_order, account_id = excluded.account_id,
        repayment = excluded.repayment, pay = excluded.pay, from_pay = excluded.from_pay, is_archived = false`);
 
+  // One line per change, at most one a month: the last word on what that month's plan was.
+  await db.query(
+    `insert into plan_item_history (space_id, plan_item_id, starts_on, monthly_amount, category_id)
+     select i.space_id, i.id, $2, case when not i.is_archived then i.monthly_amount end, i.category_id
+     from plan_items i
+     left join lateral (
+       select monthly_amount, category_id from plan_item_history where plan_item_id = i.id and starts_on <= $2 order by starts_on desc limit 1
+     ) h on true
+     where i.plan_id = $1
+       and case when i.is_archived then h.monthly_amount is not null
+                else (h.monthly_amount, h.category_id) is distinct from (i.monthly_amount, i.category_id) end
+     on conflict (plan_item_id, starts_on) do update set monthly_amount = excluded.monthly_amount, category_id = excluded.category_id`,
+    [planId, month]);
+
   await db.query("delete from scenarios where plan_id = $1", [planId]);
   await insertRows(db, "scenarios",
-    { id: "uuid", user_id: "uuid", plan_id: "uuid", sort_order: "int", label: "text", document: "jsonb" },
+    { id: "uuid", space_id: "uuid", plan_id: "uuid", sort_order: "int", label: "text", document: "jsonb" },
     (plan.scenarios ?? []).map((scenario, index) => ({
-      id: toUuid(scenario.id, userId), user_id: userId, plan_id: planId, sort_order: index, label: scenario.label, document: scenario,
+      id: ids.toRow(scenario.id), space_id: spaceId, plan_id: planId, sort_order: index, label: scenario.label, document: scenario,
     })));
 }
 
 /** The plan's assets and debts, written as facts about accounts as of today. */
-async function saveMoney(db: Db, userId: string, plan: BudgetPlan, seen: Set<string>, today: string) {
+async function saveMoney(db: Db, spaceId: string, ids: Ids, plan: BudgetPlan, seen: Set<string>, today: string) {
   const current = new Map((await readMoney(db)).map((account) => [account.id, account]));
   const [money] = await db.query<{ id: string }>(
-    "select a.id from assets a join profiles me on me.base_currency = a.symbol where a.kind = 'currency'");
+    "select a.id from assets a join spaces me on me.base_currency = a.symbol where a.kind = 'currency' and me.id = $1", [spaceId]);
   const wanted = [
     ...(plan.settings.assets ?? []).map((asset) => ({
-      id: toUuid(asset.id, userId), name: asset.label, value: asset.value, rate: asset.annualRate ?? null,
+      id: ids.toRow(asset.id), name: asset.label, value: asset.value, rate: asset.annualRate ?? null,
       kind: ACCOUNT_KIND[asset.kind], isThing: THINGS.has(asset.kind), appKind: asset.kind as AssetKind | "debt",
     })),
     ...plan.budgetItems.flatMap((item) =>
       item.debt
         ? [{
-            id: toUuid(item.id, userId), name: item.label, value: -item.debt.balance, rate: item.debt.annualRate,
+            id: ids.toRow(item.id), name: item.label, value: -item.debt.balance, rate: item.debt.annualRate,
             kind: debtKind(item.label, item.debt), isThing: false, appKind: "debt" as const,
           }]
         : [],
     ),
   ];
-  const ids = new Set(wanted.map(({ id }) => id));
+  const kept = new Set(wanted.map(({ id }) => id));
   // Left out of the plan means gone; its past stays part of net worth. One the app
   // never saw, such as a fresh import, is only news to it.
-  const gone = [...current.values()].filter(({ id }) => seen.has(id) && !ids.has(id)).map(({ id }) => id);
+  const gone = [...current.values()].filter(({ id }) => seen.has(id) && !kept.has(id)).map(({ id }) => id);
   if (gone.length > 0) {
     await db.query("update accounts set closed_on = $2 where id in (select value::uuid from jsonb_array_elements_text($1::jsonb))", [JSON.stringify(gone), today]);
   }
-  await insertRows(db, "accounts", { id: "uuid", user_id: "uuid", name: "text", kind: "text", sort_order: "int" },
+  await insertRows(db, "accounts", { id: "uuid", space_id: "uuid", name: "text", kind: "text", sort_order: "int" },
     wanted.map(({ id, name, kind }, index) => {
       const known = current.get(id);
       // A bank knows chequing from savings; the app only knows it's cash.
       const isSame = known && APP_KIND[known.kind] === APP_KIND[kind];
-      return { id, user_id: userId, name, kind: isSame ? known.kind : kind, sort_order: index };
+      return { id, space_id: spaceId, name, kind: isSame ? known.kind : kind, sort_order: index };
     }),
     "on conflict (id) do update set name = excluded.name, kind = excluded.kind, sort_order = excluded.sort_order, closed_on = null");
 
@@ -271,14 +326,14 @@ async function saveMoney(db: Db, userId: string, plan: BudgetPlan, seen: Set<str
   for (const account of wanted) {
     const known = current.get(account.id);
     const isChanged = !known || Math.abs(known.value - account.value) >= 0.005;
-    const row = { user_id: userId, account_id: account.id, on_date: today, source: "person" };
+    const row = { space_id: spaceId, account_id: account.id, on_date: today, source: "person" };
     // A home or car that a feed only gives a value for stays an amount of money.
     const isAmount = known !== undefined && known.holdings > 0 && known.is_currency;
     if (account.isThing && !isAmount) {
       const assetId = known?.asset_id ?? account.id;
       if (!known?.asset_id) {
         things.push({
-          id: assetId, owner_id: userId, name: account.name, quote: "CAD",
+          id: assetId, owner_id: spaceId, name: account.name, quote: "CAD",
           kind: account.appKind === "home" ? "property" : account.appKind,
         });
         balances.push({ ...row, asset_id: assetId, units: 1 });
@@ -296,7 +351,7 @@ async function saveMoney(db: Db, userId: string, plan: BudgetPlan, seen: Set<str
       balances.push({ ...row, asset_id: known?.asset_id ?? money.id, units: account.value });
     }
     if (account.rate !== null && account.rate !== known?.rate) {
-      rates.push({ user_id: userId, account_id: account.id, starts_on: today, annual_rate: account.rate });
+      rates.push({ space_id: spaceId, account_id: account.id, starts_on: today, annual_rate: account.rate });
     } else if (account.rate === null && known && known.rate !== null) {
       await db.query("delete from account_rates where account_id = $1", [account.id]);
     }
@@ -308,27 +363,27 @@ async function saveMoney(db: Db, userId: string, plan: BudgetPlan, seen: Set<str
   await insertRows(db, "price_rules", { asset_id: "uuid", method: "text", annual_rate: "numeric" }, rules,
     "on conflict (asset_id) do update set method = excluded.method, annual_rate = excluded.annual_rate");
   await insertRows(db, "balances",
-    { user_id: "uuid", account_id: "uuid", asset_id: "uuid", on_date: "date", units: "numeric", source: "text" }, balances,
+    { space_id: "uuid", account_id: "uuid", asset_id: "uuid", on_date: "date", units: "numeric", source: "text" }, balances,
     "on conflict (account_id, asset_id, on_date) do update set units = excluded.units, source = excluded.source, is_estimate = false");
-  await insertRows(db, "account_rates", { user_id: "uuid", account_id: "uuid", starts_on: "date", annual_rate: "numeric" }, rates,
+  await insertRows(db, "account_rates", { space_id: "uuid", account_id: "uuid", starts_on: "date", annual_rate: "numeric" }, rates,
     "on conflict (account_id, starts_on) do update set annual_rate = excluded.annual_rate");
 }
 
-async function saveSavedPlans(db: Db, userId: string, saved: SavedBudget[]) {
+async function saveSavedPlans(db: Db, spaceId: string, ids: Ids, saved: SavedBudget[]) {
   await db.query("delete from saved_plans where not (id in (select value::uuid from jsonb_array_elements_text($1::jsonb)))",
-    [JSON.stringify(saved.map(({ id }) => toUuid(id, userId)))]);
+    [JSON.stringify(saved.map(({ id }) => ids.toRow(id)))]);
   await insertRows(db, "saved_plans",
-    { id: "uuid", user_id: "uuid", name: "text", document: "jsonb", created_at: "timestamptz", modified_at: "timestamptz" },
+    { id: "uuid", space_id: "uuid", name: "text", document: "jsonb", created_at: "timestamptz", modified_at: "timestamptz" },
     saved.map(({ id, name, createdAt, lastModifiedAt, data, scenarios }) => ({
-      id: toUuid(id, userId), user_id: userId, name, document: { data, scenarios }, created_at: createdAt, modified_at: lastModifiedAt,
+      id: ids.toRow(id), space_id: spaceId, name, document: { data, scenarios }, created_at: createdAt, modified_at: lastModifiedAt,
     })),
     "on conflict (id) do update set name = excluded.name, document = excluded.document, modified_at = excluded.modified_at");
 }
 
-async function saveSpending(db: Db, userId: string, planId: string, log: SpendingLog) {
+async function saveSpending(db: Db, spaceId: string, ids: Ids, log: SpendingLog, isFirst: boolean) {
   // Targets from plans that aren't open any more have names but no row. Give them one.
   const known = new Set((await db.query<{ id: string }>("select id from categories union all select id from plan_items")).map(({ id }) => id));
-  const lost = Object.entries(log.names).filter(([id, names]) => names.length > 0 && !known.has(toUuid(id, userId)));
+  const lost = Object.entries(log.names).filter(([id, names]) => names.length > 0 && !known.has(ids.toRow(id)));
   const parents = new Map<string, string>();
   const added: object[] = [];
   for (const [id, names] of lost) {
@@ -336,51 +391,55 @@ async function saveSpending(db: Db, userId: string, planId: string, log: Spendin
     names.forEach((name, index) => {
       const isLast = index === names.length - 1;
       const path = names.slice(0, index + 1).join("\n");
-      const row = isLast ? toUuid(id, userId) : (parents.get(path) ?? toUuid(path, userId));
+      const row = isLast ? ids.toRow(id) : (parents.get(path) ?? toUuid(path, spaceId));
       if (!known.has(row)) {
         known.add(row);
-        added.push({ id: row, user_id: userId, parent_id: parent, name, is_archived: true });
+        added.push({ id: row, space_id: spaceId, parent_id: parent, name, is_archived: true });
       }
       if (!isLast) parents.set(path, row);
       parent = row;
     });
   }
-  await insertRows(db, "categories", { id: "uuid", user_id: "uuid", parent_id: "uuid", name: "text", is_archived: "boolean" }, added);
+  await insertRows(db, "categories", { id: "uuid", space_id: "uuid", parent_id: "uuid", name: "text", is_archived: "boolean" }, added);
 
   const items = new Map((await db.query<{ id: string; category_id: string | null }>("select id, category_id from plan_items")).map((item) => [item.id, item]));
   const place = (target: string | undefined) => {
-    const id = target && target !== NOT_SPENDING ? toUuid(target, userId) : null;
+    const id = target && target !== NOT_SPENDING ? ids.toRow(target) : null;
     if (!id || !known.has(id)) return { plan_item_id: null, category_id: null };
     const item = items.get(id);
     return item ? { plan_item_id: id, category_id: item.category_id } : { plan_item_id: null, category_id: id };
   };
 
-  const inbox = toUuid("purchases", userId);
+  const inbox = toUuid("purchases", spaceId);
   await db.query(
-    "insert into accounts (id, user_id, name, kind) values ($1, $2, 'Purchases', 'untracked') on conflict do nothing", [inbox, userId]);
+    "insert into accounts (id, space_id, name, kind) values ($1, $2, 'Purchases', 'untracked') on conflict do nothing", [inbox, spaceId]);
   const rows = log.transactions.map((transaction) => ({
-    id: toUuid(transaction.id, userId), on_date: transaction.date, units: -transaction.amount || 0, label: transaction.label,
+    id: ids.toRow(transaction.id), on_date: transaction.date, units: -transaction.amount || 0, label: transaction.label,
     is_spending: transaction.target !== NOT_SPENDING, ...place(transaction.target),
-    ...sourceOf(transaction.id), source_category: transaction.category ?? null,
+    // The app keeps which shops always go in one place; anything else was somebody's choice.
+    sorted_by: !transaction.target ? null : log.rules[merchantKey(transaction.label)] === transaction.target ? "rule" : "person",
+    source_category: transaction.category ?? null,
   }));
   await db.query(`
     with wanted as (
       select * from jsonb_to_recordset($1::jsonb) as r(
         id uuid, on_date date, units numeric, label text, is_spending boolean, plan_item_id uuid, category_id uuid,
-        source text, external_id text, source_category text)
+        sorted_by text, source_category text)
     ),
     removed as (
       delete from transactions t using assets a
       where a.id = t.asset_id and a.kind = 'currency' and t.kind not in ('trade', 'opening')
-        and not exists (select 1 from wanted w where w.id = t.id)
+        and not $4 and not exists (select 1 from wanted w where w.id = t.id)
     )
-    insert into transactions (id, user_id, account_id, asset_id, on_date, units, label, kind, plan_item_id, category_id, source, external_id, source_category)
-    select w.id, $2, $3, (select a.id from assets a join profiles me on me.base_currency = a.symbol where a.kind = 'currency'),
+    insert into transactions (id, space_id, account_id, asset_id, on_date, units, label, kind, plan_item_id, category_id, sorted_by, source_category)
+    select w.id, $2, $3, (select a.id from assets a join spaces me on me.base_currency = a.symbol where a.kind = 'currency' and me.id = $2),
            w.on_date, w.units, w.label, case when w.is_spending then 'spending' else 'transfer' end, w.plan_item_id, w.category_id,
-           w.source, w.external_id, w.source_category
+           w.sorted_by, w.source_category
     from wanted w
     on conflict (id) do update set on_date = excluded.on_date, units = excluded.units, label = excluded.label,
       plan_item_id = excluded.plan_item_id, category_id = excluded.category_id,
+      sorted_by = case when (transactions.plan_item_id, transactions.category_id) is distinct from (excluded.plan_item_id, excluded.category_id)
+                       then excluded.sorted_by else transactions.sorted_by end,
       source_category = coalesce(excluded.source_category, transactions.source_category),
       -- "Not spending" covers pay, transfers and more; keep whichever it was.
       kind = case when excluded.kind = 'spending' then 'spending'
@@ -388,15 +447,22 @@ async function saveSpending(db: Db, userId: string, planId: string, log: Spendin
       where (transactions.on_date, transactions.units, transactions.label, transactions.plan_item_id, transactions.category_id, transactions.kind = 'spending',
              coalesce(excluded.source_category, transactions.source_category))
         is distinct from (excluded.on_date, excluded.units, excluded.label, excluded.plan_item_id, excluded.category_id, excluded.kind = 'spending', transactions.source_category)`,
-    [JSON.stringify(rows), userId, inbox]);
+    [JSON.stringify(rows), spaceId, inbox, isFirst]);
+  // An app saving for the first time hasn't seen what was imported here before it. Its
+  // next save has to read that first, or it would count as removed.
+  if (isFirst) {
+    await db.query(
+      "update plans set revision = revision + 1 where is_current and exists (select 1 from transactions where id <> all ($1::uuid[]))",
+      [rows.map(({ id }) => id)]);
+  }
 
   await db.query("update merchants set category_id = null, plan_item_id = null, is_spending = true");
   await insertRows(db, "merchants",
-    { user_id: "uuid", key: "text", name: "text", category_id: "uuid", plan_item_id: "uuid", is_spending: "boolean" },
+    { space_id: "uuid", key: "text", name: "text", category_id: "uuid", plan_item_id: "uuid", is_spending: "boolean" },
     Object.entries(log.rules).map(([key, target]) => ({
-      user_id: userId, key, name: key, is_spending: target !== NOT_SPENDING, ...place(target),
+      space_id: spaceId, key, name: key, is_spending: target !== NOT_SPENDING, ...place(target),
     })),
-    `on conflict (user_id, key) do update set category_id = excluded.category_id,
+    `on conflict (space_id, key) do update set category_id = excluded.category_id,
        plan_item_id = excluded.plan_item_id, is_spending = excluded.is_spending`);
 }
 
@@ -409,7 +475,7 @@ export interface StoredState extends AppState {
 }
 
 /** Null when nothing has been stored yet. */
-export async function loadState(db: Db): Promise<StoredState | null> {
+export async function loadState(db: Db, spaceId: string): Promise<StoredState | null> {
   const [row] = await db.query<{
     id: string; name: string | null; revision: number; updated_at: string | Date;
     settings: BudgetPlan["settings"] & { planId?: string; planCreatedAt?: string; accountIds?: string[] };
@@ -484,15 +550,14 @@ export async function loadState(db: Db): Promise<StoredState | null> {
     id: string; name: string; document: Pick<SavedBudget, "data" | "scenarios">; created_at: string; modified_at: string;
   }>("select id, name, document, created_at, modified_at from saved_plans order by created_at, id");
 
-  const appIds = new Map((await db.query<{ id: string; app_id: string }>("select id, app_id from app_ids")).map(({ id, app_id }) => [id, app_id]));
-
+  const ids = await readIds(db, spaceId);
   return {
     revision: row.revision,
-    currentPlan: restoreIds(currentPlan, appIds),
+    currentPlan: ids.toApp(currentPlan),
     savedBudgets: saved.map(({ id, name, document, created_at, modified_at }) => ({
-      id: appIds.get(id) ?? id, name, ...document, createdAt: new Date(created_at).toISOString(), lastModifiedAt: new Date(modified_at).toISOString(),
+      id: ids.toApp(id), name, ...document, createdAt: new Date(created_at).toISOString(), lastModifiedAt: new Date(modified_at).toISOString(),
     })),
-    spending: restoreIds(await loadSpending(db, categories, items), appIds),
+    spending: ids.toApp(await loadSpending(db, categories, items)),
   };
 }
 

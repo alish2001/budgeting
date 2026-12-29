@@ -9,6 +9,7 @@ export interface MarketPrice {
 export interface MarketSource {
   /** Matches `price_rules.provider`. */
   name: string;
+  /** What it traded at on each day, not adjusted for splits that came later (see `asset_splits`). */
   read(symbol: string, since: string, until: string): Promise<MarketPrice[]>;
 }
 

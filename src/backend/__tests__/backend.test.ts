@@ -3,8 +3,9 @@ import type { Database, Db } from "@/backend/db";
 import { createInPage } from "@/backend/in-page";
 import { currency, type ImportBatch } from "@/backend/imports/batch";
 import { readLunchMoneyData, type LunchMoneyData } from "@/backend/imports/lunch-money";
-import { findAssets, writeBatch } from "@/backend/imports/write";
+import { findAssets, saveRecords, writeBatch } from "@/backend/imports/write";
 import { migrate } from "@/backend/migrations";
+import { addPerson } from "@/backend/people";
 import { loadState, RevisionConflict, saveState, toUuid, type AppState } from "@/backend/plan-store";
 import { bankOfCanada, refreshMarketPrices } from "@/backend/prices/market";
 import { loanBalancesSince, pricesBetween, refreshEstimates } from "@/backend/prices/estimates";
@@ -30,7 +31,7 @@ beforeAll(async () => {
 async function person(): Promise<string> {
   people += 1;
   const id = `00000000-0000-4000-8000-${String(people).padStart(12, "0")}`;
-  await database.asSystem((db) => db.query("insert into profiles (id) values ($1)", [id]));
+  await addPerson(database, id);
   return id;
 }
 
@@ -82,7 +83,6 @@ describe("history", () => {
 
   test("every step agrees with asking about that day alone", async () => {
     const me = await person();
-    await database.asSystem((db) => db.query("delete from profiles where id = $1", [me]));
     await addSample(database, TODAY, me);
     await database.asUser(me, async (db) => {
       const history = await getWorthHistory(db, daysAgo(3600), TODAY, 97);
@@ -119,9 +119,50 @@ describe("history", () => {
   });
 });
 
+describe("things that change over time", () => {
+  test("a split leaves the total alone, whichever side of it something was written down", async () => {
+    const me = await person();
+    const shares = { kind: "stock", symbol: "SPLT", quote: "CAD" } as const;
+    const ids = await findAssets(database, [shares]);
+    await setPrice("SPLT", daysAgo(300), 300);
+    await setPrice("SPLT", daysAgo(50), 110);
+    await setPrice("CAD", "2000-01-01", 0.75);
+    await database.asSystem((db) => db.query("insert into asset_splits values ($1, $2, 3)", [ids.get("stock:SPLT"), daysAgo(100)]));
+    await writeBatch(database, me, batch({
+      transactions: [
+        line("1", daysAgo(200), 10, { asset: shares, kind: "trade", unitPrice: 300 }),
+        line("2", daysAgo(40), 5, { asset: shares, kind: "trade" }),
+      ],
+    }));
+    await database.asUser(me, async (db) => {
+      const at = async (days: number) => (await getHoldings(db, daysAgo(days))).map(({ units, price, value }) => [units, price, value]);
+      expect(await at(101)).toEqual([[10, 300, 3000]]);
+      // The last price is from before the split, and is still right.
+      expect(await at(100)).toEqual([[30, 100, 3000]]);
+      expect(await at(50)).toEqual([[30, 110, 3300]]);
+      expect(await at(0)).toEqual([[35, 110, 3850]]);
+      expect((await getWorthHistory(db, daysAgo(150), TODAY, 50)).map(({ total }) => total)).toEqual([3000, 3000, 3300, 3850]);
+    });
+  });
+
+  test("a renewed mortgage changes its payment, and how often, from that day", () => {
+    const history = loanBalancesSince({
+      principal: 1000, startedOn: "2024-01-01", compoundsPerYear: 12, rates: [{ startsOn: "2024-01-01", annualRate: 0 }],
+      payments: [
+        { startsOn: "2024-01-01", amount: 100, perYear: 12 }, { startsOn: "2024-03-01", amount: 50, perYear: 12 },
+        { startsOn: "2024-04-10", amount: 10, perYear: 26 },
+      ],
+    }, [], "2024-05-10");
+    expect(history.map(({ on, value }) => [on, value])).toEqual([
+      ["2024-01-01", 1000], ["2024-02-01", 900], ["2024-03-01", 850], ["2024-04-01", 800],
+      ["2024-04-10", 790], ["2024-04-24", 780], ["2024-05-08", 770],
+    ]);
+  });
+});
+
 describe("estimates", () => {
   const terms = (payment: number) => ({
-    principal: 24_000, startedOn: "2024-01-15", payment, paymentsPerYear: 12, compoundsPerYear: 12,
+    principal: 24_000, startedOn: "2024-01-15", payments: [{ startsOn: "2024-01-15", amount: payment, perYear: 12 }], compoundsPerYear: 12,
     rates: [{ startsOn: "2024-01-15", annualRate: 6 }],
   });
 
@@ -142,7 +183,7 @@ describe("estimates", () => {
   test("every other week lands every 14 days, and the rate can change", () => {
     const history = loanBalancesSince(
       {
-        principal: 100_000, startedOn: "2024-01-01", payment: 0, paymentsPerYear: 26, compoundsPerYear: 2,
+        principal: 100_000, startedOn: "2024-01-01", payments: [{ startsOn: "2024-01-01", amount: 0, perYear: 26 }], compoundsPerYear: 2,
         rates: [{ startsOn: "2024-01-01", annualRate: 4 }, { startsOn: "2024-07-02", annualRate: 0 }],
       }, [], "2024-12-31");
     expect(history[1].on).toBe("2024-01-15");
@@ -160,8 +201,8 @@ describe("estimates", () => {
 
   test("something bought years ago brings its past with it, loan and all", async () => {
     const me = await person();
-    await database.asUser(me, async (db) => {
-      await addPastPurchase(db, me, {
+    await database.asUser(me, async (db, space) => {
+      await addPastPurchase(db, space, {
         kind: "vehicle", name: "Wagon", boughtOn: daysAgo(730), price: 30_000, worthNow: 20_000,
         loan: { principal: 25_000, annualRate: 0, payment: 500 },
       }, TODAY);
@@ -200,7 +241,7 @@ describe("imports", () => {
     const first = batch({ transactions: [line("1", TODAY, -5, { category: ["Food", "Coffee"] }), line("2", TODAY, -5)] });
     expect(await writeBatch(database, me, first)).toMatchObject({ accounts: 1, added: 2, updated: 0, duplicates: 0 });
     expect(await writeBatch(database, me, first)).toMatchObject({ added: 0, updated: 0, duplicates: 0 });
-    await database.asUser(me, (db) => db.query("update transactions set category_id = null where external_id = '1'"));
+    await database.asUser(me, (db) => db.query("update transactions set category_id = null where label = 'Shop 1'"));
     const fixed = batch({ transactions: [line("1", TODAY, -6, { category: ["Food", "Coffee"] })] });
     expect(await writeBatch(database, me, fixed)).toMatchObject({ added: 0, updated: 1 });
     const rows = await database.asUser(me, (db) => db.query("select units::float8, category_id from transactions order by units"));
@@ -212,13 +253,43 @@ describe("imports", () => {
   test("the same purchase from a second source counts once, but two coffees stay two", async () => {
     const me = await person();
     await writeBatch(database, me, batch({ transactions: [line("1", TODAY, -5)] }));
-    await database.asUser(me, async (db) => {
-      const [{ account_id }] = await db.query<{ account_id: string }>("select account_id from account_links");
-      const [{ id }] = await db.query<{ id: string }>("insert into connections (user_id, source) values ($1, 'csv') returning id", [me]);
-      await db.query("insert into account_links values ($1, $2, 'a', $3)", [me, id, account_id]);
+    await database.asUser(me, async (db, space) => {
+      const [{ account_id }] = await db.query<{ account_id: string }>("select account_id from source_records where kind = 'account'");
+      const [{ id }] = await db.query<{ id: string }>("insert into connections (space_id, source) values ($1, 'csv') returning id", [space]);
+      await saveRecords(db, space, id, "account", [{ external_id: "a", account_id }]);
     });
     const file = { ...batch({ transactions: [line("x", TODAY, -5), line("y", TODAY, -5)] }), source: "csv" };
     expect(await writeBatch(database, me, file)).toMatchObject({ added: 1, duplicates: 1 });
+  });
+
+  test("what a person removed stays removed, and what the source said is kept whole", async () => {
+    const me = await person();
+    const both = batch({ transactions: [line("1", TODAY, -5, { raw: { id: 1, mcc: "5814" } }), line("2", TODAY, -7)] });
+    await writeBatch(database, me, both);
+    await database.asUser(me, (db) => db.query("delete from transactions where label = 'Shop 1'"));
+    expect(await writeBatch(database, me, both)).toMatchObject({ added: 0, duplicates: 0 });
+    await database.asUser(me, async (db) => {
+      expect(await db.query("select label from transactions")).toEqual([{ label: "Shop 2" }]);
+      expect(await db.query("select payload from source_records where external_id = '1'")).toEqual([{ payload: { id: 1, mcc: "5814" } }]);
+      await db.query("delete from accounts");
+    });
+    expect(await writeBatch(database, me, both)).toMatchObject({ accounts: 0, added: 0 });
+  });
+
+  test("two banks through one source stay apart", async () => {
+    const me = await person();
+    const from = (login: string) => ({ ...batch({ transactions: [line("1", TODAY, -5)] }), login });
+    expect(await writeBatch(database, me, from("bank-a"))).toMatchObject({ added: 1 });
+    expect(await writeBatch(database, me, from("bank-b"))).toMatchObject({ added: 1 });
+    expect(await writeBatch(database, me, from("bank-a"))).toMatchObject({ added: 0 });
+    expect(await database.asUser(me, (db) => db.query("select 1 from accounts"))).toHaveLength(2);
+  });
+
+  test("one ticker on two exchanges is two companies", async () => {
+    const [toronto, newYork] = [{ kind: "stock", symbol: "DUP", market: "XTSE" }, { kind: "stock", symbol: "dup", market: "XNYS" }] as const;
+    const ids = await findAssets(database, [toronto, newYork]);
+    expect(new Set(ids.values()).size).toBe(2);
+    expect(await findAssets(database, [newYork, toronto])).toEqual(ids);
   });
 
   test("Lunch Money's accounts, history and purchases", async () => {
@@ -268,14 +339,16 @@ describe("imports", () => {
   });
 });
 
+const spaceOf = (person: string) => database.asUser(person, async (_, space) => space);
+
 describe("privacy", () => {
   test("nobody sees or changes anyone else's rows, even without a where", async () => {
     const [mine, theirs] = [await person(), await person()];
     await writeBatch(database, theirs, batch({ transactions: [line("1", TODAY, -5)] }));
-    await database.asUser(theirs, (db) => addPastPurchase(db, theirs, { kind: "property", name: "Secret cabin", boughtOn: "2020-01-01", price: 1, worthNow: null, loan: null }, TODAY));
+    await database.asUser(theirs, (db, space) => addPastPurchase(db, space, { kind: "property", name: "Secret cabin", boughtOn: "2020-01-01", price: 1, worthNow: null, loan: null }, TODAY));
     await database.asUser(mine, async (db) => {
       const tables = await db.query<{ name: string }>(
-        "select c.relname as name from pg_class c join pg_attribute a on a.attrelid = c.oid where a.attname = 'user_id' and c.relkind = 'r' and c.relnamespace = 'public'::regnamespace");
+        "select c.relname as name from pg_class c join pg_attribute a on a.attrelid = c.oid where a.attname = 'space_id' and c.relname <> 'members' and c.relkind = 'r' and c.relnamespace = 'public'::regnamespace");
       expect(tables.length).toBeGreaterThan(15);
       for (const { name } of tables) expect(await db.query(`select 1 from ${name}`)).toEqual([]);
       expect(await db.query("select 1 from assets where owner_id is not null")).toEqual([]);
@@ -283,11 +356,36 @@ describe("privacy", () => {
       expect(await db.query("select 1 from spending")).toEqual([]);
     });
     const attempt = (sql: string, params: unknown[]) => database.asUser(mine, (db) => db.query(sql, params));
-    expect(attempt("insert into accounts (user_id, name, kind) values ($1, 'x', 'other')", [theirs])).rejects.toThrow("row-level security");
-    expect(attempt("insert into prices (asset_id, on_date, price, source) select id, current_date, 1, 'x' from assets where symbol = $1", ["CAD"])).rejects.toThrow("row-level security");
+    await expect(attempt("insert into accounts (space_id, name, kind) values ($1, 'x', 'other')", [await spaceOf(theirs)])).rejects.toThrow("row-level security");
+    await expect(attempt("insert into prices (asset_id, on_date, price, source) select id, current_date, 1, 'x' from assets where symbol = $1", ["CAD"])).rejects.toThrow("row-level security");
     // Pointing at an account that isn't yours fails, even knowing its id.
     const [{ id }] = await database.asUser(theirs, (db) => db.query<{ id: string }>("select id from accounts limit 1"));
-    expect(attempt("insert into account_rates (user_id, account_id, starts_on, annual_rate) values ($1, $2, '2020-01-01', 1)", [mine, id])).rejects.toThrow("foreign key");
+    await expect(attempt("insert into account_rates (space_id, account_id, starts_on, annual_rate) values ($1, $2, '2020-01-01', 1)", [await spaceOf(mine), id])).rejects.toThrow("foreign key");
+  });
+
+  test("every table is behind row-level security", async () => {
+    const open = await database.asSystem((db) => db.query(
+      `select relname from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and not relrowsecurity
+         and has_table_privilege('oversight_app', oid, 'select') order by relname`));
+    // The same for everybody, and nothing about anyone.
+    expect(open).toEqual([{ relname: "asset_codes" }, { relname: "products" }]);
+    const unprotected = await database.asSystem((db) => db.query(
+      `select c.relname from pg_class c join pg_attribute a on a.attrelid = c.oid and a.attname = 'space_id'
+       where c.relkind = 'r' and c.relnamespace = 'public'::regnamespace and not c.relrowsecurity`));
+    expect(unprotected).toEqual([]);
+  });
+
+  test("a shared space is seen by its members, and nobody can let themselves in", async () => {
+    const [owner, partner, stranger] = [await person(), await person(), await person()];
+    await writeBatch(database, owner, batch({ transactions: [line("1", TODAY, -5)] }));
+    const shared = await spaceOf(owner);
+    const count = async (who: string, space?: string) =>
+      (await database.asUser(who, (db) => db.query("select 1 from transactions"), space)).length;
+    const join = "insert into members (space_id, user_id) values ($1, $2)";
+    await expect(database.asUser(stranger, (db) => db.query(join, [shared, stranger]))).rejects.toThrow("permission denied");
+    await database.asSystem((db) => db.query(join, [shared, partner]));
+    expect([await count(owner), await count(partner), await count(partner, shared)]).toEqual([1, 0, 1]);
+    await expect(count(stranger, shared)).rejects.toThrow("Not a member");
   });
 
   test("without saying who's asking, there is nothing to see", async () => {
@@ -360,13 +458,13 @@ describe("the app's state", () => {
     const me = await person();
     const before = state();
     expect(await database.asUser(me, loadState)).toBeNull();
-    await database.asUser(me, (db) => saveState(db, me, before, { revision: 0, today }));
+    await database.asUser(me, (db, space) => saveState(db, space, before, { revision: 0, today }));
     const after = await read(me);
     expect(comparable(after)).toEqual(comparable(before));
     expect(after.savedBudgets).toEqual(before.savedBudgets);
     expect(after.spending).toEqual(before.spending);
     // And again, so saving what was read changes nothing.
-    await database.asUser(me, (db) => saveState(db, me, after, { revision: 1, today }));
+    await database.asUser(me, (db, space) => saveState(db, space, after, { revision: 1, today }));
     const again = await read(me);
     expect(comparable(again)).toEqual(comparable(before));
     expect(again.spending).toEqual(before.spending);
@@ -375,22 +473,22 @@ describe("the app's state", () => {
   test("a second device can't overwrite what it hasn't seen", async () => {
     const me = await person();
     const { currentPlan } = state();
-    const save = (revision: number) => database.asUser(me, (db) => saveState(db, me, { currentPlan }, { revision, today }));
+    const save = (revision: number) => database.asUser(me, (db, space) => saveState(db, space, { currentPlan }, { revision, today }));
     expect(await save(0)).toBe(1);
     expect(await save(1)).toBe(2);
-    expect(save(1)).rejects.toBeInstanceOf(RevisionConflict);
-    expect(save(0)).rejects.toBeInstanceOf(RevisionConflict);
+    await expect(save(1)).rejects.toBeInstanceOf(RevisionConflict);
+    await expect(save(0)).rejects.toBeInstanceOf(RevisionConflict);
   });
 
   test("editing, removing and undoing keep the past", async () => {
     const me = await person();
     const before = state();
-    await database.asUser(me, (db) => saveState(db, me, before, { revision: 0, today: daysAgo(30) }));
+    await database.asUser(me, (db, space) => saveState(db, space, before, { revision: 0, today: daysAgo(30) }));
     const edited: AppState = structuredClone(before);
     edited.currentPlan.settings.assets![0].value = 3100;
     edited.currentPlan.settings.assets = edited.currentPlan.settings.assets!.filter(({ label }) => label !== "Guitar");
     edited.currentPlan.budgetItems = edited.currentPlan.budgetItems.filter(({ label }) => label !== "Groceries" && label !== "Car loan");
-    await database.asUser(me, (db) => saveState(db, me, { currentPlan: edited.currentPlan }, { revision: 1, today }));
+    await database.asUser(me, (db, space) => saveState(db, space, { currentPlan: edited.currentPlan }, { revision: 1, today }));
     expect(comparable(await read(me))).toEqual(comparable(edited));
     // The purchase still knows it was groceries.
     const log = (await read(me)).spending;
@@ -400,7 +498,7 @@ describe("the app's state", () => {
       expect(await worth(daysAgo(10))).toBeCloseTo(2500 + 18_000.55 + 510_000 + 900 - 9000 - 310.25 - 55, 2);
       expect(await worth(TODAY)).toBeCloseTo(3100 + 18_000.55 + 510_000 - 310.25 - 55, 2);
     });
-    await database.asUser(me, (db) => saveState(db, me, { currentPlan: before.currentPlan }, { revision: 2, today }));
+    await database.asUser(me, (db, space) => saveState(db, space, { currentPlan: before.currentPlan }, { revision: 2, today }));
     expect(comparable(await read(me))).toEqual(comparable(before));
   });
 
@@ -417,19 +515,83 @@ describe("the app's state", () => {
     currentPlan.budgetItems = currentPlan.budgetItems.filter(({ debt }) => !debt);
     currentPlan.settings = { unassignedBehavior: "keep" };
     // The first save comes from an app that hasn't seen the import, and must not remove it.
-    await database.asUser(me, (db) => saveState(db, me, { currentPlan }, { revision: 0, today }));
+    await database.asUser(me, (db, space) => saveState(db, space, { currentPlan }, { revision: 0, today }));
     const seen = await read(me);
     expect(seen.currentPlan.settings.assets!.map(({ label, value, kind }) => [label, value, kind]).sort()).toEqual([["Bank", 800, "cash"], ["House", 400_000, "home"]]);
     expect(seen.currentPlan.budgetItems.filter(({ debt }) => debt).map(({ label, debt }) => [label, debt?.balance])).toEqual([["Visa", 120]]);
-    await database.asUser(me, (db) => saveState(db, me, { currentPlan: seen.currentPlan }, { revision: seen.revision, today }));
+    await database.asUser(me, (db, space) => saveState(db, space, { currentPlan: seen.currentPlan }, { revision: seen.revision, today }));
     expect(comparable(await read(me))).toEqual(comparable(seen));
     const worth = async () =>
       (await database.asUser(me, (db) => getHoldings(db, TODAY))).reduce((sum, { value }) => sum + value, 0);
     expect(await worth()).toBe(400_680);
     // Once the app has it, removing it there does remove it.
     seen.currentPlan.settings.assets = seen.currentPlan.settings.assets!.filter(({ label }) => label === "Bank");
-    await database.asUser(me, (db) => saveState(db, me, { currentPlan: seen.currentPlan }, { revision: seen.revision + 1, today }));
+    await database.asUser(me, (db, space) => saveState(db, space, { currentPlan: seen.currentPlan }, { revision: seen.revision + 1, today }));
     expect(await worth()).toBe(680);
+  });
+
+  test("saving after an import the app hasn't seen is refused, so nothing is lost", async () => {
+    const me = await person();
+    const { currentPlan, spending } = state();
+    const save = (revision: number, log = spending) =>
+      database.asUser(me, (db, space) => saveState(db, space, { currentPlan, spending: log }, { revision, today }));
+    const first = await save(0);
+    await writeBatch(database, me, batch({ transactions: [line("1", TODAY, -5)] }));
+    await expect(save(first)).rejects.toBeInstanceOf(RevisionConflict);
+    const now = await read(me);
+    expect(now.spending.transactions).toHaveLength(spending.transactions.length + 1);
+    await save(now.revision, now.spending);
+    expect((await read(me)).spending.transactions).toHaveLength(spending.transactions.length + 1);
+  });
+
+  test("an import from before the app's first save is kept too", async () => {
+    const me = await person();
+    await writeBatch(database, me, batch({ transactions: [line("1", TODAY, -5)] }));
+    const { currentPlan, spending } = state();
+    const save = (revision: number) => database.asUser(me, (db, space) => saveState(db, space, { currentPlan, spending }, { revision, today }));
+    const first = await save(0);
+    await expect(save(first)).rejects.toBeInstanceOf(RevisionConflict);
+    expect((await read(me)).spending.transactions).toHaveLength(spending.transactions.length + 1);
+  });
+
+  test("importing in the app and on the server is the same purchase, also once removed and put back", async () => {
+    const me = await person();
+    const { currentPlan, spending } = state();
+    const save = (revision: number, log = spending) =>
+      database.asUser(me, (db, space) => saveState(db, space, { currentPlan, spending: log }, { revision, today }));
+    await save(0);
+    const server = { ...batch({ transactions: [line("99", "2026-11-06", -8, { label: "Bakery" })] }), source: "lunch-money" };
+    expect(await writeBatch(database, me, server)).toMatchObject({ added: 0, duplicates: 0 });
+    let revision = (await read(me)).revision;
+    revision = await save(revision, { ...spending, transactions: spending.transactions.filter(({ label }) => label !== "Bakery") });
+    expect(await writeBatch(database, me, server)).toMatchObject({ added: 0 });
+    expect((await read(me)).spending.transactions.some(({ label }) => label === "Bakery")).toBe(false);
+    await save(revision);
+    expect((await read(me)).spending.transactions.find(({ label }) => label === "Bakery")?.id).toBe("lunchmoney:99");
+  });
+
+  test("it remembers who sorted a purchase, and what the plan was each month", async () => {
+    const me = await person();
+    const { currentPlan, spending } = state();
+    await database.asUser(me, (db, space) => saveState(db, space, { currentPlan, spending }, { revision: 0, today: "2026-03-20" }));
+    const later = structuredClone(currentPlan);
+    const at = (label: string) => later.budgetItems.find((item) => item.label === label)!;
+    const before = at("Groceries").amount;
+    at("Groceries").amount = before + 50;
+    later.budgetItems = later.budgetItems.filter(({ label }) => label !== "Rent");
+    await database.asUser(me, (db, space) => saveState(db, space, { currentPlan: later }, { revision: 1, today: "2026-06-02" }));
+    await database.asUser(me, async (db) => {
+      const planned = async (day: string) =>
+        Object.fromEntries((await db.query<{ label: string; amount: number }>(
+          "select label, monthly_amount::float8 as amount from plan_in($1)", [day])).map(({ label, amount }) => [label, amount]));
+      expect(await planned("2026-02-28")).toEqual({});
+      expect((await planned("2026-05-31")).Groceries).toBe(before);
+      expect((await planned("2026-05-31")).Rent).toBeGreaterThan(0);
+      expect((await planned("2026-06-01")).Groceries).toBe(before + 50);
+      expect((await planned("2026-06-01")).Rent).toBeUndefined();
+      const sorted = await db.query<{ label: string; sorted_by: string | null }>("select label, sorted_by from transactions");
+      expect(Object.fromEntries(sorted.map((row) => [row.label, row.sorted_by]))).toMatchObject({ Market: "rule", Refund: "person", Mystery: null });
+    });
   });
 
   test("old ids always turn into the same new one", () => {

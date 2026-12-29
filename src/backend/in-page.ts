@@ -1,5 +1,5 @@
 import { PGlite, type PGliteOptions } from "@electric-sql/pglite";
-import { BECOME_USER, DATE_TYPE, type Database } from "@/backend/db";
+import { DATE_TYPE, workAs, type Database } from "@/backend/db";
 
 /** Real Postgres, compiled to run in a page or a test, with nothing to install. */
 export async function createInPage(options: PGliteOptions = {}): Promise<Database> {
@@ -13,11 +13,7 @@ export async function createInPage(options: PGliteOptions = {}): Promise<Databas
     );
   return {
     asSystem: transact,
-    asUser: (userId, work) =>
-      transact(async (db) => {
-        await db.query(BECOME_USER, [userId]);
-        return work(db);
-      }),
+    asUser: (userId, work, spaceId) => transact((db) => workAs(db, userId, work, spaceId)),
     run: async (sql) => void (await pg.exec(sql)),
     close: () => pg.close(),
   };

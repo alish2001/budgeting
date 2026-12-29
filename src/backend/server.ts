@@ -2,8 +2,7 @@ import { Pool } from "pg";
 import { createAuth } from "@/backend/auth";
 import type { Database } from "@/backend/db";
 import { createPostgres } from "@/backend/postgres";
-import { findAssets } from "@/backend/imports/write";
-import { currency } from "@/backend/imports/batch";
+import { addPerson } from "@/backend/people";
 
 interface Server {
   database: Database;
@@ -33,9 +32,7 @@ async function whoIs({ auth, database }: Server, request: Request): Promise<stri
   const session = await auth.api.getSession({ headers: request.headers });
   if (!session) return null;
   const { id } = session.user;
-  const isNew = await database.asSystem((db) =>
-    db.query("insert into profiles (id) values ($1) on conflict do nothing returning id", [id]));
-  if (isNew.length > 0) await findAssets(database, [currency("CAD"), currency("USD")]);
+  await addPerson(database, id);
   return id;
 }
 

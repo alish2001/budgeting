@@ -1,3 +1,15 @@
+-- Who is asking, and whose money they are looking at: the space they picked, if they
+-- are in it, or else their first. No space means nothing to see.
+create function app_user() returns uuid language sql stable as
+  $$ select nullif(current_setting('app.user_id', true), '')::uuid $$;
+
+create function app_space() returns uuid language sql stable as $$
+  select m.space_id from members m
+  where m.user_id = app_user()
+    and m.space_id = coalesce(nullif(current_setting('app.space_id', true), '')::uuid, m.space_id)
+  order by m.joined_at, m.space_id limit 1
+$$;
+
 -- Reading. In the database rather than the app, so the app, an AI agent and a
 -- person at a SQL prompt all get the same answer to "what was I worth?".
 
@@ -5,28 +17,40 @@
 -- `until_day`. A holding's amount is the running total of its transactions, set
 -- right by every recorded balance. Before the first balance it is worked backwards
 -- from it, which is how one balance from today becomes years of history.
+create aggregate multiply(numeric) (sfunc = numeric_mul, stype = numeric);
+
 create function holding_history(since_day date, until_day date, step_days int default 1)
 returns table (
   on_date date, account_id uuid, asset_id uuid,
   units numeric, price numeric, value numeric, is_estimate boolean
 )
 language sql stable as $$
-  with me as (
-    select id, base_currency from profiles
-    where id = nullif(current_setting('app.user_id', true), '')::uuid
-  ),
+  with me as (select id, base_currency from spaces where id = (select app_space())),
   last_step as (select (until_day - since_day) / step_days as n),
-  events as (
+  -- How many of today's shares one share was, between splits. No row means one.
+  factors as (
+    select asset_id, on_date as before_day,
+           coalesce(lag(on_date) over (partition by asset_id order by on_date), '-infinity') as from_day,
+           multiply(ratio) over (partition by asset_id order by on_date desc) as factor
+    from asset_splits
+  ),
+  raw_events as (
     -- A day's transactions come before the balance at the end of it.
     select t.account_id, t.asset_id, t.on_date, 0 as part, sum(t.units) as change,
            null::numeric as counted, false as is_estimate, bool_or(t.kind = 'opening') as is_opening
     from transactions t, me
-    where t.user_id = me.id and t.on_date <= current_date
+    where t.space_id = me.id and t.on_date <= current_date
     group by 1, 2, 3
     union all
     select b.account_id, b.asset_id, b.on_date, 1, 0, b.units, b.is_estimate, false
     from balances b, me
-    where b.user_id = me.id
+    where b.space_id = me.id
+  ),
+  events as (
+    select e.account_id, e.asset_id, e.on_date, e.part, e.change * coalesce(f.factor, 1) as change,
+           e.counted * coalesce(f.factor, 1) as counted, e.is_estimate, e.is_opening
+    from raw_events e
+    left join factors f on f.asset_id = e.asset_id and e.on_date >= f.from_day and e.on_date < f.before_day
   ),
   running as (
     select e.*,
@@ -90,7 +114,7 @@ language sql stable as $$
     where a.kind = 'currency' and a.symbol in (select currency from held_assets union all select base_currency from me)
   ),
   price_steps as (
-    select distinct on (p.asset_id, step) p.asset_id, p.price, p.is_estimate,
+    select distinct on (p.asset_id, step) p.asset_id, p.price, p.on_date, p.is_estimate,
            greatest(0, l.n - (until_day - p.on_date) / step_days) as step
     from prices p, last_step l
     where p.on_date <= until_day
@@ -102,17 +126,21 @@ language sql stable as $$
     from price_steps s, last_step l
   ),
   priced as (
-    select s.asset_id, step_no, s.price, s.is_estimate
-    from price_spans s cross join lateral generate_series(s.step, s.next_step - 1) as step_no
+    select s.asset_id, step_no, s.price, coalesce(f.factor, 1) as factor, s.is_estimate
+    from price_spans s
+    left join factors f on f.asset_id = s.asset_id and s.on_date >= f.from_day and s.on_date < f.before_day
+    cross join lateral generate_series(s.step, s.next_step - 1) as step_no
   ),
   rates as (
     select c.symbol, p.step_no, p.price as usd from currencies c join priced p on p.asset_id = c.id
     union all
     select 'USD', i, 1 from last_step l, generate_series(0, l.n) i
   )
-  select until_day - (l.n - h.step_no) * step_days, h.account_id, h.asset_id, h.units,
-         case when a.is_currency then 1 else p.price end,
-         round(h.units * case when a.is_currency then 1 else p.price end * r.usd / b.usd, 2),
+  select until_day - (l.n - h.step_no) * step_days, h.account_id, h.asset_id,
+         case when f.factor is null then h.units else trim_scale(round(h.units / f.factor, 12)) end,
+         case when a.is_currency then 1 when f.factor is null and p.factor = 1 then p.price
+              else trim_scale(round(p.price * coalesce(f.factor, 1) / p.factor, 12)) end,
+         round(h.units * case when a.is_currency then 1 else p.price / p.factor end * r.usd / b.usd, 2),
          h.is_estimate or coalesce(p.is_estimate, false)
   from held h
   cross join last_step l
@@ -120,6 +148,8 @@ language sql stable as $$
   join held_assets a on a.id = h.asset_id
   join accounts ac on ac.id = h.account_id
   left join priced p on p.asset_id = h.asset_id and p.step_no = h.step_no and not a.is_currency
+  left join factors f on f.asset_id = h.asset_id
+    and until_day - (l.n - h.step_no) * step_days >= f.from_day and until_day - (l.n - h.step_no) * step_days < f.before_day
   left join rates r on r.symbol = a.currency and r.step_no = h.step_no
   left join rates b on b.symbol = me.base_currency and b.step_no = h.step_no
   where ac.closed_on is null or until_day - (l.n - h.step_no) * step_days < ac.closed_on
@@ -161,3 +191,16 @@ create view spending with (security_invoker = true) as
   left join merchants m on m.id = t.merchant_id
   left join paths p on p.id = t.category_id
   where t.kind = 'spending';
+
+-- The plan as it stood in a month: its lines, and what each was meant to be.
+create function plan_in(any_day date)
+returns table (plan_item_id uuid, direction text, label text, monthly_amount numeric, category_id uuid)
+language sql stable as $$
+  select i.id, i.direction, i.label, h.monthly_amount, h.category_id
+  from plan_items i
+  join plans p on p.id = i.plan_id and p.is_current
+  cross join lateral (
+    select * from plan_item_history where plan_item_id = i.id and starts_on <= any_day order by starts_on desc limit 1
+  ) h
+  where h.monthly_amount is not null
+$$;

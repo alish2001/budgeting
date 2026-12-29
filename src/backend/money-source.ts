@@ -14,12 +14,12 @@ export function createMoneySource(database: Database, userId: string, today: str
     history: ({ since, stepDays }: { since: string; stepDays: number }) =>
       ask((db) => getWorthHistory(db, since, today, Math.max(1, Math.round(stepDays)))),
     holdings: ({ on }: { on: string }) => ask((db) => getHoldings(db, on)),
-    moments: () => ask(getMoments),
-    facts: () => ask(getAccountFacts),
+    moments: () => ask((db) => getMoments(db)),
+    facts: () => ask((db) => getAccountFacts(db)),
     spending: (range: { since: string; until: string; within?: string | null }) => ask((db) => getSpendingByTag(db, range)),
     addPurchase: (purchase: PastPurchase) =>
-      ask(async (db) => {
-        await addPastPurchase(db, userId, purchase, today);
+      ask(async (db, spaceId) => {
+        await addPastPurchase(db, spaceId, purchase, today);
         return refreshEstimates(db, today);
       }),
   };

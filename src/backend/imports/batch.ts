@@ -14,6 +14,8 @@ export type AssetKind = "currency" | "stock" | "fund" | "crypto";
 export interface AssetRef {
   kind: AssetKind;
   symbol: string;
+  /** Where it trades, such as "XTSE". The same ticker can be another company elsewhere. */
+  market?: string;
   name?: string;
   /** The currency it's priced in, unless it is one. */
   quote?: string;
@@ -21,6 +23,8 @@ export interface AssetRef {
 
 export interface ImportBatch {
   source: string;
+  /** Which login at the source, for one that has several. */
+  login?: string;
   accounts: {
     /** The source's own id, stable from one import to the next. */
     id: string;
@@ -28,6 +32,8 @@ export interface ImportBatch {
     institution?: string;
     kind: AccountKind;
     closedOn?: string;
+    /** What the source said, untouched. */
+    raw?: unknown;
   }[];
   /** How much an account held at the end of a day; what's owed is negative. */
   balances: { account: string; asset: AssetRef; on: string; units: number }[];
@@ -44,6 +50,8 @@ export interface ImportBatch {
     /** From the broadest to the narrowest. */
     category?: string[];
     note?: string;
+    /** What the source said, untouched. */
+    raw?: unknown;
   }[];
 }
 

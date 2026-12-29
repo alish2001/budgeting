@@ -9,10 +9,11 @@ export interface Db {
 
 export interface Database {
   /**
-   * Runs `work` in one transaction that can only touch this person's rows.
-   * The database enforces it, so a query that forgets a `where` leaks nothing.
+   * Runs `work` in one transaction that can only touch rows in one of this person's
+   * spaces: `spaceId`, or their own. The database checks that they belong to it, so
+   * a query that forgets a `where` leaks nothing.
    */
-  asUser<Result>(userId: string, work: (db: Db) => Promise<Result>): Promise<Result>;
+  asUser<Result>(userId: string, work: (db: Db, spaceId: string) => Promise<Result>, spaceId?: string): Promise<Result>;
   /** For what no one person owns: shared assets, market prices, migrations. */
   asSystem<Result>(work: (db: Db) => Promise<Result>): Promise<Result>;
   /** Several statements at once, without parameters. */
@@ -24,8 +25,17 @@ export interface Database {
  * Local to the transaction, so a pooled connection never carries it to someone else.
  * Compiling queries first (`jit`) is for huge ones: it doubled the time net worth takes.
  */
-export const BECOME_USER =
-  "select set_config('app.user_id', $1, true), set_config('role', 'oversight_app', true), set_config('jit', 'off', true)";
+const BECOME_USER = `select set_config('app.user_id', $1, true), set_config('app.space_id', $2, true),
+  set_config('role', 'oversight_app', true), set_config('jit', 'off', true)`;
+
+export async function workAs<Result>(
+  db: Db, userId: string, work: (db: Db, spaceId: string) => Promise<Result>, spaceId = "",
+): Promise<Result> {
+  await db.query(BECOME_USER, [userId, spaceId]);
+  const [{ id }] = await db.query<{ id: string | null }>("select app_space() as id");
+  if (!id) throw new Error("Not a member of that space");
+  return work(db, id);
+}
 
 /** Dates stay "YYYY-MM-DD": a Date would move them a day in some time zones. */
 export const DATE_TYPE = 1082;

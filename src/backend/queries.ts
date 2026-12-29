@@ -94,13 +94,15 @@ export interface AccountFacts {
 export function getAccountFacts(db: Db): Promise<AccountFacts[]> {
   return db.query<AccountFacts>(
     `select ac.id as "accountId", r.annual_rate::float8 as rate, r.starts_on as "rateSince",
-            l.payment::float8 as payment, l.payments_per_year as "paymentsPerYear", l.started_on as "startedOn",
+            lp.payment::float8 as payment, lp.payments_per_year as "paymentsPerYear", l.started_on as "startedOn",
             l.principal::float8 as principal,
             case when p.id is not null then jsonb_build_object('name', p.name, 'institution', p.institution, 'facts', p.facts) end as product
      from accounts ac
      left join lateral (select annual_rate, starts_on from account_rates where account_id = ac.id and starts_on <= current_date
                         order by starts_on desc limit 1) r on true
      left join loan_terms l on l.account_id = ac.id
+     left join lateral (select payment, payments_per_year from loan_payments where account_id = ac.id and starts_on <= current_date
+                        order by starts_on desc limit 1) lp on true
      left join products p on p.id = ac.product_id`);
 }
 
@@ -151,17 +153,17 @@ export interface PastPurchase {
   loan: { principal: number; annualRate: number; payment: number } | null;
 }
 
-export async function addPastPurchase(db: Db, userId: string, purchase: PastPurchase, today: string): Promise<void> {
+export async function addPastPurchase(db: Db, spaceId: string, purchase: PastPurchase, today: string): Promise<void> {
   const { kind, name, boughtOn, price, worthNow, loan } = purchase;
-  const [{ base }] = await db.query<{ base: string }>("select base_currency as base from profiles");
+  const [{ base }] = await db.query<{ base: string }>("select base_currency as base from spaces where id = $1", [spaceId]);
   const [account] = await db.query<{ id: string }>(
-    "insert into accounts (user_id, name, kind, opened_on) values ($1, $2, $3, $4) returning id", [userId, name, kind, boughtOn]);
+    "insert into accounts (space_id, name, kind, opened_on) values ($1, $2, $3, $4) returning id", [spaceId, name, kind, boughtOn]);
   const [asset] = await db.query<{ id: string }>(
-    "insert into assets (owner_id, kind, name, quote) values ($1, $2, $3, $4) returning id", [userId, kind, name, base]);
+    "insert into assets (owner_id, kind, name, quote) values ($1, $2, $3, $4) returning id", [spaceId, kind, name, base]);
   await db.query(
-    `insert into transactions (user_id, account_id, asset_id, on_date, units, kind, label, unit_price)
+    `insert into transactions (space_id, account_id, asset_id, on_date, units, kind, label, unit_price)
      values ($1, $2, $3, $4, 1, 'opening', $5, $6)`,
-    [userId, account.id, asset.id, boughtOn, `Bought ${name}`, price]);
+    [spaceId, account.id, asset.id, boughtOn, `Bought ${name}`, price]);
   await db.query("insert into prices (asset_id, on_date, price, source) values ($1, $2, $3, 'What it cost')", [asset.id, boughtOn, price]);
   if (worthNow !== null && boughtOn < today) {
     await db.query("insert into prices (asset_id, on_date, price, source) values ($1, $2, $3, 'person')", [asset.id, today, worthNow]);
@@ -170,13 +172,15 @@ export async function addPastPurchase(db: Db, userId: string, purchase: PastPurc
     [asset.id, kind === "property" ? 3.1 : kind === "vehicle" ? -15 : 2.1]);
   if (loan) {
     const [debt] = await db.query<{ id: string }>(
-      "insert into accounts (user_id, name, kind, opened_on) values ($1, $2, $3, $4) returning id",
-      [userId, `${name} loan`, kind === "property" ? "mortgage" : "loan", boughtOn]);
-    await db.query("insert into account_rates (user_id, account_id, starts_on, annual_rate) values ($1, $2, $3, $4)",
-      [userId, debt.id, boughtOn, loan.annualRate]);
+      "insert into accounts (space_id, name, kind, opened_on) values ($1, $2, $3, $4) returning id",
+      [spaceId, `${name} loan`, kind === "property" ? "mortgage" : "loan", boughtOn]);
+    await db.query("insert into account_rates (space_id, account_id, starts_on, annual_rate) values ($1, $2, $3, $4)",
+      [spaceId, debt.id, boughtOn, loan.annualRate]);
     await db.query(
-      `insert into loan_terms (user_id, account_id, principal, started_on, payment, compounds_per_year, secured_by)
-       values ($1, $2, $3, $4, $5, $6, $7)`,
-      [userId, debt.id, loan.principal, boughtOn, loan.payment, kind === "property" ? 2 : 12, asset.id]);
+      `insert into loan_terms (space_id, account_id, principal, started_on, compounds_per_year, secured_by)
+       values ($1, $2, $3, $4, $5, $6)`,
+      [spaceId, debt.id, loan.principal, boughtOn, kind === "property" ? 2 : 12, asset.id]);
+    await db.query("insert into loan_payments (space_id, account_id, starts_on, payment) values ($1, $2, $3, $4)",
+      [spaceId, debt.id, boughtOn, loan.payment]);
   }
 }

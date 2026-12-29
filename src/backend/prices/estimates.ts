@@ -27,10 +27,10 @@ export function addMonthsTo(day: string, months: number): string {
 export interface LoanTerms {
   principal: number;
   startedOn: string;
-  payment: number;
-  paymentsPerYear: number;
   /** 2 for Canadian mortgages. */
   compoundsPerYear: number;
+  /** Oldest first. The first one counts from the start; a renewal adds another. */
+  payments: { startsOn: string; amount: number; perYear: number }[];
   /** Yearly, in percent, oldest first. The first one counts from the start. */
   rates: { startsOn: string; annualRate: number }[];
 }
@@ -40,18 +40,36 @@ export interface LoanTerms {
  * balance is known it carries on from that instead of its own answer.
  */
 export function loanBalancesSince(terms: LoanTerms, recorded: Known[], until: string): Known[] {
-  const { startedOn, payment, paymentsPerYear, compoundsPerYear, rates } = terms;
+  const { startedOn, payments, compoundsPerYear, rates } = terms;
   const facts = [...recorded].sort((a, b) => a.on.localeCompare(b.on));
   const result: Known[] = [{ on: startedOn, value: terms.principal }];
+  let paying = payments[0] ?? { startsOn: startedOn, amount: 0, perYear: 12 };
+  // Paydays are counted from here: the start, or the last time how often changed.
+  let anchor = startedOn;
+  let count = 0;
   let balance = terms.principal;
   let nextFact = 0;
-  for (let count = 1; balance > 0; count += 1) {
-    const on = payday(startedOn, paymentsPerYear, count);
-    if (on > until) break;
+  const growth = (on: string, years: number) => {
     const rate = rates.findLast(({ startsOn }) => startsOn <= on) ?? rates[0];
-    const perPeriod =
-      (1 + (rate?.annualRate ?? 0) / 100 / compoundsPerYear) ** (compoundsPerYear / paymentsPerYear) - 1;
-    balance = Math.max(0, balance * (1 + perPeriod) - payment);
+    return (1 + (rate?.annualRate ?? 0) / 100 / compoundsPerYear) ** (compoundsPerYear * years);
+  };
+  while (balance > 0) {
+    const last = result.at(-1)!.on;
+    count += 1;
+    let on = payday(anchor, paying.perYear, count);
+    const latest = payments.findLast(({ startsOn }) => startsOn <= on);
+    if (latest && latest !== paying) {
+      if (latest.perYear !== paying.perYear && latest.startsOn > last) {
+        // Interest up to the change, then the new schedule starts with a payment that day.
+        balance *= growth(latest.startsOn, (toTime(latest.startsOn) - toTime(last)) / DAY / 365.25) / growth(latest.startsOn, 1 / latest.perYear);
+        anchor = latest.startsOn;
+        count = 0;
+        on = anchor;
+      }
+      paying = latest;
+    }
+    if (on > until) break;
+    balance = Math.max(0, balance * growth(on, 1 / paying.perYear) - paying.amount);
     while (nextFact < facts.length && facts[nextFact].on <= on) {
       balance = facts[nextFact].value;
       nextFact += 1;
@@ -101,22 +119,23 @@ export function pricesBetween(known: Known[], annualRate: number | null, until: 
 export async function refreshEstimates(db: Db, today: string): Promise<{ balances: number; prices: number }> {
   await db.query("delete from balances where is_estimate");
   await db.query(
-    "delete from prices where is_estimate and asset_id in (select id from assets where owner_id = app_user())",
+    "delete from prices where is_estimate and asset_id in (select id from assets where owner_id = app_space())",
   );
 
   const loans = await db.query<{
-    user_id: string; account_id: string; asset_id: string; principal: number; started_on: string;
-    payment: number; payments_per_year: number; compounds_per_year: number;
+    space_id: string; account_id: string; asset_id: string; principal: number; started_on: string;
+    compounds_per_year: number; payments: LoanTerms["payments"] | null;
     rates: { startsOn: string; annualRate: number }[]; recorded: Known[];
   }>(`
-    select l.user_id, l.account_id, c.id as asset_id, l.principal::float8, l.started_on, l.payment::float8,
-           l.payments_per_year, l.compounds_per_year,
+    select l.space_id, l.account_id, c.id as asset_id, l.principal::float8, l.started_on, l.compounds_per_year,
+           (select jsonb_agg(jsonb_build_object('startsOn', p.starts_on, 'amount', p.payment::float8, 'perYear', p.payments_per_year) order by p.starts_on)
+             from loan_payments p where p.account_id = l.account_id) as payments,
            coalesce((select jsonb_agg(jsonb_build_object('startsOn', r.starts_on, 'annualRate', r.annual_rate::float8) order by r.starts_on)
              from account_rates r where r.account_id = l.account_id), '[]') as rates,
            coalesce((select jsonb_agg(jsonb_build_object('on', b.on_date, 'value', -b.units::float8))
              from balances b where b.account_id = l.account_id and b.asset_id = c.id), '[]') as recorded
     from loan_terms l
-    join profiles me on me.id = l.user_id
+    join spaces me on me.id = l.space_id
     join assets c on c.kind = 'currency' and c.symbol = coalesce(
       (select a.symbol from balances b join assets a on a.id = b.asset_id
         where b.account_id = l.account_id and a.kind = 'currency' limit 1), me.base_currency)`);
@@ -125,20 +144,19 @@ export async function refreshEstimates(db: Db, today: string): Promise<{ balance
       {
         principal: loan.principal,
         startedOn: loan.started_on,
-        payment: loan.payment,
-        paymentsPerYear: loan.payments_per_year,
+        payments: loan.payments ?? [],
         compoundsPerYear: loan.compounds_per_year,
         rates: loan.rates,
       },
       loan.recorded,
       today,
     ).map(({ on, value }) => ({
-      user_id: loan.user_id, account_id: loan.account_id, asset_id: loan.asset_id,
+      space_id: loan.space_id, account_id: loan.account_id, asset_id: loan.asset_id,
       on_date: on, units: -value, source: "loan maths", is_estimate: true,
     })),
   );
   await insertRows(db, "balances", {
-    user_id: "uuid", account_id: "uuid", asset_id: "uuid", on_date: "date",
+    space_id: "uuid", account_id: "uuid", asset_id: "uuid", on_date: "date",
     units: "numeric", source: "text", is_estimate: "boolean",
   }, balances, "on conflict do nothing");
 
@@ -146,7 +164,7 @@ export async function refreshEstimates(db: Db, today: string): Promise<{ balance
     select a.id as asset_id, max(r.annual_rate)::float8 as annual_rate,
            jsonb_agg(jsonb_build_object('on', p.on_date, 'value', p.price::float8)) as known
     from assets a join prices p on p.asset_id = a.id left join price_rules r on r.asset_id = a.id
-    where a.owner_id = app_user()
+    where a.owner_id = app_space()
     group by a.id`);
   const prices = things.flatMap(({ asset_id, annual_rate, known }) =>
     pricesBetween(known, annual_rate, today).map(({ on, value }) => ({

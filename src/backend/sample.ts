@@ -1,6 +1,7 @@
 import { insertRows, type Database } from "@/backend/db";
 import type { AccountKind, AssetRef } from "@/backend/imports/batch";
 import { findAssets } from "@/backend/imports/write";
+import { addPerson } from "@/backend/people";
 import { addMonthsTo, refreshEstimates } from "@/backend/prices/estimates";
 import { merchantKey } from "@/lib/spending";
 
@@ -10,6 +11,8 @@ import { merchantKey } from "@/lib/spending";
  */
 export const SAMPLE_USER = "5a3b1e00-0000-4000-8000-000000000001";
 export const SAMPLE_MONTHS = 120;
+const SPLIT_MONTH = 88;
+const RENEWAL_MONTH = 96;
 
 /** The same numbers every time, so tests and screenshots agree. */
 function createRandom(seed: number) {
@@ -73,8 +76,8 @@ export async function addSample(database: Database, today: string, userId = SAMP
     return new Date(base + day * 86_400_000).toISOString().slice(0, 10);
   };
 
-  await database.asSystem((db) =>
-    db.query("insert into profiles (id, base_currency, region) values ($1, 'CAD', 'ON') on conflict do nothing", [userId]));
+  await addPerson(database, userId);
+  const spaceId = await database.asUser(userId, async (_, id) => id);
   const found = await findAssets(database, [CAD, USD, FUND, ROBOTS, BONDS, COIN]);
   const idOf = ({ kind, symbol }: AssetRef) => found.get(`${kind}:${symbol}`)!;
 
@@ -97,13 +100,16 @@ export async function addSample(database: Database, today: string, userId = SAMP
   walk(BONDS, 10.2, 11.1, 0.008, dip(0.62, 0.1, 0.09));
   walk(ROBOTS, 9.5, 131, 0.09, (t) => dip(0.62, 0.65, 0.07)(t) + 0.25 * Math.sin(t * 9));
   walk(COIN, 11, 390, 0.16, (t) => 0.9 * Math.sin(t * 13 + 0.6) + dip(0.63, 0.7, 0.05)(t));
+  // Three-for-one, some way in. Prices before it were for the bigger shares.
+  const splitOn = monthDay(SPLIT_MONTH);
+  for (const row of prices) if (row.asset_id === idOf(ROBOTS) && row.on_date < splitOn) row.price = Number((row.price * 3).toPrecision(7));
   const priceOn = (asset: AssetRef, day: string) =>
     prices.findLast((row) => row.asset_id === idOf(asset) && row.on_date <= day)?.price ??
     prices.find((row) => row.asset_id === idOf(asset))!.price;
 
   // ------------------------------------------------------------------ accounts
   const account = (name: string, kind: AccountKind, extra: object = {}) => ({
-    id: crypto.randomUUID(), user_id: userId, name, kind, institution: null, wrapper: null, opened_on: null, closed_on: null, ...extra,
+    id: crypto.randomUUID(), space_id: spaceId, name, kind, institution: null, wrapper: null, opened_on: null, closed_on: null, ...extra,
   });
   const chequing = account("Everyday chequing", "chequing", { institution: "Maple Bank", opened_on: start });
   const savings = account("High-interest savings", "savings", { institution: "Tern Savings", opened_on: start });
@@ -121,18 +127,18 @@ export async function addSample(database: Database, today: string, userId = SAMP
 
   const balances: object[] = [];
   const balance = (target: { id: string }, asset: string, on: string, units: number) =>
-    balances.push({ user_id: userId, account_id: target.id, asset_id: asset, on_date: on, units: cents(units), source: "sample" });
+    balances.push({ space_id: spaceId, account_id: target.id, asset_id: asset, on_date: on, units: cents(units), source: "sample" });
 
   // --------------------------------------------------------------- what happened
-  const merchants = SHOPS.map((shop) => ({ id: crypto.randomUUID(), user_id: userId, key: merchantKey(shop.name), name: shop.name, shop }));
-  const categories = new Map<string, { id: string; user_id: string; parent_id: string | null; name: string; kind: string; color: string; sort_order: number }>();
+  const merchants = SHOPS.map((shop) => ({ id: crypto.randomUUID(), space_id: spaceId, key: merchantKey(shop.name), name: shop.name, shop }));
+  const categories = new Map<string, { id: string; space_id: string; parent_id: string | null; name: string; kind: string; color: string; sort_order: number }>();
   const COLORS: Record<string, string> = { Needs: "#6e5ff0", Wants: "#f0607a" };
   for (const { budget } of SHOPS) {
     budget.forEach((name, index) => {
       const key = budget.slice(0, index + 1).join("/");
       if (categories.has(key)) return;
       categories.set(key, {
-        id: crypto.randomUUID(), user_id: userId, name, kind: "spend", color: COLORS[budget[0]], sort_order: categories.size,
+        id: crypto.randomUUID(), space_id: spaceId, name, kind: "spend", color: COLORS[budget[0]], sort_order: categories.size,
         parent_id: index ? categories.get(budget.slice(0, index).join("/"))!.id : null,
       });
     });
@@ -143,8 +149,8 @@ export async function addSample(database: Database, today: string, userId = SAMP
   ) => {
     if (on > today) return 0;
     lines.push({
-      id: crypto.randomUUID(), user_id: userId, account_id: target.id, asset_id: typeof asset === "string" ? asset : idOf(asset),
-      on_date: on, units, kind, label, unit_price: null, event_id: null, merchant_id: null, category_id: null, source: "sample", ...extra,
+      id: crypto.randomUUID(), space_id: spaceId, account_id: target.id, asset_id: typeof asset === "string" ? asset : idOf(asset),
+      on_date: on, units, kind, label, unit_price: null, event_id: null, merchant_id: null, category_id: null, ...extra,
     });
     return units;
   };
@@ -157,7 +163,7 @@ export async function addSample(database: Database, today: string, userId = SAMP
   let inChequing = 2600;
   let inSavings = 14_000;
   let owedStudent = 18_400;
-  const mortgagePayment = 797;
+  const mortgagePayment = (month: number) => (month < RENEWAL_MONTH ? 797 : 921);
   for (let month = 0; month < SAMPLE_MONTHS; month += 1) {
     const at = (day: number) => monthDay(month, day);
     const spend = (target: { id: string }, on: string, amount: number, kind: string, label: string, extra = {}) => {
@@ -209,7 +215,7 @@ export async function addSample(database: Database, today: string, userId = SAMP
       }, 0);
       line(wallet, COIN, at(5), -Number((held * 0.3).toFixed(6)), "trade", "Sold ORBT", { unit_price: priceOn(COIN, at(5)) });
     }
-    if (month >= 36) spend(chequing, at(4), (-mortgagePayment * 26) / 12, "transfer", "Mortgage payment");
+    if (month >= 36) spend(chequing, at(4), (-mortgagePayment(month) * 26) / 12, "transfer", "Mortgage payment");
     if (month >= 62) spend(chequing, at(4), -498, "transfer", "Car loan payment");
     if (month < 52) {
       const interest = (owedStudent * 0.0645) / 12;
@@ -241,8 +247,8 @@ export async function addSample(database: Database, today: string, userId = SAMP
   balance(card, idOf(CAD), today, owedNow);
 
   // -------------------------------------------------------------- home and car
-  const condo = { id: crypto.randomUUID(), owner_id: userId, kind: "property", name: "Condo on Birch Lane", quote: "CAD" };
-  const hatchback = { id: crypto.randomUUID(), owner_id: userId, kind: "vehicle", name: "Hatchback", quote: "CAD" };
+  const condo = { id: crypto.randomUUID(), owner_id: spaceId, kind: "property", name: "Condo on Birch Lane", quote: "CAD" };
+  const hatchback = { id: crypto.randomUUID(), owner_id: spaceId, kind: "vehicle", name: "Hatchback", quote: "CAD" };
   const own = [
     { asset_id: condo.id, on_date: monthDay(36), price: 398_000, source: "What it cost" },
     { asset_id: condo.id, on_date: monthDay(68), price: 571_000, source: "Appraisal" },
@@ -252,30 +258,31 @@ export async function addSample(database: Database, today: string, userId = SAMP
   line(home, condo.id, monthDay(36), 1, "opening", "Bought the condo", { unit_price: 398_000 });
   line(car, hatchback.id, monthDay(62), 1, "opening", "Bought the car", { unit_price: 31_800 });
 
-  const tags = new Map<string, { id: string; user_id: string; angle: string; parent_id: string | null; name: string }>();
+  const tags = new Map<string, { id: string; space_id: string; angle: string; parent_id: string | null; name: string }>();
   const tagId = (angle: string, path: string[]): string => {
     const key = `${angle}/${path.join("/")}`;
     if (!tags.has(key)) {
       const parent = path.length > 1 ? tagId(angle, path.slice(0, -1)) : null;
-      tags.set(key, { id: crypto.randomUUID(), user_id: userId, angle, parent_id: parent, name: path.at(-1)! });
+      tags.set(key, { id: crypto.randomUUID(), space_id: spaceId, angle, parent_id: parent, name: path.at(-1)! });
     }
     return tags.get(key)!.id;
   };
   const merchantTags = merchants.flatMap(({ id, shop }) =>
     [tagId("what", shop.what), tagId("why", [shop.why]), tagId("who", [shop.who])].map((tag_id) => ({
-      user_id: userId, merchant_id: id, tag_id, made_by: "ai", is_unsure: shop.unsure === true,
+      space_id: spaceId, merchant_id: id, tag_id, made_by: "ai", is_unsure: shop.unsure === true,
       reason: shop.unsure ? "The name on the statement doesn’t say what it is" : null,
     })));
 
   await database.asSystem(async (db) => {
     await insertRows(db, "prices", { asset_id: "uuid", on_date: "date", price: "numeric", source: "text" }, prices, "on conflict do nothing");
+    await db.query("insert into asset_splits (asset_id, on_date, ratio) values ($1, $2, 3) on conflict do nothing", [idOf(ROBOTS), splitOn]);
     await db.query(
       `insert into products (kind, institution, name, facts, checked_on) values
          ('credit_card', 'Maple Bank', 'Maple Rewards card', $1::jsonb, $2) on conflict do nothing`,
       [JSON.stringify({ yearlyFee: 120, purchaseRate: 20.99, rewards: { groceries: 3, travel: 2, everythingElse: 1 } }), today]);
   });
   await database.asUser(userId, async (db) => {
-    const uuidRow = { id: "uuid", user_id: "uuid" };
+    const uuidRow = { id: "uuid", space_id: "uuid" };
     await insertRows(db, "accounts",
       { ...uuidRow, name: "text", institution: "text", kind: "text", wrapper: "text", opened_on: "date", closed_on: "date" }, accounts);
     await db.query("update accounts set product_id = (select id from products where name = 'Maple Rewards card') where id = $1", [card.id]);
@@ -284,31 +291,37 @@ export async function addSample(database: Database, today: string, userId = SAMP
     await insertRows(db, "price_rules", { asset_id: "uuid", method: "text", annual_rate: "numeric" }, [
       { asset_id: condo.id, method: "growth", annual_rate: 3.1 }, { asset_id: hatchback.id, method: "growth", annual_rate: -15 },
     ]);
-    await insertRows(db, "account_rates", { user_id: "uuid", account_id: "uuid", starts_on: "date", annual_rate: "numeric" }, [
+    await insertRows(db, "account_rates", { space_id: "uuid", account_id: "uuid", starts_on: "date", annual_rate: "numeric" }, [
       [savings, 0, 1.45], [savings, 60, 4.25], [savings, 96, 3.15], [card, 0, 20.99], [student, 0, 6.45],
-      [mortgage, 36, 2.89], [mortgage, 96, 4.79], [carLoan, 62, 5.9],
+      [mortgage, 36, 2.89], [mortgage, RENEWAL_MONTH, 4.79], [carLoan, 62, 5.9],
     ].map(([target, month, annual_rate]) => ({
-      user_id: userId, account_id: (target as { id: string }).id, starts_on: monthDay(month as number), annual_rate,
+      space_id: spaceId, account_id: (target as { id: string }).id, starts_on: monthDay(month as number), annual_rate,
     })));
     await insertRows(db, "loan_terms", {
-      user_id: "uuid", account_id: "uuid", principal: "numeric", started_on: "date", payment: "numeric",
-      payments_per_year: "int", compounds_per_year: "int", secured_by: "uuid",
+      space_id: "uuid", account_id: "uuid", principal: "numeric", started_on: "date",
+      compounds_per_year: "int", secured_by: "uuid",
     }, [
-      { user_id: userId, account_id: mortgage.id, principal: 338_000, started_on: monthDay(36), payment: mortgagePayment, payments_per_year: 26, compounds_per_year: 2, secured_by: condo.id },
-      { user_id: userId, account_id: carLoan.id, principal: 25_800, started_on: monthDay(62), payment: 498, payments_per_year: 12, compounds_per_year: 12, secured_by: hatchback.id },
+      { space_id: spaceId, account_id: mortgage.id, principal: 338_000, started_on: monthDay(36), compounds_per_year: 2, secured_by: condo.id },
+      { space_id: spaceId, account_id: carLoan.id, principal: 25_800, started_on: monthDay(62), compounds_per_year: 12, secured_by: hatchback.id },
     ]);
+    await insertRows(db, "loan_payments",
+      { space_id: "uuid", account_id: "uuid", starts_on: "date", payment: "numeric", payments_per_year: "int" }, [
+        [mortgage, 36, mortgagePayment(36), 26], [mortgage, RENEWAL_MONTH, mortgagePayment(RENEWAL_MONTH), 26], [carLoan, 62, 498, 12],
+      ].map(([target, month, payment, payments_per_year]) => ({
+        space_id: spaceId, account_id: (target as { id: string }).id, starts_on: monthDay(month as number), payment, payments_per_year,
+      })));
     await insertRows(db, "categories",
       { ...uuidRow, parent_id: "uuid", name: "text", kind: "text", color: "text", sort_order: "int" }, [...categories.values()]);
-    await insertRows(db, "merchants", { ...uuidRow, key: "text", name: "text" }, merchants.map(({ id, user_id, key, name }) => ({ id, user_id, key, name })));
+    await insertRows(db, "merchants", { ...uuidRow, key: "text", name: "text" }, merchants.map(({ id, space_id, key, name }) => ({ id, space_id, key, name })));
     await insertRows(db, "balances",
-      { user_id: "uuid", account_id: "uuid", asset_id: "uuid", on_date: "date", units: "numeric", source: "text" }, balances);
+      { space_id: "uuid", account_id: "uuid", asset_id: "uuid", on_date: "date", units: "numeric", source: "text" }, balances);
     await insertRows(db, "transactions", {
       ...uuidRow, account_id: "uuid", asset_id: "uuid", on_date: "date", units: "numeric", kind: "text", label: "text",
-      unit_price: "numeric", event_id: "uuid", merchant_id: "uuid", category_id: "uuid", source: "text",
+      unit_price: "numeric", event_id: "uuid", merchant_id: "uuid", category_id: "uuid",
     }, lines);
     await insertRows(db, "tags", { ...uuidRow, angle: "text", parent_id: "uuid", name: "text" }, [...tags.values()]);
     await insertRows(db, "merchant_tags",
-      { user_id: "uuid", merchant_id: "uuid", tag_id: "uuid", made_by: "text", is_unsure: "boolean", reason: "text" }, merchantTags);
+      { space_id: "uuid", merchant_id: "uuid", tag_id: "uuid", made_by: "text", is_unsure: "boolean", reason: "text" }, merchantTags);
     await refreshEstimates(db, today);
   });
 }
