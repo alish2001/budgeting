@@ -16,11 +16,10 @@ import {
   getUnlisted,
 } from "@/lib/assets";
 import { useBudget } from "@/lib/budget-context";
-import { getDebts, getTotalOwed, toLoan } from "@/lib/debt";
+import { describeDebt, getDebts, getTotalOwed } from "@/lib/debt";
 import { getCategoryPalette, getGradientEnd } from "@/lib/design-language";
 import { useDesignLanguage } from "@/lib/design-language-context";
-import { loanPayoff } from "@/lib/loan";
-import { cn, formatMonth, formatPercent, formatWholeMoney } from "@/lib/utils";
+import { cn, formatPercent, formatWholeMoney } from "@/lib/utils";
 
 /** Longer groups fold, so an imported set of accounts doesn't bury the page. */
 const MAX_ROWS = 4;
@@ -100,13 +99,12 @@ export function NetWorthBreakdown() {
     side: "owe",
     color: ["var(--negative)", "var(--negative)"],
     rows: getDebts(state).map((item) => {
-      const payoff = loanPayoff(toLoan(item));
-      const outlook = payoff ? `Paid off ${formatMonth(payoff.months)}` : "Payment doesn’t cover the interest";
+      const { text, isProblem } = describeDebt(item);
       return {
         id: item.id,
         label: item.label,
-        detail: `${item.debt.annualRate}% · ${outlook}`,
-        isWarning: !payoff,
+        detail: text,
+        isWarning: isProblem,
         value: item.debt.balance,
         open: () => openDebt(item.id),
       };
