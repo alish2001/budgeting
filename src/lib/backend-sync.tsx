@@ -10,9 +10,6 @@ import { hasPlanData } from "@/lib/budget-plan";
 import { isUntouchedSample } from "@/lib/sample-plan";
 import { mergeSpending } from "@/lib/spending";
 
-/** Off unless the site is built for a database, so nothing changes without one. */
-export const HAS_BACKEND = process.env.NEXT_PUBLIC_BACKEND === "on";
-
 /** The revision this device last agreed on with the database. */
 const SYNCED_KEY = "oversight-synced-revision";
 const SAVE_AFTER_MS = 900;

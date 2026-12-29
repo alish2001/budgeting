@@ -6,8 +6,9 @@ import { BootShell } from "@/components/boot-shell";
 import { Dashboard } from "@/components/dashboard/dashboard";
 import { SharedLabView } from "@/components/dashboard/shared-lab-view";
 import { SharedPlanView } from "@/components/dashboard/shared-plan-view";
-import { BackendSync, HAS_BACKEND } from "@/lib/backend-sync";
+import { BackendSync } from "@/lib/backend-sync";
 import { BudgetProvider } from "@/lib/budget-context";
+import { HAS_BACKEND } from "@/lib/has-backend";
 import { useSharedCode, useSharedLabCode } from "@/lib/url-state";
 
 const emptySubscribe = () => () => {};
