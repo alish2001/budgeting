@@ -1,7 +1,8 @@
-import type { Asset, AssetKind, BudgetLineItem, BudgetPlan } from "@/types/budget";
+import type { Asset, AssetKind, BudgetLineItem, BudgetPlan, DebtDetails } from "@/types/budget";
 import { getUnlisted } from "@/lib/assets";
 import { createDefaultPlan, hasPlanData, nextItemSortOrder } from "@/lib/budget-plan";
 import type { DesignLanguage } from "@/lib/design-language";
+import { needsRepayment } from "@/lib/debt";
 import { applyDraft, type Arrangement, type DraftRow } from "@/lib/plan-draft";
 import { isSamplePlan } from "@/lib/sample-plan";
 import { syncTransactions, type SpendingLog } from "@/lib/spending";
@@ -33,6 +34,8 @@ export interface ImportedAccount {
   kind: AssetKind;
   /** Never negative. Zero when it's empty or closed. */
   value: number;
+  /** A credit card, taken to be paid in full every statement until someone says otherwise. */
+  isCard?: boolean;
 }
 
 export interface ImportedTransaction {
@@ -125,6 +128,9 @@ function setAccount(plan: BudgetPlan, account: ImportedAccount): BudgetPlan {
       ? [...assets, { id, label, kind, value }]
       : assets;
 
+  const assumed: Pick<DebtDetails, "repayment"> = account.isCard
+    ? { repayment: { kind: "statement", isAssumed: true } }
+    : {};
   const debt = findDebt(plan, account);
   let budgetItems = plan.budgetItems;
   if (debt) {
@@ -132,7 +138,9 @@ function setAccount(plan: BudgetPlan, account: ImportedAccount): BudgetPlan {
       if (item !== debt) return [item];
       if (isOwed) {
         // Only the balance follows. Everything else about the debt was filled in here.
-        return [{ ...item, debt: { annualRate: 0, ...item.debt, balance: value } }];
+        const debt = { annualRate: 0, ...item.debt, balance: value };
+        const isUndecided = needsRepayment({ amount: item.amount, debt });
+        return [{ ...item, debt: isUndecided ? { ...debt, ...assumed } : debt }];
       }
       // Paid off. A payment is still in the plan until someone takes it out.
       return item.amount > 0 ? [{ ...item, debt: undefined }] : [];
@@ -145,7 +153,7 @@ function setAccount(plan: BudgetPlan, account: ImportedAccount): BudgetPlan {
         label,
         // Neither is known. Until there's a payment, only the balance counts.
         amount: 0,
-        debt: { balance: value, annualRate: 0 },
+        debt: { balance: value, annualRate: 0, ...assumed },
         categoryId: null,
         sortOrder: nextItemSortOrder(plan, null),
       },

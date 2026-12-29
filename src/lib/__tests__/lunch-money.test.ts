@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { applyImport, type ImportedData } from "@/lib/account-import";
 import { getNetWorth } from "@/lib/assets";
 import { draftPlan, getUsualArrangement, headingFor } from "@/lib/plan-draft";
+import { normalizeDebt } from "@/lib/budget-normalize";
 import { createHistory, historyReducer } from "@/lib/budget-context";
 import { createDefaultPlan, planFromSerialized, serializePlan } from "@/lib/budget-plan";
 import { getDebts } from "@/lib/debt";
@@ -15,6 +16,7 @@ import {
   sortTransaction,
   summarizeMonth,
 } from "@/lib/spending";
+import type { BudgetPlan, Repayment } from "@/types/budget";
 
 const account = (id: number, type: string, balance: string, more: object = {}) => ({
   id,
@@ -116,10 +118,10 @@ function serve(respond: (url: URL, init: RequestInit) => Response | Promise<Resp
   return calls;
 }
 
-function serveAccount(purchases: object[] = PURCHASES) {
+function serveAccount(purchases: object[] = PURCHASES, routes = ROUTES) {
   return serve((url) => {
     const path = url.pathname.replace("/v2", "");
-    if (path !== "/transactions") return json(ROUTES[path]);
+    if (path !== "/transactions") return json(routes[path]);
     const offset = Number(url.searchParams.get("offset"));
     const limit = Number(url.searchParams.get("limit"));
     return json({
@@ -226,6 +228,40 @@ describe("importing it", () => {
     // The account names of bare debts stay off a shared plan, but in a saved one.
     expect(JSON.stringify(serializePlan(plan))).not.toContain("Visa");
     expect(JSON.stringify(serializePlan(plan, { includePrivate: true }))).toContain("Visa");
+  });
+
+  test("credit cards are assumed paid every statement until someone says otherwise", async () => {
+    serveAccount(PURCHASES, {
+      ...ROUTES,
+      "/plaid_accounts": {
+        plaid_accounts: [
+          account(3, "credit", "800.0000", { display_name: "Visa" }),
+          account(8, "credit", "300.0000", { display_name: "Home", subtype: "line of credit" }),
+        ],
+      },
+    });
+    const data = await read();
+    const repaymentOf = (plan: BudgetPlan, label: string) =>
+      getDebts(plan).find((item) => item.label === label)?.debt.repayment;
+    const withVisa = (plan: BudgetPlan, repayment: Repayment | undefined, amount = 0): BudgetPlan => ({
+      ...plan,
+      budgetItems: plan.budgetItems.map((item) =>
+        item.label === "Visa" ? { ...item, amount, debt: { ...item.debt!, repayment } } : item,
+      ),
+    });
+    const again = (plan: BudgetPlan) => applyImport(plan, EMPTY_SPENDING, data, everything(data)).plan;
+    const assumed = { kind: "statement", isAssumed: true } as const;
+
+    const plan = again(createDefaultPlan());
+    expect(repaymentOf(plan, "Visa")).toEqual(assumed);
+    expect(normalizeDebt({ balance: 1, repayment: assumed })?.repayment).toEqual(assumed);
+    expect(repaymentOf(plan, "Home")).toBeUndefined();
+    expect(repaymentOf(plan, "Owed to Sam")).toBeUndefined();
+
+    // One imported before this was assumed catches up; a person's own answer stays.
+    expect(repaymentOf(again(withVisa(plan, undefined)), "Visa")).toEqual(assumed);
+    expect(repaymentOf(again(withVisa(plan, { kind: "statement" })), "Visa")).toEqual({ kind: "statement" });
+    expect(repaymentOf(again(withVisa(plan, undefined, 100)), "Visa")).toBeUndefined();
   });
 
   test("a second import updates balances and keeps what was filled in", async () => {

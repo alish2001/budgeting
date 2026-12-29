@@ -8,7 +8,7 @@ import { GripVertical, Trash2 } from "lucide-react";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
-import type { FromPay, PayDetails } from "@/types/budget";
+import type { DebtDetails, FromPay, PayDetails } from "@/types/budget";
 import { useBudget } from "@/lib/budget-context";
 import { getCategoriesInTreeOrder, getCategoryPathLabel } from "@/lib/budget-plan";
 import { getMonthlyPay } from "@/lib/pay";
@@ -67,6 +67,7 @@ export interface LedgerItem {
   categoryId?: string | null;
   pay?: PayDetails;
   fromPay?: FromPay;
+  debt?: DebtDetails;
 }
 
 interface LedgerRowProps {
@@ -142,8 +143,9 @@ function RowSummary({
   const { setEditingId } = useEditing();
   const { removeBudgetItem, removeIncomeItem } = useBudget();
   const period = usePeriod();
-  const { openPay } = useDetailDialogs();
+  const { openPay, openDebt } = useDetailDialogs();
   // Salaries and what comes out of them are worked out, so they open as a form.
+  // So is a payment made of interest and extras.
   const salaryId = item.pay ? item.id : item.fromPay?.incomeId;
   const multiplier = period === "year" ? 12 : 1;
   const shown = item.amount * (period === "year" ? 12 : 1);
@@ -163,7 +165,11 @@ function RowSummary({
         data-row=""
         data-row-id={item.id}
         data-tour={item.categoryId ? "row" : undefined}
-        onClick={() => (salaryId ? openPay(salaryId) : setEditingId(item.id))}
+        onClick={() => {
+          if (salaryId) openPay(salaryId);
+          else if (item.debt?.repayment?.kind === "interest") openDebt(item.id);
+          else setEditingId(item.id);
+        }}
         onKeyDown={(event) => {
           if (event.key === "Backspace" || event.key === "Delete") {
             event.preventDefault();

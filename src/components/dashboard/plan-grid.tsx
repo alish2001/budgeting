@@ -42,7 +42,6 @@ import {
   getSortedIncomeItems,
   getTopLevelCategories,
   getUnassignedItems,
-  isBalanceOnly,
 } from "@/lib/budget-plan";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import {
@@ -104,7 +103,7 @@ export function PlanGrid({ highlightedId }: { highlightedId: string | null }) {
 
   const categories = useMemo(() => getTopLevelCategories(state), [state]);
   const unassigned = useMemo(
-    () => getUnassignedItems(state).filter((item) => !isBalanceOnly(item)),
+    () => getUnassignedItems(state),
     [state],
   );
 
@@ -323,7 +322,7 @@ function UnassignedSection() {
   const { state, getTotalForCategory } = useBudget();
   const { designLanguage } = useDesignLanguage();
   const period = usePeriod();
-  const items = getUnassignedItems(state).filter((item) => !isBalanceOnly(item));
+  const items = getUnassignedItems(state);
   const color = getUnassignedColor(designLanguage);
   const largest = Math.max(...items.map((item) => item.amount), 1);
   const { setNodeRef, isOver } = useDroppable({

@@ -140,13 +140,14 @@ export function getItemsForCategory(
     .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
-/** A debt nobody has given a payment. It belongs with the debts, not among what's paid. */
+/** A debt that takes nothing out of the month. It belongs with the debts, not among what's paid. */
 export function isBalanceOnly(item: BudgetLineItem): boolean {
   return item.debt !== undefined && item.amount === 0;
 }
 
+/** Leaves out debts that take nothing out of the month: there's nothing to assign. */
 export function getUnassignedItems(plan: BudgetPlan): BudgetLineItem[] {
-  return getItemsForCategory(plan, null);
+  return getItemsForCategory(plan, null).filter((item) => !isBalanceOnly(item));
 }
 
 export function getSortedIncomeItems(plan: BudgetPlan): IncomeItem[] {
@@ -569,7 +570,7 @@ export function serializePlan(
     return serialized;
   };
 
-  const unassigned = getUnassignedItems(plan).filter(isSerialized).map(serializeItem);
+  const unassigned = getItemsForCategory(plan, null).filter(isSerialized).map(serializeItem);
 
   const serialized: SerializedBudgetV4 = {
     version: 4,

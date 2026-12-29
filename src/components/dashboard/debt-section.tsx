@@ -6,9 +6,8 @@ import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { Reveal } from "@/components/dashboard/ledger-row";
 import { Money } from "@/components/dashboard/money";
 import { useBudget } from "@/lib/budget-context";
-import { getDebts, getTotalOwed, toLoan } from "@/lib/debt";
-import { loanPayoff } from "@/lib/loan";
-import { formatMonth, formatWholeMoney } from "@/lib/utils";
+import { describeDebt, getDebts, getTotalOwed } from "@/lib/debt";
+import { cn, formatWholeMoney } from "@/lib/utils";
 
 /** What's owed. The payments themselves sit in their categories. */
 export function DebtSection() {
@@ -25,13 +24,7 @@ export function DebtSection() {
       </header>
       <AnimatePresence initial={false}>
         {debts.map((item) => {
-          const payoff = loanPayoff(toLoan(item));
-          const hasPayment = item.amount > 0;
-          const outlook = !hasPayment
-            ? "Add what you pay to see when it’s gone"
-            : payoff
-              ? `Paid off ${formatMonth(payoff.months)}`
-              : "Payment doesn’t cover the interest";
+          const { text: outlook, isProblem } = describeDebt(item);
           return (
             <Reveal key={item.id}>
               <button
@@ -43,8 +36,7 @@ export function DebtSection() {
               >
                 <span className="min-w-0">
                   <span className="block truncate">{item.label}</span>
-                  <span className={`block truncate text-xs ${payoff || !hasPayment ? "text-muted-foreground" : "text-negative"}`}>
-                    {(hasPayment || item.debt.annualRate > 0) && `${item.debt.annualRate}% · `}
+                  <span className={cn("block truncate text-xs", isProblem ? "text-negative" : "text-muted-foreground")}>
                     {outlook}
                   </span>
                 </span>

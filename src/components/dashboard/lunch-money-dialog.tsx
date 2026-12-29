@@ -364,7 +364,7 @@ function toggled(current: ReadonlySet<string>, id: string): ReadonlySet<string> 
   return next;
 }
 
-const LIST_CLASS = "-mx-2 max-h-[min(20rem,40dvh)] overflow-y-auto overscroll-contain px-2";
+const LIST_CLASS = "-mx-2 max-h-[min(20rem,36dvh)] overflow-y-auto overscroll-contain px-2";
 const LIST_HEADING_CLASS =
   "flex justify-between gap-4 border-b border-border pb-2 text-sm font-semibold";
 
@@ -397,6 +397,7 @@ function AccountsStep({
   const picked = accounts.filter(({ id }) => chosen.has(id));
   const owned = picked.filter(({ side }) => side === "own");
   const owed = picked.filter(({ side }) => side === "owe");
+  const added = owed.filter((account) => !isInPlan(base, account));
 
   return (
     <>
@@ -434,7 +435,7 @@ function AccountsStep({
                       isChecked={chosen.has(account.id)}
                       onChange={() => onToggle(account.id)}
                       label={account.label}
-                      detail={side === "own" ? ASSET_KINDS[account.kind].label : undefined}
+                      detail={side === "own" ? ASSET_KINDS[account.kind].label : account.isCard ? "Credit card" : undefined}
                       value={formatMoney(account.value)}
                     />
                   </li>
@@ -468,8 +469,11 @@ function AccountsStep({
 
       <ul className="grid gap-1 text-xs text-muted-foreground empty:hidden">
         {isSampleReplaced && <li>This starts your own plan in place of the sample.</li>}
-        {owed.some((account) => !isInPlan(base, account)) && (
-          <li>Lunch Money doesn’t share interest or payments. Open a debt to add them.</li>
+        {added.length > 0 && (
+          <li>
+            {added.some(({ isCard }) => isCard) && "Credit cards are assumed paid every statement. "}
+            Open a debt to set how it’s repaid.
+          </li>
         )}
         {data.unpriced.length > 0 && <li>No price for some of {data.unpriced.join(", ")}, so that’s left out.</li>}
       </ul>

@@ -43,6 +43,7 @@ import {
   getDescendantCategoryIds,
   getSortedIncomeItems,
   getItemsForCategory,
+  getUnassignedItems,
   getCategoryById,
   getEffectiveTarget,
   wouldCreateCycle,
@@ -161,7 +162,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
   }));
   const categories = categoryRows.map((row) => row.category);
   const incomeItems = getSortedIncomeItems(state);
-  const unassignedItems = getItemsForCategory(state, null);
+  const unassignedItems = getUnassignedItems(state);
   const incomeColor = getIncomeColor(designLanguage);
 
   const totalItems = incomeItems.length + state.budgetItems.length;
@@ -330,6 +331,9 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
         if (totalItems - 1 === 0) setMode({ type: "default" });
       } else if (item.fromPay) {
         editSalary(item.fromPay.incomeId);
+      } else if (item.debt?.repayment?.kind === "interest") {
+        closePalette();
+        setTimeout(() => openDebt(item.id), 170);
       } else {
         setMode({ type: "edit-form", itemKind: "budget", item });
         setSearch("");

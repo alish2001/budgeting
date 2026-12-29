@@ -1,3 +1,4 @@
+import { guessRepayment } from "@/lib/debt";
 import { guessAssetKind } from "@/lib/assets";
 import type { ImportedAccount, ImportedData, ImportedTransaction } from "@/lib/account-import";
 import { isRecord } from "@/lib/budget-normalize";
@@ -138,6 +139,10 @@ function readAccount(raw: Record<string, unknown>, source: "manual" | "plaid"): 
     side: isOwed ? "owe" : "own",
     kind: OWED.has(type) ? "cash" : kindOf(type, `${label} ${name} ${text(raw.subtype)}`),
     value: isClosed ? 0 : Math.abs(balance),
+    // Lines of credit are reported as credit too, and those aren't cleared every month.
+    ...(isOwed && type === "credit" && guessRepayment(`${label} ${name} ${text(raw.subtype)}`) !== "interest"
+      ? { isCard: true }
+      : {}),
   };
 }
 

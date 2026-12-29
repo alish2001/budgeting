@@ -628,7 +628,7 @@ function TargetSelect({
   className?: string;
 }) {
   const { state } = useBudget();
-  const unassigned = getUnassignedItems(state).filter((item) => !isBalanceOnly(item));
+  const unassigned = getUnassignedItems(state);
   return (
     <select
       aria-label={label}
