@@ -408,6 +408,9 @@ export function LabFlow({
 
                     {step === "amount" && (
                       <AmountStep
+                        // Going back and on again before this has left would bring back
+                        // the last template's down payment share
+                        key={template}
                         template={template}
                         draft={draft}
                         color={color}
