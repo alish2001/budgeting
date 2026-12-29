@@ -312,50 +312,40 @@ html.dark[data-design-language="delight"] {
     line-height: 1;
   }
 
-  /* The words that change in Lab's headline: a line, the strips torn out of it, and what falls */
-  .glitch {
-    --near: oklch(0.64 0.25 22);
-    --far: oklch(0.8 0.14 205);
+  /* The words that change in Lab's headline: the new ones, the old, the new dithered, and loose blocks */
+  .dissolve {
     position: relative;
     display: block;
-    width: fit-content;
     white-space: pre;
   }
 
-  .glitch > :first-child {
-    display: block;
-    height: 100%;
+  .dissolve > * {
+    position: absolute;
+    top: 0;
+    left: 0;
   }
 
-  .glitch > :not(:first-child) {
-    position: absolute;
-    inset: 0;
+  .dissolve > :not(:first-child) {
     visibility: hidden;
   }
 
-  .glitch[data-torn] > * {
+  .dissolve[data-changing] > * {
     visibility: visible;
   }
 
-  .glitch > :nth-child(2) > * {
-    position: absolute;
-    inset: 0;
+  .dissolve > :nth-child(3) {
+    /* Room for what hangs below the line */
+    padding-bottom: 0.3em;
+    background: conic-gradient(currentColor 25%, transparent 0 50%, currentColor 0 75%, transparent 0) 0 0 / 0.05em 0.05em;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
   }
 
-  /* The colours come apart, red one way and blue the other */
-  .glitch[data-torn] {
-    text-shadow:
-      -0.045em 0 color-mix(in oklab, var(--near) 80%, transparent),
-      0.045em 0 color-mix(in oklab, var(--far) 65%, transparent);
-  }
-
-  .glitch > :nth-child(3) > * {
-    position: absolute;
-    top: 0.94em;
-    width: max(1px, 0.022em);
-    height: 1.4em;
-    transform-origin: top;
-    background: linear-gradient(var(--near), currentColor 35%, transparent);
+  .dissolve > :nth-child(4) {
+    width: 100%;
+    height: 1.35em;
+    background: currentColor;
+    opacity: 0.55;
   }
 
   .delight-grid-background {

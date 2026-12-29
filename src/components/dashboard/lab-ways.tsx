@@ -2,10 +2,11 @@
 
 import { useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import NumberFlow from "@number-flow/react";
 import { EASE_OUT } from "@/components/dashboard/lab-visuals";
 import { Reveal } from "@/components/dashboard/ledger-row";
 import { Slider } from "@/components/ui/slider";
-import { getCost, getSmallestShare, getStart, monthsBetween, saveUpFor, summarizeLoan, type Wait } from "@/lib/lab";
+import { getCost, getMonthsToSave, getSmallestShare, getStart, monthsBetween, saveUpFor, summarizeLoan, type Wait } from "@/lib/lab";
 import { cn, formatWholeMoney } from "@/lib/utils";
 import type { PurchaseScenario } from "@/types/budget";
 
@@ -13,6 +14,10 @@ function monthName(key: string): string {
   return new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(
     new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, 1),
   );
+}
+
+function countMonths(months: number): string {
+  return `${months} ${months === 1 ? "month" : "months"}`;
 }
 
 /** Buying now next to saving up first: what each costs, and how long each takes. */
@@ -39,6 +44,7 @@ export function WaysToBuy({
   const later = isWaiting ? scenario : saveUpFor(now, leftNow, thisMonth, share);
   const waitMonths = Math.max(1, monthsBetween(thisMonth, later.startMonth));
   const setAside = (leftNow * share) / 100;
+  const longer = waitMonths - (getMonthsToSave(now.price, leftNow) ?? waitMonths);
 
   const leaves = leftNow - (loan ? summarizeLoan(now, loan).payment : 0) - (now.monthlyCosts ?? 0);
   const start = getStart(now, thisMonth);
@@ -64,9 +70,27 @@ export function WaysToBuy({
         onChoose={() => onChoose(now)}
       />
       <Way
-        title={`Save up for ${waitMonths} ${waitMonths === 1 ? "month" : "months"}`}
+        title={isWaiting ? "Save up for" : `Save up for ${countMonths(waitMonths)}`}
+        label={isWaiting ? `Save up for ${countMonths(waitMonths)}, ${formatWholeMoney(now.price)}, yours in ${monthName(later.startMonth)}` : undefined}
         total={now.price}
-        detail={`Yours in ${monthName(later.startMonth)}${isWaiting ? "" : `, with ${share === 100 ? "all" : `${formatWholeMoney(setAside)} of`} the ${formatWholeMoney(leftNow)} left over each month`}`}
+        detail={
+          isWaiting
+            ? longer > 0
+              ? `${countMonths(longer)} longer than putting it all in`
+              : "The soonest you could, putting it all in"
+            : `Yours in ${monthName(later.startMonth)}, with ${share === 100 ? "all" : `${formatWholeMoney(setAside)} of`} the ${formatWholeMoney(leftNow)} left over each month`
+        }
+        // What the slider is for, so it's the largest thing here
+        figure={
+          isWaiting && (
+            <span className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3">
+              <span className="display-number text-4xl font-semibold sm:text-5xl">
+                <NumberFlow value={waitMonths} suffix={waitMonths === 1 ? " month" : " months"} />
+              </span>
+              <span className="text-base font-medium sm:text-lg">{monthName(later.startMonth)}</span>
+            </span>
+          )
+        }
         isChosen={isWaiting}
         color={color}
         lane={<Lane from={0} to={waitMonths / span} isSaving color={color} />}
@@ -107,6 +131,8 @@ export function WaysToBuy({
 
 function Way({
   title,
+  label,
+  figure,
   total,
   detail,
   isBad,
@@ -117,6 +143,9 @@ function Way({
   children,
 }: {
   title: string;
+  /** Read out instead of what's inside. */
+  label?: string;
+  figure?: React.ReactNode;
   total: number;
   detail: string;
   isBad?: boolean;
@@ -135,6 +164,7 @@ function Way({
         type="button"
         role="radio"
         aria-checked={isChosen}
+        aria-label={label}
         onClick={() => !isChosen && onChoose()}
         className="block w-full touch-manipulation rounded-2xl px-4 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
@@ -153,8 +183,9 @@ function Way({
             {formatWholeMoney(total)}
           </span>
         </span>
+        {figure}
         {lane}
-        <span className={cn("block text-xs sm:text-sm", isBad ? "text-negative" : "text-muted-foreground")}>
+        <span className={cn("block text-xs sm:text-sm", isBad ? "text-negative" : figure ? "font-medium" : "text-muted-foreground")}>
           {detail}
         </span>
       </button>

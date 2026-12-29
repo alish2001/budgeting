@@ -143,6 +143,7 @@ test("financing is weighed against saving up for it", async ({ page }) => {
   await share.focus();
   for (let press = 0; press < 10; press++) await page.keyboard.press("ArrowLeft");
   await expect(flow(page).getByRole("radio", { name: /save up for 6 months/i })).toBeChecked();
+  await expect(flow(page).getByText("3 months longer than putting it all in")).toBeVisible();
   await expect(flow(page).getByText("$1,500 still yours")).toBeVisible();
   await flow(page).getByRole("button", { name: "Save to Lab" }).click();
   await expect(headline(page)).toHaveText("$8,000");

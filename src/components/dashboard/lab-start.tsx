@@ -3,13 +3,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
-import { GlitchText } from "@/components/dashboard/glitch-text";
+import { DissolveText } from "@/components/dashboard/dissolve-text";
 import { getTintColor } from "@/components/dashboard/lab-visuals";
 import { Money } from "@/components/dashboard/money";
 import { getBend, SimulationField } from "@/components/dashboard/simulation-field";
 import { getStartTint } from "@/lib/lab-colors";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { addMonths, createScenario, describeInLeftover, simulate, summarizeLoan, type SimulationInput } from "@/lib/lab";
+import { cn } from "@/lib/utils";
 import type { Scenario } from "@/types/budget";
 
 interface Idea {
@@ -131,11 +132,10 @@ export function LabStart({
             What if I <br className="md:hidden" />
             bought
           </span>
-          <GlitchText
+          <DissolveText
             text={item}
-            flickerEvery={isPaused ? undefined : isMystery ? 450 : 1_500}
-            className="h-[1.15em] transition-colors duration-200"
-            style={{ color }}
+            color={color}
+            className={cn("h-[1.15em]", isMystery && "transition-colors duration-500")}
           />
         </h2>
         <button
