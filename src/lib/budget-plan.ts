@@ -229,7 +229,15 @@ export function nextIncomeSortOrder(plan: BudgetPlan): number {
 // ---------------------------------------------------------------------------
 
 const SAVINGS_NAME =
-  /\b(sav(?:e|ing|ings)|invest\w*|retire\w*|401\s?\(?k\)?|roth|ira|rrsp|tfsa|fhsa|pension|emergency|nest egg)(?!\w)/i;
+  /\b(sav(?:e|ing|ings)|invest\w*|retire\w*|401\s?\(?k\)?|roth|ira|rrsp|tfsa|fhsa|pension|nest egg)(?!\w)/i;
+
+/** "Emergency fund" is saving, "Emergency repairs" is spending. */
+const EMERGENCY_SAVINGS_NAME =
+  /^\W*emergency\W*$|\bemergency\s+(?:funds?|money|cash|reserves?|cushion|buffer)(?!\w)/i;
+
+function isSavingsName(name: string): boolean {
+  return SAVINGS_NAME.test(name) || EMERGENCY_SAVINGS_NAME.test(name);
+}
 
 /**
  * Does money in this category stay yours? An explicit choice wins, then a
@@ -242,7 +250,7 @@ export function isSavingsCategory(
   if (categoryId === null) return false;
   for (const category of getCategoryPath(plan, categoryId).reverse()) {
     if (category.kind) return category.kind === "save";
-    if (SAVINGS_NAME.test(category.name)) return true;
+    if (isSavingsName(category.name)) return true;
   }
   return false;
 }

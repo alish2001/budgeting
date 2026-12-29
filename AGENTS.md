@@ -13,7 +13,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **The answer first**: the dashboard opens on what you spend a month (or a year), with income, saving and what's left over beside it
 - **Quick entry**: type `Groceries 550`, press Enter, repeat. Amounts accept sums and periods (`45+10`, `1200/yr`, `biweekly`)
 - **Live editing**: open a row to edit it inline with a field or slider; every figure follows as you go
-- **Three views** (`?view=`): **Plan** (editable sheet), **Flow** (income → categories → items), **Future** (net worth projection, what-if slider, milestones)
+- **Four views** (`?view=`): **Plan** (editable sheet), **Flow** (income → categories → items), **Future** (net worth projection, what-if slider, milestones), **Lab** (try a purchase, loan, home or pay change on the plan)
 - **Pay before tax** (Canada): enter a salary, province and RRSP match; the plan gets take-home pay and counts both RRSP contributions as saving
 - **Debts** (optional): balance, interest and payment give a payoff date and count against net worth
 - **Transactions** (`?view=transactions&month=YYYY-MM`), optional and off the main tabs: import bank CSVs or type purchases, and compare a month with the plan. Never shared
@@ -104,6 +104,9 @@ budgeting/
 │   │   │   ├── transactions-view.tsx, bank-dialog.tsx  # Actual spending and its CSV import
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
 │   │   │   ├── future-view.tsx, value-chart.tsx
+│   │   │   ├── lab-view.tsx, lab-start.tsx, lab-visuals.tsx, scenario-editor.tsx, lab-fields.tsx
+│   │   │   ├── lab-flow.tsx, lab-flow-inputs.tsx, lab-paths.tsx  # Full-screen first run of a scenario
+│   │   │   ├── dissolve-text.tsx, simulation-field.tsx  # Lab’s headline and animated backdrop (canvas; a still frame with reduced motion)
 │   │   │   ├── shared-plan-view.tsx  # What a share link opens
 │   │   │   ├── *-dialog.tsx       # add, share, import, plans, targets, shortcuts, delete-category
 │   │   │   ├── pay-dialog.tsx, debt-dialog.tsx, debt-section.tsx  # Opened through `useDetailDialogs()`
@@ -124,6 +127,8 @@ budgeting/
 │   │   ├── canada-tax.ts, pay.ts  # Yearly tax tables; salary → take-home and RRSP lines
 │   │   ├── loan.ts, debt.ts       # Payoff maths; the plan’s debts
 │   │   ├── spending.ts, bank-csv.ts # Purchases against the plan; reading bank files
+│   │   ├── lab.ts                 # Lab simulation: scenarios on a timeline, what they cost, when to wait, how much to set aside
+│   │   ├── lab-colors.ts          # A scenario’s colour, closing in as it’s described
 │   │   ├── plan-summary.ts        # Headline figures and the shareable text
 │   │   ├── flow-layout.ts         # Geometry for the flow diagram
 │   │   ├── boot-script.ts         # Pre-paint guess at which screen is opening
@@ -317,7 +322,7 @@ The application uses a dedicated context for UI design language selection:
           ├── SharedPlanView          when the URL carries a plan
           └── Dashboard               (with Tour on a first visit; /onboarding redirects here)
               ├── TopBar              figures slide in once the hero scrolls away
-              ├── PlanView | FlowView | FutureView
+              ├── PlanView | FlowView | FutureView | LabView
               ├── MobileNav, dialogs, Toaster
               └── CommandPalette
 ```
@@ -333,6 +338,9 @@ The application uses a dedicated context for UI design language selection:
 - **Amounts are always stored monthly.** Year view multiplies for display only.
 - **Rows ease their height** (`Reveal`). This is the one deliberate exception to transform/opacity-only animation: neighbours have to move with the panel.
 - **Savings** are categories with `kind: "save"`, or named like savings when unset; use `isSavingsCategory()`.
+- **A new Lab scenario goes through `LabFlow`**, full screen with one question at a time. It keeps its own draft and saves once, then shrinks into the scenario’s card. Editing afterwards happens in the card (`ScenarioEditor`), never in the flow. Steps that open with a text field must mount it synchronously (`flushSync`) from the tap, or iOS won’t open its keyboard. Results say what something costs, what financing adds and when saving up would cover it, never that spending puts someone “behind” (`getAnswer`, `getWait`). Nothing is filled in for people: the ideas on the start screen are only inspiration. Naming a home or a car (`guessTemplate`) swaps in its questions. Each answer moves the scenario’s colour by less than the last (`lib/lab-colors.ts`), and the glow and stray paths close in with it. The result is stored as `tint` on save, so later edits don’t change it. `SimulationField` bends are drawn larger than life; charts are to scale.
+- **Lab scenarios** (`plan.scenarios`) are what-ifs: they never change the plan’s own figures and are never serialized into links. Saved plans keep theirs beside `data` (`SavedBudget.scenarios`), because `data` is also the share format.
+- **Mortgages compound twice a year** (Canada). Convert with `fromSemiAnnualRate` before calling `loan.ts`, which compounds monthly.
 - **Projections are in today’s dollars.** `projectNetWorth` removes inflation from returns and assumes monthly amounts rise with prices. Convert anything fixed in ordinary dollars, such as a loan payment, before adding it.
 - **Salaries entered before tax** (`IncomeItem.pay`) are worked out by `lib/pay.ts` from the tables in `lib/canada-tax.ts`. `syncPay` runs after every plan change: it sets the income amount (take-home plus RRSP) and keeps one budget item per RRSP contribution (`fromPay`), so totals, Flow and savings need no special cases. Never edit those amounts directly.
 - **Each January**, update the tables and `TAX_YEAR` in `lib/canada-tax.ts` from the CRA’s T4127 and Revenu Québec. Stored plans pick the new rates up when they load.
@@ -615,6 +623,7 @@ import { Money } from "./money";  // ❌ Don't use relative imports
 ## 🔍 Testing Strategy
 
 - **Unit**: `bun test src`
+- **On GitHub**: `.github/workflows/tests.yml` runs lint, unit, build and E2E on every pull request and on `main`
 - **E2E**: `bun run build && bun run test:e2e` (Playwright, `tests/e2e/`). Screenshot specs rewrite `tests/e2e/__screenshots__`.
 
 ## 📚 Additional Resources

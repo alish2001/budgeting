@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { DetailDialogsProvider, type DetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { FlowView } from "@/components/dashboard/flow-view";
 import { FutureView } from "@/components/dashboard/future-view";
+import { LabView } from "@/components/dashboard/lab-view";
 import { MobileNav } from "@/components/dashboard/mobile-nav";
 import { PlanView } from "@/components/dashboard/plan-view";
 import { Toaster } from "@/components/dashboard/toaster";
@@ -125,7 +126,7 @@ export function Dashboard() {
       }
       if (event.altKey || event.repeat || document.querySelector("[role=dialog], [role=menu]")) return;
 
-      const viewIndex = ["1", "2", "3"].indexOf(key);
+      const viewIndex = ["1", "2", "3", "4"].indexOf(key);
       if (viewIndex !== -1) setDashboardView(DASHBOARD_VIEWS[viewIndex]);
       else if (key === "n") openAdd();
       else if (key === "s" && hasData) setDialog("share");
@@ -150,7 +151,8 @@ export function Dashboard() {
         Skip to content
       </a>
       <TopBar
-        showSummary={!isHeroVisible && view !== "transactions"}
+        // Lab keeps its own result in view, and the plan’s figures don’t describe a month of transactions
+        showSummary={!isHeroVisible && view !== "lab" && view !== "transactions"}
         isRenaming={isRenaming}
         onRenamingChange={setIsRenaming}
         onOpen={setDialog}
@@ -161,7 +163,8 @@ export function Dashboard() {
       <main id="main" className="mx-auto max-w-6xl px-4 pb-32 pt-6 sm:px-6 sm:pt-12 md:pb-16">
         <h1 className="sr-only">{state.name ?? "Your plan"}</h1>
         <AnimatePresence initial={false}>
-          {isSamplePlan(state) && hasData && (
+          {/* Lab names the sample plan itself */}
+          {isSamplePlan(state) && hasData && view !== "lab" && (
             <Reveal key="sample">
               <div className="mb-8 flex items-center gap-4 rounded-xl bg-muted py-2 pl-4 pr-2 text-sm">
                 <p className="min-w-0 flex-1 text-muted-foreground">
@@ -193,6 +196,7 @@ export function Dashboard() {
             )}
             {view === "flow" && <FlowView heroRef={heroRef} />}
             {view === "future" && <FutureView heroRef={heroRef} />}
+            {view === "lab" && <LabView heroRef={heroRef} />}
           </motion.div>
         </AnimatePresence>
         <footer className="mt-12 flex flex-wrap justify-between gap-x-6 gap-y-1 text-xs text-muted-foreground">

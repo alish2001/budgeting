@@ -3,8 +3,8 @@ import { localToday } from "@/lib/bank-csv";
 import { clearBudgetFromUrl, getBudgetCodeFromUrl } from "@/lib/budget-serialization";
 
 /** Transactions are optional, so they have a view of their own but no tab. */
-export type DashboardView = "plan" | "flow" | "future" | "transactions";
-export const DASHBOARD_VIEWS: DashboardView[] = ["plan", "flow", "future"];
+export type DashboardView = "plan" | "flow" | "future" | "lab" | "transactions";
+export const DASHBOARD_VIEWS: DashboardView[] = ["plan", "flow", "future", "lab"];
 
 const CHANGE_EVENT = "oversight:urlchange";
 

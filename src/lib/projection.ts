@@ -52,8 +52,9 @@ export interface ProjectionInput {
 
 /**
  * Net worth at the end of each month, in today's dollars; index 0 is today.
- * `monthly` is in today's dollars too, so the amount put in is assumed to rise
- * with inflation. Targets in today's dollars compare directly.
+ * `monthly`, `extraIn` and `owedAt` are in today's dollars too, so the amount put
+ * in is assumed to rise with inflation. Convert anything fixed in ordinary
+ * dollars, such as a loan, first. Targets in today's dollars compare directly.
  */
 export function projectNetWorth({
   start,

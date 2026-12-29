@@ -23,7 +23,7 @@ export function MobileNav({ onAdd }: { onAdd: () => void }) {
           value={view}
           options={VIEW_OPTIONS}
           onChange={setDashboardView}
-          className="bg-transparent [&>button]:h-11 [&>button]:px-5"
+          className="bg-transparent [&>button]:h-11 [&>button]:px-[clamp(0.5rem,3vw,1.25rem)]"
         />
       </div>
       <motion.button
