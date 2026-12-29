@@ -196,7 +196,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
           }`;
 
   const body = (
-    <div className={cn(depth > 1 && "ml-2.5 border-l border-border pl-1.5")}>
+    <div className={cn(isNested && "pb-2.5")}>
       <div className={ROWS_CLASS}>
         <SortableContext items={items.map((item) => item.id)} strategy={rectSortingStrategy}>
           <AnimatePresence initial={false}>
@@ -263,7 +263,8 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
       }}
       className={cn(
         SECTION_CLASS,
-        isNested && "pt-2",
+        // A box of its own, set in from its parent. The tint adds up with depth.
+        isNested && "mx-2.5 mt-3 border border-border bg-muted/40",
         "relative scroll-mt-20 transition-[box-shadow,background-color,opacity] duration-150",
       )}
     >
@@ -282,9 +283,11 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
         </button>
 
         <div className="flex min-h-11 items-center gap-1">
-          {!isNested && (
-            <span className="mr-1.5 size-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden="true" />
-          )}
+          <span
+            className={cn("mr-1.5 shrink-0 rounded-full", isNested ? "size-2" : "size-2.5")}
+            style={{ backgroundColor: color }}
+            aria-hidden="true"
+          />
 
           {mode === "rename" ? (
             <InlineField
@@ -295,7 +298,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
               onClose={() => setMode("idle")}
             />
           ) : (
-            <h2 className={cn("min-w-0 font-semibold", isNested ? "text-sm" : "text-lg tracking-tight")}>
+            <h2 className={cn("min-w-0 font-semibold", isNested ? "text-base" : "text-lg tracking-tight")}>
               <SectionToggle name={category.name} isExpanded={isExpanded} onToggle={toggle} />
             </h2>
           )}
@@ -369,7 +372,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
             )}
             <Money
               value={total * multiplier}
-              className={cn("font-semibold", isNested ? "text-sm" : "text-lg tracking-tight")}
+              className={cn("font-semibold", isNested ? "text-base" : "text-lg tracking-tight")}
             />
           </span>
         </div>
@@ -378,7 +381,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
           <div
             className={cn(
               "flex min-h-6 items-center pb-1.5 justify-between gap-3 text-xs text-muted-foreground",
-              !isNested && "pl-5",
+              isNested ? "pl-4.5" : "pl-5",
             )}
           >
             <span className="flex items-center gap-1.5 whitespace-nowrap">
@@ -425,7 +428,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
         )}
 
         {showsTargets && hasChildTargetOverflow(state, category.id) && (
-          <p className={cn("pb-1.5 text-xs text-negative", !isNested && "pl-5")}>
+          <p className={cn("pb-1.5 text-xs text-negative", isNested ? "pl-4.5" : "pl-5")}>
             Subcategory targets add up to more than {category.targetPercentage}%.
           </p>
         )}
@@ -433,7 +436,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
         <AnimatePresence initial={false}>
           {!isExpanded && contents && (
             <Reveal key="contents">
-              <p className={cn("truncate pb-2 text-xs text-muted-foreground", !isNested && "pl-5")}>
+              <p className={cn("truncate pb-2 text-xs text-muted-foreground", isNested ? "pl-4.5" : "pl-5")}>
                 {contents}
               </p>
             </Reveal>
@@ -441,7 +444,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
         </AnimatePresence>
 
         {isNested ? (
-          <span aria-hidden="true" className="block h-px bg-border" />
+          <span aria-hidden="true" className={cn("block h-px", isExpanded && "bg-border")} />
         ) : (
           <div className="relative">
             <ShareRule
