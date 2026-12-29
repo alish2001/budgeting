@@ -1,0 +1,282 @@
+import { guessRepayment } from "@/lib/debt";
+import { guessAssetKind } from "@/lib/assets";
+import type { ImportedAccount, ImportedData, ImportedTransaction } from "@/lib/account-import";
+import { isRecord } from "@/lib/budget-normalize";
+import type { AssetKind } from "@/types/budget";
+
+/**
+ * Reads an account from Lunch Money's v2 API (https://api.lunchmoney.dev/v2)
+ * into the shape every import shares. Nothing here knows about plans, and
+ * nothing here writes to Lunch Money.
+ */
+const API = "https://api.lunchmoney.dev/v2";
+/** Small enough that the count visibly climbs; the API allows 2,000. */
+const PAGE_SIZE = 500;
+const MAX_PAGES = 200;
+const MAX_WAITS = 3;
+const MAX_LABEL = 80;
+
+export type LunchMoneyFailure = "key" | "unreachable" | "busy" | "failed";
+
+export class LunchMoneyError extends Error {
+  constructor(readonly reason: LunchMoneyFailure) {
+    super(`Lunch Money: ${reason}`);
+  }
+}
+
+export interface LunchMoneyProgress {
+  accounts?: number;
+  categories?: number;
+  transactions: number;
+  /** The earliest purchase read so far. */
+  oldest?: string;
+  isDone: boolean;
+}
+
+interface ReadOptions {
+  key: string;
+  /** Both inclusive, as YYYY-MM-DD. */
+  since: string;
+  until: string;
+  signal: AbortSignal;
+  onProgress: (progress: LunchMoneyProgress) => void;
+  /** Swapped out in tests. */
+  wait?: (ms: number, signal: AbortSignal) => Promise<void>;
+}
+
+const pause = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", stop, { once: true });
+  });
+
+/** The key is only ever in this request's header: not stored, logged or put in a URL. */
+async function get(
+  path: string,
+  { key, signal, wait = pause }: ReadOptions,
+): Promise<Record<string, unknown>> {
+  for (let waits = 0; ; waits += 1) {
+    let response: Response;
+    try {
+      response = await fetch(`${API}${path}`, {
+        headers: { Authorization: `Bearer ${key}` },
+        credentials: "omit",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+        signal,
+      });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw new LunchMoneyError("unreachable");
+    }
+    if (response.status === 429 && waits < MAX_WAITS) {
+      const seconds = Number(response.headers.get("Retry-After"));
+      await wait((seconds > 0 ? Math.min(seconds, 60) : 20) * 1000, signal);
+      continue;
+    }
+    if (response.status === 401 || response.status === 403) throw new LunchMoneyError("key");
+    if (response.status === 429) throw new LunchMoneyError("busy");
+    const body: unknown = response.ok ? await response.json().catch(() => null) : null;
+    if (signal.aborted) throw signal.reason;
+    if (!isRecord(body)) throw new LunchMoneyError("failed");
+    return body;
+  }
+}
+
+function listOf(body: Record<string, unknown>, name: string): Record<string, unknown>[] {
+  const list = body[name];
+  // A renamed field should stop the import, not look like an empty account.
+  if (!Array.isArray(list)) throw new LunchMoneyError("failed");
+  return list.filter(isRecord);
+}
+
+const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+
+/** Amounts come as strings, and their value in the person's own currency as a number. */
+function amountOf(raw: Record<string, unknown>, field: "amount" | "balance"): number | null {
+  const value = typeof raw.to_base === "number" ? raw.to_base : Number(text(raw[field]) || NaN);
+  return Number.isFinite(value) ? Math.round(value * 100) / 100 : null;
+}
+
+const OWED = new Set(["credit", "loan", "other liability", "mortgage"]);
+const KINDS: Record<string, AssetKind> = {
+  cash: "cash",
+  depository: "cash",
+  investment: "invested",
+  brokerage: "invested",
+  cryptocurrency: "invested",
+  "real estate": "home",
+  vehicle: "vehicle",
+  "employee compensation": "other",
+};
+
+function kindOf(type: string, name: string): AssetKind {
+  const guess = guessAssetKind(name);
+  const kind = KINDS[type] ?? guess ?? "other";
+  // An RRSP is reported as any other investment, but it can't be spent like one.
+  return kind === "invested" && guess === "retirement" ? "retirement" : kind;
+}
+
+function readAccount(raw: Record<string, unknown>, source: "manual" | "plaid"): ImportedAccount | null {
+  const balance = amountOf(raw, "balance");
+  const name = text(raw.name);
+  const label = text(raw.display_name) || [text(raw.institution_name), name].filter(Boolean).join(" ");
+  if (balance === null || !label) return null;
+  const type = text(raw.type).toLowerCase();
+  const isClosed = raw.status === "closed" || raw.status === "deactivated";
+  // Overdrawn accounts are owed, and a card that was overpaid is money you have.
+  const isOwed = OWED.has(type) !== balance < 0;
+  return {
+    id: `lunchmoney-${source}:${raw.id}`,
+    label: label.slice(0, MAX_LABEL),
+    side: isOwed ? "owe" : "own",
+    kind: OWED.has(type) ? "cash" : kindOf(type, `${label} ${name} ${text(raw.subtype)}`),
+    value: isClosed ? 0 : Math.abs(balance),
+    // Lines of credit are reported as credit too, and those aren't cleared every month.
+    ...(isOwed && type === "credit" && guessRepayment(`${label} ${name} ${text(raw.subtype)}`) !== "interest"
+      ? { isCard: true }
+      : {}),
+  };
+}
+
+function readCrypto(manual: Record<string, unknown>[], synced: Record<string, unknown>[]) {
+  const accounts: ImportedAccount[] = [];
+  const unpriced: string[] = [];
+  const add = (id: string, label: string, balances: Record<string, unknown>[]) => {
+    const priced = balances.filter((balance) => typeof balance.to_base === "number");
+    // Without a price, a balance is a number of coins, not money.
+    if (priced.length < balances.length) unpriced.push(label);
+    if (priced.length === 0) return;
+    const value = priced.reduce((sum, balance) => sum + (balance.to_base as number), 0);
+    accounts.push({ id, label, side: "own", kind: "invested", value: Math.max(0, Math.round(value * 100) / 100) });
+  };
+  for (const raw of manual) {
+    const label = text(raw.display_name) || text(raw.name) || text(raw.symbol).toUpperCase() || "Crypto";
+    add(`lunchmoney-crypto:${raw.id}`, label.slice(0, MAX_LABEL), [raw]);
+  }
+  for (const raw of synced) {
+    const provider = text(raw.provider);
+    const label = text(raw.display_name) || provider.charAt(0).toUpperCase() + provider.slice(1) || "Crypto";
+    const balances = Array.isArray(raw.balances) ? raw.balances.filter(isRecord) : [];
+    add(`lunchmoney-wallet:${raw.id}`, label.slice(0, MAX_LABEL), balances);
+  }
+  return { accounts, unpriced };
+}
+
+interface Category {
+  path: string[];
+  kind: ImportedTransaction["kind"];
+}
+
+function readCategories(list: Record<string, unknown>[]): Map<number, Category> {
+  const known = new Map<number, Category>();
+  const add = (raw: Record<string, unknown>, parents: string[]) => {
+    const path = [...parents, text(raw.name)].filter(Boolean);
+    known.set(Number(raw.id), {
+      path,
+      kind:
+        raw.exclude_from_totals === true ? "excluded" : raw.is_income === true ? "income" : "spending",
+    });
+    if (Array.isArray(raw.children)) raw.children.filter(isRecord).forEach((child) => add(child, path));
+  };
+  list.forEach((raw) => add(raw, []));
+  return known;
+}
+
+function readTransaction(
+  raw: Record<string, unknown>,
+  categories: Map<number, Category>,
+): ImportedTransaction | null {
+  const date = text(raw.date).slice(0, 10);
+  const amount = amountOf(raw, "amount");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || amount === null) return null;
+  // Not settled, about to be deleted, or already counted through its parts or group.
+  if (raw.is_pending === true || raw.status === "delete_pending") return null;
+  if (raw.is_split_parent === true || typeof raw.group_parent_id === "number") return null;
+  const category = typeof raw.category_id === "number" ? categories.get(raw.category_id) : undefined;
+  return {
+    id: `lunchmoney:${raw.id}`,
+    date,
+    label: (text(raw.payee) || text(raw.original_name) || "No name").slice(0, MAX_LABEL),
+    amount,
+    ...(category?.path.length ? { category: category.path } : {}),
+    kind: category?.kind ?? "spending",
+  };
+}
+
+export async function readLunchMoney(options: ReadOptions): Promise<ImportedData> {
+  const { since, until, onProgress } = options;
+  const progress: LunchMoneyProgress = { transactions: 0, isDone: false };
+  const report = (change: Partial<LunchMoneyProgress>) =>
+    onProgress(Object.assign(progress, change) && { ...progress });
+
+  // On its own first, so a wrong key fails once and quickly.
+  const me = await get("/me", options);
+
+  const [accounts, categories] = await Promise.all([
+    Promise.all([
+      get("/manual_accounts", options),
+      get("/plaid_accounts", options),
+      get("/crypto/manual", options),
+      get("/crypto/synced", options),
+    ]).then(([manual, plaid, cryptoManual, cryptoSynced]) => {
+      const crypto = readCrypto(
+        listOf(cryptoManual, "crypto_manual"),
+        listOf(cryptoSynced, "crypto_synced"),
+      );
+      const found = [
+        ...listOf(manual, "manual_accounts").map((raw) => readAccount(raw, "manual")),
+        ...listOf(plaid, "plaid_accounts").map((raw) => readAccount(raw, "plaid")),
+        ...crypto.accounts,
+      ].filter((account): account is ImportedAccount => account !== null);
+      report({ accounts: found.filter(({ value }) => value > 0).length });
+      return { found, unpriced: crypto.unpriced };
+    }),
+    get("/categories?format=nested", options).then((body) => {
+      const found = readCategories(listOf(body, "categories"));
+      report({ categories: found.size });
+      return found;
+    }),
+  ]);
+
+  // By id, because something added meanwhile can push a purchase onto two pages.
+  const transactions = new Map<string, ImportedTransaction>();
+  let oldest = until;
+  for (let page = 0; ; page += 1) {
+    if (page === MAX_PAGES) throw new LunchMoneyError("failed");
+    const query = new URLSearchParams({
+      start_date: since,
+      end_date: until,
+      limit: String(PAGE_SIZE),
+      offset: String(page * PAGE_SIZE),
+    });
+    const body = await get(`/transactions?${query}`, options);
+    for (const raw of listOf(body, "transactions")) {
+      const transaction = readTransaction(raw, categories);
+      if (!transaction) continue;
+      transactions.set(transaction.id, transaction);
+      if (transaction.date < oldest) oldest = transaction.date;
+    }
+    report({ transactions: transactions.size, oldest });
+    if (body.has_more !== true) break;
+  }
+  report({ isDone: true });
+
+  return {
+    source: "Lunch Money",
+    transactionPrefix: "lunchmoney:",
+    currency: text(me.primary_currency).toUpperCase(),
+    accounts: accounts.found,
+    unpriced: accounts.unpriced,
+    transactions: [...transactions.values()],
+    since,
+    until,
+  };
+}

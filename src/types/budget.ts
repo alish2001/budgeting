@@ -92,7 +92,11 @@ export interface DebtDetails {
 
 export type Repayment =
   /** A card cleared every statement. The item's amount is spending no other item covers. */
-  | { kind: "statement" }
+  | {
+      kind: "statement";
+      /** Set by an import, which can't know. Saving the debt's form confirms it. */
+      isAssumed?: true;
+    }
   /**
    * The interest every month, and `extra` off the balance every so many months.
    * The item's amount is worked out from it: interest plus a month's share of `extra`.

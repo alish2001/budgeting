@@ -148,7 +148,7 @@ function normalizeRepayment(value: unknown): Repayment | undefined {
   if (!isRecord(value)) return undefined;
   switch (value.kind) {
     case "statement":
-      return { kind: "statement" };
+      return { kind: "statement", ...(value.isAssumed === true && { isAssumed: true }) };
     case "interest":
       return { kind: "interest", ...normalizeExtra(value.extra, value.everyMonths) };
     case "once":

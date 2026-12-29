@@ -186,6 +186,8 @@ type BudgetAction =
 interface UpdateSpendingAction {
   type: "UPDATE_SPENDING";
   spending: SpendingLog;
+  /** When accounts come in with the purchases, so both undo as one step. */
+  plan?: BudgetPlan;
   label: string;
   announce: boolean;
 }
@@ -1113,7 +1115,12 @@ export function historyReducer(state: HistoryState, action: HistoryAction): Hist
   if (action.type === "UPDATE_SPENDING") {
     const noticeCount = action.announce ? state.noticeCount + 1 : state.noticeCount;
     return {
-      store: { ...state.store, spending: action.spending, revision: state.store.revision + 1 },
+      store: {
+        ...state.store,
+        currentPlan: action.plan ?? state.store.currentPlan,
+        spending: action.spending,
+        revision: state.store.revision + 1,
+      },
       past: [...state.past, toEntry(state.store, action.label)].slice(-HISTORY_LIMIT),
       future: [],
       coalesceKey: null,
@@ -1162,7 +1169,7 @@ interface BudgetContextType {
 
   /** What was actually spent. Never part of a share link or saved plan. */
   spending: SpendingLog;
-  updateSpending: (spending: SpendingLog, label: string, options?: { announce?: boolean }) => void;
+  updateSpending: (spending: SpendingLog, label: string, options?: { announce?: boolean; plan?: BudgetPlan }) => void;
 
   // income
   addIncomeItem: (label: string, amount: number) => void;
@@ -1789,8 +1796,12 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateSpending = useCallback(
-    (next: SpendingLog, label: string, { announce = false }: { announce?: boolean } = {}) =>
-      dispatch({ type: "UPDATE_SPENDING", spending: next, label, announce }),
+    (
+      next: SpendingLog,
+      label: string,
+      { announce = false, plan }: { announce?: boolean; plan?: BudgetPlan } = {},
+    ) =>
+      dispatch({ type: "UPDATE_SPENDING", spending: next, plan, label, announce }),
     [],
   );
 

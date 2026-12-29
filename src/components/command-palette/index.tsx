@@ -78,7 +78,7 @@ const groupClass = "px-2 py-1.5 text-xs font-medium text-muted-foreground";
 
 interface CommandPaletteProps {
   /** Open one of the dashboard's own dialogs once the palette is out of the way. */
-  onOpen: (dialog: "share" | "import") => void;
+  onOpen: (dialog: "share" | "import" | "lunch-money") => void;
   onStartTour: () => void;
 }
 
@@ -247,6 +247,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           break;
         case "share":
         case "import":
+        case "lunch-money":
           closePalette();
           setTimeout(() => onOpen(action), 170);
           break;
@@ -663,6 +664,10 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                         <Command.Item value="Import bank transactions" keywords={["csv", "statement", "purchases"]} onSelect={() => handleSelect("import-bank")} className={itemClass}>
                           <Download className="size-4 text-muted-foreground" />
                           <span className="flex-1">Import Bank Transactions</span>
+                        </Command.Item>
+                        <Command.Item value="Import from Lunch Money" keywords={["lunchmoney", "sync", "accounts", "balances", "transactions"]} onSelect={() => handleSelect("lunch-money")} className={itemClass}>
+                          <Download className="size-4 text-muted-foreground" />
+                          <span className="flex-1">Import from Lunch Money</span>
                         </Command.Item>
                         <Command.Item value="Import Budget" onSelect={() => handleSelect("import")} className={itemClass}>
                           <Download className="size-4" />

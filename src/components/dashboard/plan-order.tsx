@@ -12,6 +12,7 @@ import {
   getTotalBudgeted,
   getTotalIncome,
   getUnassignedItems,
+  isBalanceOnly,
 } from "@/lib/budget-plan";
 import { usePlanSort } from "@/lib/plan-sort";
 
@@ -83,9 +84,9 @@ export function usePlanOrderValue(plan: BudgetPlan, isHeld: boolean): PlanOrder 
       entriesOf: (categoryId) =>
         rank<PlanEntry>(
           [
-            ...getItemsForCategory(plan, categoryId).map(
-              (item) => ({ kind: "item", id: item.id, item }) as const,
-            ),
+            ...getItemsForCategory(plan, categoryId)
+              .filter((item) => !isBalanceOnly(item))
+              .map((item) => ({ kind: "item", id: item.id, item }) as const),
             ...getChildCategories(plan, categoryId).map(
               (category) => ({ kind: "category", id: category.id, category }) as const,
             ),
