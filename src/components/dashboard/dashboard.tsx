@@ -7,6 +7,7 @@ import { DetailDialogsProvider, type DetailDialogs } from "@/components/dashboar
 import { FlowView } from "@/components/dashboard/flow-view";
 import { FutureView } from "@/components/dashboard/future-view";
 import { MobileNav } from "@/components/dashboard/mobile-nav";
+import { MonthView } from "@/components/dashboard/month-view";
 import { PlanView } from "@/components/dashboard/plan-view";
 import { Toaster } from "@/components/dashboard/toaster";
 import { TopBar, type DashboardDialog } from "@/components/dashboard/top-bar";
@@ -23,6 +24,7 @@ import {
   setPeriod,
   useDashboardView,
   usePeriod,
+  useSpendingMonth,
 } from "@/lib/url-state";
 
 const DashboardOverlays = loadLater(() =>
@@ -41,6 +43,8 @@ export function Dashboard() {
   const { resolvedTheme, setTheme } = useTheme();
   const view = useDashboardView();
   const period = usePeriod();
+  const month = useSpendingMonth();
+  const isMonthOpen = month !== null;
   const [dialog, setDialog] = useState<DashboardDialog | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [isRenaming, setIsRenaming] = useState(false);
@@ -76,13 +80,21 @@ export function Dashboard() {
       setDetailId(id ?? null);
       setDialog(name);
     };
-    return { openPay: open("pay"), openDebt: open("debt") };
+    return { openPay: open("pay"), openDebt: open("debt"), openBank: () => open("bank")() };
   }, []);
 
   const openPalette = useCallback(() => {
     document.dispatchEvent(
       new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }),
     );
+  }, []);
+
+  // In a month of actual spending, adding means a purchase, not a plan item.
+  const openAdd = useCallback(() => {
+    const entry = document.querySelector<HTMLInputElement>("[name=purchase]");
+    if (!entry) return setDialog("add");
+    entry.focus({ preventScroll: true });
+    entry.scrollIntoView({ block: "center" });
   }, []);
 
   const downloadBackup = useCallback(() => {
@@ -96,7 +108,7 @@ export function Dashboard() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [view]);
+  }, [view, isMonthOpen]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -118,7 +130,7 @@ export function Dashboard() {
 
       const viewIndex = ["1", "2", "3"].indexOf(key);
       if (viewIndex !== -1) setDashboardView(DASHBOARD_VIEWS[viewIndex]);
-      else if (key === "n") setDialog("add");
+      else if (key === "n") openAdd();
       else if (key === "s" && hasData) setDialog("share");
       else if (key === "t") setDialog("targets");
       else if (key === "m") setPeriod(period === "year" ? "month" : "year");
@@ -129,7 +141,7 @@ export function Dashboard() {
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [undo, redo, hasData, period, resolvedTheme, setTheme]);
+  }, [undo, redo, hasData, period, resolvedTheme, setTheme, openAdd]);
 
   return (
     <DetailDialogsProvider value={detailDialogs}>
@@ -141,7 +153,7 @@ export function Dashboard() {
         Skip to content
       </a>
       <TopBar
-        showSummary={!isHeroVisible}
+        showSummary={!isHeroVisible && month === null}
         isRenaming={isRenaming}
         onRenamingChange={setIsRenaming}
         onOpen={setDialog}
@@ -168,13 +180,14 @@ export function Dashboard() {
         </AnimatePresence>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
-            key={view}
+            key={month === null ? view : "month"}
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, transition: { duration: 0.08 } }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           >
-            {view === "plan" && (
+            {month !== null && <MonthView month={month} />}
+            {view === "plan" && month === null && (
               <PlanView
                 heroRef={heroRef}
                 onEditTargets={() => setDialog("targets")}
@@ -190,7 +203,7 @@ export function Dashboard() {
           <p>By Ali Shariatmadari</p>
         </footer>
       </main>
-      <MobileNav onAdd={() => setDialog("add")} />
+      <MobileNav onAdd={openAdd} />
       <DashboardOverlays
         dialog={dialog}
         detailId={detailId}

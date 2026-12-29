@@ -7,6 +7,8 @@ export interface DetailDialogs {
   openPay: (incomeId?: string) => void;
   /** Track a debt. With an id, change what's owed on that budget item. */
   openDebt: (itemId?: string) => void;
+  /** Bring in transactions from a bank's CSV file. */
+  openBank: () => void;
 }
 
 const DetailDialogsContext = createContext<DetailDialogs | null>(null);

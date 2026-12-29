@@ -16,6 +16,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Three views** (`?view=`): **Plan** (editable sheet), **Flow** (income → categories → items), **Future** (net worth projection, what-if slider, milestones)
 - **Pay before tax** (Canada): enter a salary, province and RRSP match; the plan gets take-home pay and counts both RRSP contributions as saving
 - **Debts** (optional): balance, interest and payment give a payoff date and count against net worth
+- **Actual spending** (`?month=YYYY-MM`, inside Plan): import bank CSVs or type purchases, and compare a month with the plan. Session only
 - **Undo/redo** for every change to the current plan, plus downloadable backups
 - **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server
 - **Keyboard first**: `Cmd/Ctrl+K` palette (also a calculator and quick add), arrow keys between rows, single-key shortcuts (`?` lists them)
@@ -100,6 +101,7 @@ budgeting/
 │   │   │   ├── plan-hero.tsx, allocation-bar.tsx
 │   │   │   ├── plan-grid.tsx      # Income, categories, drag and drop
 │   │   │   ├── category-section.tsx, ledger-row.tsx, quick-entry.tsx
+│   │   │   ├── month-view.tsx, bank-dialog.tsx  # Actual spending and its CSV import
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
 │   │   │   ├── future-view.tsx, value-chart.tsx
 │   │   │   ├── shared-plan-view.tsx  # What a share link opens
@@ -121,6 +123,7 @@ budgeting/
 │   │   ├── projection.ts          # Net worth maths
 │   │   ├── canada-tax.ts, pay.ts  # Yearly tax tables; salary → take-home and RRSP lines
 │   │   ├── loan.ts, debt.ts       # Payoff maths; the plan’s debts
+│   │   ├── spending.ts, bank-csv.ts # Purchases against the plan; reading bank files
 │   │   ├── plan-summary.ts        # Headline figures and the shareable text
 │   │   ├── flow-layout.ts         # Geometry for the flow diagram
 │   │   ├── boot-script.ts         # Pre-paint guess at which screen is opening
@@ -335,6 +338,9 @@ The application uses a dedicated context for UI design language selection:
 - **Each January**, update the tables and `TAX_YEAR` in `lib/canada-tax.ts` from the CRA’s T4127 and Revenu Québec. Stored plans pick the new rates up when they load.
 - **Debts** are details on a budget item (`BudgetLineItem.debt`); the item’s amount is the payment. Payoff maths is in `lib/loan.ts` (ordinary dollars), the effect on net worth in `lib/debt.ts` (today’s dollars).
 - `pay`, `debt` and `fromPay` stay on the device: `serializePlan` leaves them out unless `includePrivate` is set, which only saved plans use.
+- **Actual spending is ephemeral on purpose.** `BudgetStoreState.spending` goes to sessionStorage (`oversight-spending-session-v1`), never localStorage, links, saved plans or backups, and doesn’t bump `revision`. Change it only through `updateSpending`, so undo works.
+- Purchases point at a plan item or category by id, with names kept beside them because opening a saved plan creates new ids. Read them through `createResolver`.
+- Spending more than planned is information, not an error: no red, no “over budget”.
 - Private settings (`currentNetWorth`, `annualReturn`, `annualInflation`, `keepUnplanned`, `showTargets`) are never serialized into links.
 
 ### Serialization System

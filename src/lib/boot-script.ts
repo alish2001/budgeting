@@ -26,6 +26,7 @@ export const BOOT_SCRIPT = `(() => {
     if (query.has("budget") || new URLSearchParams(location.hash.slice(1)).has("budget")) boot = "shared";
     else if (view === "flow") boot = "flow";
     else if (view === "future") boot = hasPlan ? "future" : "bare";
+    else if (query.has("month")) boot = "bare";
     else if (hasPlan) boot = "plan";
   } catch {}
   root.dataset.boot = boot;

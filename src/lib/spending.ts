@@ -1,0 +1,401 @@
+import type { BudgetPlan } from "@/types/budget";
+import type { BankRow } from "@/lib/bank-csv";
+import {
+  createId,
+  getCategoryPath,
+  getTopLevelCategories,
+  isSavingsCategory,
+} from "@/lib/budget-plan";
+import { isRecord } from "@/lib/budget-normalize";
+
+/**
+ * What was actually spent. It lasts for one browser session and stays apart
+ * from the plan, so it can't end up in a share link, saved plan or backup.
+ */
+export const SPENDING_STORAGE_KEY = "oversight-spending-session-v1";
+
+/** Transfers, card payments and pay: real, but not spending. */
+export const NOT_SPENDING = "skip";
+
+export interface Transaction {
+  id: string;
+  /** YYYY-MM-DD */
+  date: string;
+  label: string;
+  /** Positive is money spent, negative is money back. */
+  amount: number;
+  /** A plan item, a category or NOT_SPENDING. Unset until it's sorted. */
+  target?: string;
+}
+
+export interface SpendingLog {
+  transactions: Transaction[];
+  /** Where each merchant's purchases go, by merchant key. */
+  rules: Record<string, string>;
+  /** Names of targets. Opening a saved plan gives everything new ids. */
+  names: Record<string, string[]>;
+}
+
+export const EMPTY_SPENDING: SpendingLog = { transactions: [], rules: {}, names: {} };
+
+export function normalizeSpending(value: unknown): SpendingLog {
+  if (!isRecord(value) || !Array.isArray(value.transactions)) return EMPTY_SPENDING;
+  const transactions = value.transactions.filter(
+    (raw): raw is Transaction =>
+      isRecord(raw) &&
+      typeof raw.id === "string" &&
+      typeof raw.date === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(raw.date) &&
+      typeof raw.label === "string" &&
+      typeof raw.amount === "number" &&
+      Number.isFinite(raw.amount) &&
+      (raw.target === undefined || typeof raw.target === "string"),
+  );
+  const entries = (raw: unknown) => (isRecord(raw) ? Object.entries(raw) : []);
+  return {
+    transactions,
+    rules: Object.fromEntries(
+      entries(value.rules).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+    ),
+    names: Object.fromEntries(
+      entries(value.names).filter(
+        (entry): entry is [string, string[]] =>
+          Array.isArray(entry[1]) && entry[1].every((name) => typeof name === "string"),
+      ),
+    ),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Merchants
+// ---------------------------------------------------------------------------
+
+const PREFIXES =
+  /^(?:(?:pos|interac|contactless|visa debit|debit card|point of sale|retail|purchase|pre-?authorized|online|sq ?\*|tst ?\*|paypal ?\*|sp ?\*)[\s-]+|(?:sq|tst|paypal|sp) ?\*)+/i;
+
+/** The same shop, whatever the branch: "LOBLAWS #1029 TORONTO" is "loblaws toronto". */
+export function merchantKey(label: string): string {
+  const isTransfer = /transfer|\btfr\b|virement/i.test(label);
+  const words = label
+    .replace(PREFIXES, "")
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/\.(?:com|ca)\b/g, "")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word && !/\d/.test(word));
+  // Transfers share their first words, and who they went to is what matters.
+  const key = (isTransfer ? words : words.slice(0, 2)).join(" ");
+  return key || label.trim().toLowerCase();
+}
+
+const CARD_PAYMENT =
+  /payment\W+(?:received\W+)?thank you|paiement\W+merci|(?:credit card|visa|master ?card|amex|c\/c)\W+(?:bill )?(?:payment|pymt|pmt)|payment to (?:visa|master ?card|amex)|\btfr-to c\/c\b/i;
+
+/** A kind of shop, and what people tend to call it in a plan. */
+const KINDS: [merchant: RegExp, planned: RegExp][] = [
+  [/loblaw|no ?frills|sobeys|\bmetro\b(?! ?(?:pcs|transit))|freshco|farm boy|food basics|superstore|save.?on|safeway|t&t|provigo|\biga\b|\bmaxi\b|longo|whole foods|trader joe|kroger|instacart|supermarket|grocer/i, /grocer|^food$/i],
+  [/uber ?\*? ?eats|doordash|skip ?the ?dishes|tim hortons|mcdonald|starbucks|subway|a&w|wendy|burger|pizza|sushi|shawarma|restaurant|resto|cafe|café|coffee|bakery|\bbar\b|\bpub\b|grill|chipotle/i, /dining|restaurant|eating|take ?-?out|coffee|^food$/i],
+  [/petro.?can|\besso\b|\bshell\b|ultramar|husky|chevron|circle k|gas (?:bar|station)/i, /\bgas\b|fuel|\bcar\b|auto/i],
+  [/presto|\bttc\b|\bstm\b|translink|oc transpo|go transit|\buber\b|\blyft\b|\btaxi\b|\bmta\b/i, /transit|transport|commut|uber|taxi/i],
+  [/netflix|spotify|disney ?\+?|crave|prime video|youtube|apple.?com|icloud|openai|anthropic|patreon|audible/i, /subscription|stream|entertain/i],
+  [/rogers|\bbell\b|telus|\bfido\b|koodo|freedom mobile|virgin plus|\bfizz\b|public mobile|t-?mobile|verizon/i, /phone|mobile|\bcell/i],
+  [/hydro|enbridge|toronto util|utilit|electric/i, /utilit|hydro|electric/i],
+  [/shoppers drug|pharma|rexall|jean coutu|dental|dentist|clinic|optical/i, /health|pharm|medic|dent/i],
+  [/air canada|westjet|porter air|\bvia rail\b|airbnb|booking\.?com|expedia|hotel|enterprise rent|rent.a.car|\bhertz\b/i, /travel|vacation|trip/i],
+  [/goodlife|\bgym\b|fitness|yoga|equinox/i, /gym|fitness|health/i],
+  [/\blcbo\b|beer store|\bsaq\b|liquor/i, /alcohol|drinks|liquor/i],
+];
+
+/** Where a purchase probably belongs, going by the names in the plan. */
+export function guessTarget(plan: BudgetPlan, label: string): string | undefined {
+  const text = label.replace(PREFIXES, "");
+  const words = new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u));
+  const items = plan.budgetItems.filter((item) => !item.fromPay);
+  const isRental = /rent.a.car|car rental/i.test(text);
+
+  const named = items.find((item) => {
+    const wanted = item.label.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    return (
+      wanted.some((word) => word.length > 3) &&
+      wanted.every((word) => words.has(word)) &&
+      !(isRental && /^rent$/i.test(item.label))
+    );
+  });
+  if (named) return named.id;
+
+  for (const [merchant, planned] of KINDS) {
+    if (!merchant.test(text)) continue;
+    const match =
+      items.find((item) => planned.test(item.label)) ??
+      plan.categories.find((category) => planned.test(category.name));
+    if (match) return match.id;
+  }
+  return undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Targets
+// ---------------------------------------------------------------------------
+
+export interface Place {
+  itemId: string | null;
+  categoryId: string | null;
+}
+
+function namesOf(plan: BudgetPlan, target: string): string[] | null {
+  const item = plan.budgetItems.find((candidate) => candidate.id === target);
+  const path = getCategoryPath(plan, item ? (item.categoryId ?? "") : target).map(
+    (category) => category.name,
+  );
+  if (item) return [...path, item.label];
+  return path.length > 0 ? path : null;
+}
+
+function placeOf(plan: BudgetPlan, target: string): Place | null {
+  const item = plan.budgetItems.find((candidate) => candidate.id === target && !candidate.fromPay);
+  if (item) return { itemId: item.id, categoryId: item.categoryId };
+  return plan.categories.some((category) => category.id === target)
+    ? { itemId: null, categoryId: target }
+    : null;
+}
+
+/** Looks targets up in the plan that's open now, by id and then by name. */
+export function createResolver(plan: BudgetPlan, log: SpendingLog) {
+  const known = new Map<string, Place | null>();
+  let byName: Map<string, string> | null = null;
+
+  const findByName = (names: string[]): Place | null => {
+    if (!byName) {
+      byName = new Map();
+      for (const { id } of [...plan.budgetItems, ...plan.categories]) {
+        const path = namesOf(plan, id)?.join("\n").toLowerCase();
+        if (path && !byName.has(path)) byName.set(path, id);
+      }
+    }
+    // An item that's gone still belongs to its category.
+    for (let length = names.length; length > 0; length -= 1) {
+      const id = byName.get(names.slice(0, length).join("\n").toLowerCase());
+      const place = id ? placeOf(plan, id) : null;
+      if (place) return place;
+    }
+    return null;
+  };
+
+  return (target: string | undefined): Place | null | typeof NOT_SPENDING => {
+    if (target === undefined || target === NOT_SPENDING) return target ?? null;
+    let place = known.get(target);
+    if (place === undefined) {
+      place = placeOf(plan, target) ?? findByName(log.names[target] ?? []);
+      known.set(target, place);
+    }
+    return place;
+  };
+}
+
+function withName(log: SpendingLog, plan: BudgetPlan, target: string): SpendingLog["names"] {
+  const names = target === NOT_SPENDING ? null : namesOf(plan, target);
+  return names ? { ...log.names, [target]: names } : log.names;
+}
+
+// ---------------------------------------------------------------------------
+// Changes
+// ---------------------------------------------------------------------------
+
+export interface ImportResult {
+  log: SpendingLog;
+  added: Transaction[];
+  /** Already in the log, so left out. */
+  duplicates: number;
+}
+
+function chooseTarget(plan: BudgetPlan, log: SpendingLog, row: BankRow): string | undefined {
+  const rule = log.rules[merchantKey(row.label)];
+  if (rule) return rule;
+  if (row.amount < 0 || CARD_PAYMENT.test(row.label)) return NOT_SPENDING;
+  return guessTarget(plan, row.label);
+}
+
+/** Add rows from a bank file. Overlapping files don't count anything twice. */
+export function addRows(
+  log: SpendingLog,
+  plan: BudgetPlan,
+  rows: BankRow[],
+  /** Typed in by hand, the same coffee twice is two coffees. */
+  { allowRepeats = false } = {},
+): ImportResult {
+  const keyOf = (row: BankRow) => `${row.date}|${row.amount}|${row.label}`;
+  const existing = new Map<string, number>();
+  for (const transaction of log.transactions) {
+    existing.set(keyOf(transaction), (existing.get(keyOf(transaction)) ?? 0) + 1);
+  }
+
+  let names = log.names;
+  let duplicates = 0;
+  const added: Transaction[] = [];
+  for (const row of rows) {
+    // Two coffees on one day are both real; only as many as are here already are repeats.
+    const seen = existing.get(keyOf(row)) ?? 0;
+    if (seen > 0 && !allowRepeats) {
+      existing.set(keyOf(row), seen - 1);
+      duplicates += 1;
+      continue;
+    }
+    const target = chooseTarget(plan, log, row);
+    if (target) names = withName({ ...log, names }, plan, target);
+    added.push({ id: createId(), date: row.date, label: row.label, amount: row.amount, target });
+  }
+  return { log: { ...log, names, transactions: [...log.transactions, ...added] }, added, duplicates };
+}
+
+/** Sort one purchase, or everything from the same merchant and whatever comes later. */
+export function sortTransaction(
+  log: SpendingLog,
+  plan: BudgetPlan,
+  id: string,
+  target: string,
+  scope: "one" | "merchant",
+): SpendingLog {
+  const chosen = log.transactions.find((transaction) => transaction.id === id);
+  if (!chosen) return log;
+  const key = merchantKey(chosen.label);
+  const isIncluded = (transaction: Transaction) =>
+    transaction.id === id || (scope === "merchant" && merchantKey(transaction.label) === key);
+  return {
+    transactions: log.transactions.map((transaction) =>
+      isIncluded(transaction) ? { ...transaction, target } : transaction,
+    ),
+    rules: scope === "merchant" ? { ...log.rules, [key]: target } : log.rules,
+    names: withName(log, plan, target),
+  };
+}
+
+export function removeTransactions(log: SpendingLog, ids: Set<string>): SpendingLog {
+  return { ...log, transactions: log.transactions.filter(({ id }) => !ids.has(id)) };
+}
+
+// ---------------------------------------------------------------------------
+// A month, planned against actual
+// ---------------------------------------------------------------------------
+
+export interface SpendingLine {
+  id: string;
+  label: string;
+  planned: number;
+  actual: number;
+}
+
+export interface SpendingGroup extends SpendingLine {
+  /** Null for plan items that aren't in a category. */
+  categoryId: string | null;
+  isSaving: boolean;
+  lines: SpendingLine[];
+  transactions: Transaction[];
+}
+
+export interface MonthSummary {
+  planned: number;
+  spent: number;
+  groups: SpendingGroup[];
+  /** Purchases still to be sorted, one entry per merchant, largest first. */
+  unsorted: { key: string; label: string; total: number; transactions: Transaction[] }[];
+  notSpending: Transaction[];
+  /** Spent up to the end of each day; the first entry is before day 1. */
+  byDay: number[];
+}
+
+const toCents = (amount: number) => Math.round(amount * 100);
+const NO_CATEGORY = "unassigned";
+
+export function summarizeMonth(plan: BudgetPlan, log: SpendingLog, month: string): MonthSummary {
+  const resolve = createResolver(plan, log);
+  const [year, monthNumber] = month.split("-").map(Number);
+  const spentOn = new Array<number>(new Date(year, monthNumber, 0).getDate() + 1).fill(0);
+
+  const groups = new Map<string, SpendingGroup>();
+  const addGroup = (id: string, label: string, categoryId: string | null) =>
+    groups.set(id, {
+      id,
+      label,
+      categoryId,
+      isSaving: isSavingsCategory(plan, categoryId),
+      planned: 0,
+      actual: 0,
+      lines: [],
+      transactions: [],
+    });
+  for (const category of getTopLevelCategories(plan)) addGroup(category.id, category.name, category.id);
+  addGroup(NO_CATEGORY, "Unassigned", null);
+
+  const groupFor = (categoryId: string | null) =>
+    groups.get(getCategoryPath(plan, categoryId ?? "")[0]?.id ?? NO_CATEGORY)!;
+
+  // Everything is summed in cents, so long lists don't drift.
+  let planned = 0;
+  const lines = new Map<string, SpendingLine>();
+  const items = [...plan.budgetItems].sort((a, b) => b.amount - a.amount);
+  for (const item of items) {
+    // Taken off a salary before it's paid, so it never shows up at the bank.
+    if (item.fromPay) continue;
+    const group = groupFor(item.categoryId);
+    const line = { id: item.id, label: item.label, planned: toCents(item.amount), actual: 0 };
+    lines.set(item.id, line);
+    group.lines.push(line);
+    group.planned += line.planned;
+    if (!isSavingsCategory(plan, item.categoryId)) planned += line.planned;
+  }
+
+  const unsorted = new Map<string, MonthSummary["unsorted"][number]>();
+  const notSpending: Transaction[] = [];
+  let spent = 0;
+  const inMonth = log.transactions
+    .filter((transaction) => transaction.date.startsWith(month))
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  for (const transaction of inMonth) {
+    const cents = toCents(transaction.amount);
+    const place = resolve(transaction.target);
+    if (place === NOT_SPENDING) {
+      notSpending.push(transaction);
+      continue;
+    }
+    if (!place) {
+      const key = merchantKey(transaction.label);
+      const entry = unsorted.get(key) ?? { key, label: transaction.label, total: 0, transactions: [] };
+      entry.total += cents;
+      entry.transactions.push(transaction);
+      unsorted.set(key, entry);
+    } else {
+      const group = groupFor(place.categoryId);
+      group.actual += cents;
+      group.transactions.push(transaction);
+      const line = place.itemId ? lines.get(place.itemId) : undefined;
+      if (line) line.actual += cents;
+      if (isSavingsCategory(plan, place.categoryId)) continue;
+    }
+    spent += cents;
+    spentOn[Number(transaction.date.slice(8))] += cents;
+  }
+
+  let running = 0;
+  return {
+    planned: planned / 100,
+    spent: spent / 100,
+    groups: [...groups.values()]
+      .filter((group) => group.planned > 0 || group.transactions.length > 0)
+      .map((group) => ({
+        ...group,
+        planned: group.planned / 100,
+        actual: group.actual / 100,
+        lines: group.lines.map((line) => ({
+          ...line,
+          planned: line.planned / 100,
+          actual: line.actual / 100,
+        })),
+      })),
+    unsorted: [...unsorted.values()]
+      .map((entry) => ({ ...entry, total: entry.total / 100 }))
+      .sort((a, b) => b.total - a.total),
+    notSpending,
+    byDay: spentOn.map((cents) => (running += cents) / 100),
+  };
+}

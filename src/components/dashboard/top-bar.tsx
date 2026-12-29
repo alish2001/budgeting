@@ -13,6 +13,7 @@ import {
   MoreHorizontal,
   Moon,
   Pencil,
+  Receipt,
   Redo2,
   Save,
   Share2,
@@ -37,11 +38,13 @@ import { useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
 import { summarizePlan } from "@/lib/plan-summary";
 import {
+  openSpendingMonth,
   setDashboardView,
   useDashboardView,
   usePeriod,
   type DashboardView,
 } from "@/lib/url-state";
+import { localToday } from "@/lib/bank-csv";
 import { cn } from "@/lib/utils";
 
 export const VIEW_OPTIONS: { value: DashboardView; label: string; hint: string }[] = [
@@ -50,7 +53,7 @@ export const VIEW_OPTIONS: { value: DashboardView; label: string; hint: string }
   { value: "future", label: "Future", hint: "3" },
 ];
 
-export type DashboardDialog = "share" | "import" | "plans" | "targets" | "shortcuts" | "add" | "pay" | "debt";
+export type DashboardDialog = "share" | "import" | "plans" | "targets" | "shortcuts" | "add" | "pay" | "debt" | "bank";
 
 interface TopBarProps {
   /** The hero has scrolled away, so keep its figures in reach here. */
@@ -256,6 +259,9 @@ export function TopBar({
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => onOpen("targets")}>
                 <SlidersHorizontal className="size-4" /> Targets…
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => openSpendingMonth(localToday().slice(0, 7))}>
+                <Receipt className="size-4" /> Actual spending
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setTheme(isDark ? "light" : "dark")}>
                 {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}

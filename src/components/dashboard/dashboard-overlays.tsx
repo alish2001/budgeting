@@ -1,6 +1,7 @@
 "use client";
 
 import { AddDialog } from "@/components/dashboard/add-dialog";
+import { BankDialog } from "@/components/dashboard/bank-dialog";
 import { DebtDialog } from "@/components/dashboard/debt-dialog";
 import { ImportDialog } from "@/components/dashboard/import-dialog";
 import { PayDialog } from "@/components/dashboard/pay-dialog";
@@ -42,6 +43,7 @@ export function DashboardOverlays({
       <AddDialog {...dialogProps("add")} />
       <PayDialog {...dialogProps("pay")} incomeId={detailId} />
       <DebtDialog {...dialogProps("debt")} itemId={detailId} />
+      <BankDialog {...dialogProps("bank")} />
       <ShareDialog {...dialogProps("share")} />
       <ImportDialog {...dialogProps("import")} />
       <PlansDialog {...dialogProps("plans")} />

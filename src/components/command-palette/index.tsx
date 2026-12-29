@@ -51,7 +51,8 @@ import { cn, formatCurrency, formatMoney } from "@/lib/utils";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { getIncomeColor, resolveCategoryColor } from "@/lib/design-language";
 
-import { DASHBOARD_VIEWS, setDashboardView } from "@/lib/url-state";
+import { localToday } from "@/lib/bank-csv";
+import { DASHBOARD_VIEWS, openSpendingMonth, setDashboardView } from "@/lib/url-state";
 
 import type { PaletteMode } from "./types";
 
@@ -78,7 +79,7 @@ interface CommandPaletteProps {
 }
 
 export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
-  const { openPay, openDebt } = useDetailDialogs();
+  const { openPay, openDebt, openBank } = useDetailDialogs();
   const [open, setOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [mode, setMode] = useState<PaletteMode>({ type: "default" });
@@ -227,6 +228,14 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           closePalette();
           setTimeout(() => openDebt(), 170);
           break;
+        case "actual-spending":
+          closePalette();
+          openSpendingMonth(localToday().slice(0, 7));
+          break;
+        case "import-bank":
+          closePalette();
+          setTimeout(openBank, 170);
+          break;
         case "share":
         case "import":
           closePalette();
@@ -276,7 +285,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           break;
       }
     },
-    [theme, setTheme, closePalette, setDesignLanguage, onOpen, openPay, openDebt, onStartTour, openSamplePlan],
+    [theme, setTheme, closePalette, setDesignLanguage, onOpen, openPay, openDebt, openBank, onStartTour, openSamplePlan],
   );
 
   const handleClearConfirm = useCallback(() => {
@@ -627,6 +636,14 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                             </Command.Item>
                           </>
                         )}
+                        <Command.Item value="Actual spending" keywords={["transactions", "month", "purchases", "spent"]} onSelect={() => handleSelect("actual-spending")} className={itemClass}>
+                          <Receipt className="size-4 text-muted-foreground" />
+                          <span className="flex-1">Actual Spending</span>
+                        </Command.Item>
+                        <Command.Item value="Import bank transactions" keywords={["csv", "statement", "purchases"]} onSelect={() => handleSelect("import-bank")} className={itemClass}>
+                          <Download className="size-4 text-muted-foreground" />
+                          <span className="flex-1">Import Bank Transactions</span>
+                        </Command.Item>
                         <Command.Item value="Import Budget" onSelect={() => handleSelect("import")} className={itemClass}>
                           <Download className="size-4" />
                           <span className="flex-1">Import Budget</span>

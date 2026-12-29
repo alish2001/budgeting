@@ -59,6 +59,12 @@ import {
 } from "@/lib/budget-normalize";
 import { isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
 import { syncPay, withSavingsCategory } from "@/lib/pay";
+import {
+  EMPTY_SPENDING,
+  normalizeSpending,
+  SPENDING_STORAGE_KEY,
+  type SpendingLog,
+} from "@/lib/spending";
 import { formatMoney } from "@/lib/utils";
 
 // v3 storage keys
@@ -106,6 +112,8 @@ export interface BudgetStoreState {
   currentPlan: BudgetPlan;
   savedBudgets: SavedBudget[];
   revision: number;
+  /** Kept in this tab only, so it has no part in `revision`. */
+  spending?: SpendingLog;
 }
 
 // ---------------------------------------------------------------------------
@@ -158,6 +166,13 @@ type BudgetAction =
   | { type: "LOAD_SAVED_BUDGET"; budgetId: string }
   | { type: "RENAME_SAVED_BUDGET"; budget: SavedBudget }
   | { type: "DELETE_SAVED_BUDGET"; budgetId: string };
+
+interface UpdateSpendingAction {
+  type: "UPDATE_SPENDING";
+  spending: SpendingLog;
+  label: string;
+  announce: boolean;
+}
 
 // ---------------------------------------------------------------------------
 // Initial state
@@ -419,7 +434,16 @@ function loadStoreFromStorage(): BudgetStoreState {
     currentPlan,
     savedBudgets,
     revision: meta?.revision ?? 0,
+    spending: loadSpending(),
   };
+}
+
+function loadSpending(): SpendingLog {
+  try {
+    return normalizeSpending(JSON.parse(window.sessionStorage.getItem(SPENDING_STORAGE_KEY) ?? "null"));
+  } catch {
+    return EMPTY_SPENDING;
+  }
 }
 
 function toPersistedCurrentPlan(currentPlan: BudgetPlan): PersistedCurrentPlanV3 {
@@ -861,6 +885,7 @@ const HISTORY_LIMIT = 100;
 
 interface HistoryEntry {
   plan: BudgetPlan;
+  spending?: SpendingLog;
   label: string;
   deletedBudget?: SavedBudget;
 }
@@ -881,7 +906,7 @@ export interface HistoryState {
   noticeCount: number;
 }
 
-type HistoryAction = BudgetAction | { type: "UNDO" } | { type: "REDO" };
+type HistoryAction = BudgetAction | UpdateSpendingAction | { type: "UNDO" } | { type: "REDO" };
 
 /** Past-tense description, plus whether it deserves a toast of its own. */
 function describeAction(
@@ -975,6 +1000,10 @@ export function createHistory(store: BudgetStoreState): HistoryState {
   };
 }
 
+function toEntry(store: BudgetStoreState, label: string): HistoryEntry {
+  return { plan: store.currentPlan, spending: store.spending, label };
+}
+
 export function historyReducer(state: HistoryState, action: HistoryAction): HistoryState {
   if (action.type === "UNDO" || action.type === "REDO") {
     const isUndo = action.type === "UNDO";
@@ -990,10 +1019,19 @@ export function historyReducer(state: HistoryState, action: HistoryAction): Hist
       if (isUndo) savedBudgets = [deletedBudget, ...savedBudgets];
     }
 
-    const mirrored: HistoryEntry = { ...entry, plan: store.currentPlan };
+    const mirrored: HistoryEntry = {
+      ...entry,
+      plan: store.currentPlan,
+      spending: store.spending,
+    };
     const noticeCount = state.noticeCount + 1;
     return {
-      store: { currentPlan: entry.plan, savedBudgets, revision: store.revision + 1 },
+      store: {
+        currentPlan: entry.plan,
+        savedBudgets,
+        revision: store.revision + 1,
+        spending: entry.spending,
+      },
       past: isUndo ? state.past.slice(0, -1) : [...state.past, mirrored],
       future: isUndo ? [...state.future, mirrored] : state.future.slice(0, -1),
       coalesceKey: null,
@@ -1007,7 +1045,21 @@ export function historyReducer(state: HistoryState, action: HistoryAction): Hist
   }
 
   if (action.type === "HYDRATE") {
-    return { ...createHistory(action.storeState), noticeCount: state.noticeCount };
+    // Another tab's plan arrives without its spending; this tab keeps its own.
+    const store = { ...action.storeState, spending: action.storeState.spending ?? state.store.spending };
+    return { ...createHistory(store), noticeCount: state.noticeCount };
+  }
+
+  if (action.type === "UPDATE_SPENDING") {
+    const noticeCount = action.announce ? state.noticeCount + 1 : state.noticeCount;
+    return {
+      store: { ...state.store, spending: action.spending },
+      past: [...state.past, toEntry(state.store, action.label)].slice(-HISTORY_LIMIT),
+      future: [],
+      coalesceKey: null,
+      notice: action.announce ? { id: noticeCount, message: action.label, canUndo: true } : null,
+      noticeCount,
+    };
   }
 
   const store = budgetReducer(state.store, action);
@@ -1020,7 +1072,7 @@ export function historyReducer(state: HistoryState, action: HistoryAction): Hist
   }
 
   const { label, announce } = describeAction(state.store, action);
-  const entry: HistoryEntry = { plan: state.store.currentPlan, label };
+  const entry = toEntry(state.store, label);
   if (action.type === "DELETE_SAVED_BUDGET") {
     entry.deletedBudget = state.store.savedBudgets.find(
       (budget) => budget.id === action.budgetId,
@@ -1047,6 +1099,10 @@ interface BudgetContextType {
   state: BudgetPlan;
   savedBudgets: SavedBudget[];
   isHydrated: boolean;
+
+  /** What was actually spent. Lasts until the tab closes. */
+  spending: SpendingLog;
+  updateSpending: (spending: SpendingLog, label: string, options?: { announce?: boolean }) => void;
 
   // income
   addIncomeItem: (label: string, amount: number) => void;
@@ -1273,6 +1329,21 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       }
     };
   }, [flushPersistedState, isHydrated, storeState]);
+
+  // Only this tab ever reads it back, after a reload, so there's nothing to debounce.
+  const { spending = EMPTY_SPENDING } = storeState;
+  const lastStoredSpendingRef = useRef(spending);
+  useEffect(() => {
+    if (spending === lastStoredSpendingRef.current) return;
+    try {
+      if (spending.transactions.length === 0) window.sessionStorage.removeItem(SPENDING_STORAGE_KEY);
+      else window.sessionStorage.setItem(SPENDING_STORAGE_KEY, JSON.stringify(spending));
+      lastStoredSpendingRef.current = spending;
+    } catch (error) {
+      // Still there until the page reloads, and the import can be repeated.
+      console.error("Failed to keep spending for this session:", error);
+    }
+  }, [spending]);
 
   // Flush pending writes when the tab is hidden or closed, or on unmount
   useEffect(() => {
@@ -1612,6 +1683,12 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const updateSpending = useCallback(
+    (next: SpendingLog, label: string, { announce = false }: { announce?: boolean } = {}) =>
+      dispatch({ type: "UPDATE_SPENDING", spending: next, label, announce }),
+    [],
+  );
+
   const clearAllData = useCallback(() => dispatch({ type: "CLEAR_ALL" }), []);
 
   const importBudget = useCallback((data: AnySerializedBudget) => {
@@ -1696,6 +1773,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         state: plan,
         savedBudgets: storeState.savedBudgets,
         isHydrated,
+        spending,
+        updateSpending,
         addIncomeItem,
         updateIncomeItem,
         removeIncomeItem,
