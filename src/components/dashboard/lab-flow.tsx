@@ -13,7 +13,6 @@ import type { Suggestion } from "@/components/dashboard/lab-start";
 import { Money } from "@/components/dashboard/money";
 import { lengthOptions } from "@/components/dashboard/scenario-editor";
 import { Segmented } from "@/components/dashboard/segmented";
-import { getLook } from "@/components/dashboard/field-looks";
 import { getBend, NO_BEND, SimulationField } from "@/components/dashboard/simulation-field";
 import { ValueChart } from "@/components/dashboard/value-chart";
 import {
@@ -125,7 +124,7 @@ const FIELD: Record<Step, { opacity: number; y: string }> = {
   loan: { opacity: 0.4, y: "-36%" },
   living: { opacity: 0.4, y: "-34%" },
   when: { opacity: 0.6, y: "-24%" },
-  result: { opacity: 0, y: "-10%" },
+  result: { opacity: 0.35, y: "-32%" },
 };
 
 const FULL_CLIP = "inset(0px 0px 0px 0px round 0px)";
@@ -319,12 +318,11 @@ export function LabFlow({
               animate={{ opacity: isLeaving ? 0 : 1 }}
               transition={{ duration: 0.14 }}
             >
-              {getLook() === "now" && <Glow certainty={certainty} />}
               <motion.div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-y-0 left-1/2 w-screen -translate-x-1/2"
                 initial={false}
-                animate={step === "result" && getLook() !== "now" ? { opacity: 0.3, y: "-32%" } : FIELD[step]}
+                animate={FIELD[step]}
                 transition={{ duration: 0.6, ease: EASE_OUT }}
               >
                 <SimulationField bend={bend} color={accent} certainty={certainty} className="size-full" />
@@ -494,29 +492,6 @@ const STEP_VARIANTS = {
     transition: { duration: 0.16 },
   }),
 };
-
-/** Light behind the figure: wide and faint at first, then closer and brighter. */
-function Glow({ certainty }: { certainty: number }) {
-  return (
-    <motion.div
-      aria-hidden="true"
-      className="pointer-events-none absolute left-1/2 top-[42%] size-[min(150vw,64rem)] rounded-full"
-      style={{
-        x: "-50%",
-        y: "-50%",
-        background:
-          "radial-gradient(closest-side, color-mix(in oklab, var(--lab-color) 60%, transparent), color-mix(in oklab, var(--lab-color) 18%, transparent) 45%, transparent)",
-      }}
-      initial={false}
-      animate={{
-        scale: 1.7 - certainty * 0.9,
-        // One bright breath as it arrives, then it rests
-        opacity: certainty === 1 ? [0.36, 0.75, 0.42] : 0.1 + certainty * 0.28,
-      }}
-      transition={{ duration: certainty === 1 ? 1.4 : 0.7, ease: EASE_OUT }}
-    />
-  );
-}
 
 function IconButton({
   label,
