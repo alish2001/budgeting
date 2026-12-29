@@ -78,7 +78,7 @@ export function LabChart({
           <span className="size-2.5 rounded-[3px]" style={{ background: `color-mix(in oklab, ${color} 55%, transparent)` }} />
         </Reading>
       </dl>
-      <div className="pr-12">
+      <div className="pl-12">
         <ValueChart
           className={cn("mt-3 snug:mt-2 squat:mt-2", chartClassName)}
           label={`Net worth with and without ${without}`}
@@ -121,8 +121,8 @@ export function MonthAxis({ months, thisMonth, start }: { months: number; thisMo
           className={cn(
             "absolute whitespace-nowrap",
             // Every other one where it's narrow, counted from the end so that stays
-            index > 0 && (index === 1 || (all.length - 1 - index) % 2 === 1) && index < all.length - 1 && "@max-sm:hidden",
-            index > 0 && "-translate-x-1/2",
+            index > 0 && (index === 1 || (all.length - 1 - index) % 2 === 1) && index < all.length - 1 && "@max-md:hidden",
+            index > 0 && (index === all.length - 1 ? "-translate-x-full" : "-translate-x-1/2"),
           )}
           style={{ left: `${(month / months) * 100}%` }}
         >

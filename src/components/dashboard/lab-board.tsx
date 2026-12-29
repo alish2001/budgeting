@@ -236,7 +236,7 @@ export function LabBoard({
             <div className="h-6" />
           )}
           {/* On the chart's own months, clear of its amounts */}
-          <div className={cn(basis.worth && "pr-12")}>
+          <div className={cn(basis.worth && "pl-12")}>
             <Timeline lanes={active.map((scenario) => ({ ...toLane(scenario, thisMonth, months), color: colorOf(scenario.id) }))} months={months} />
             <MonthAxis months={months} thisMonth={thisMonth} start={voice === "you" ? "Today" : monthName(thisMonth, "short")} />
           </div>

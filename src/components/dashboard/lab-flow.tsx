@@ -873,7 +873,7 @@ function ResultStep({
             color={color}
             without="it"
           />
-          <div className="pr-12">
+          <div className="pl-12">
             <MonthAxis months={months} thisMonth={thisMonth} start="Today" />
           </div>
         </div>

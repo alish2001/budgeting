@@ -24,7 +24,7 @@ interface ValueChartProps {
   describe: (index: number) => string;
   onScrub: (index: number | null) => void;
   className?: string;
-  /** Marks round amounts on the right, this many steps or so. */
+  /** Marks round amounts on the left, this many steps or so. */
   axisSteps?: number;
   /** Months to mark with an upright line. */
   monthTicks?: number[];
@@ -209,7 +209,7 @@ export function ValueChart({
           key={tick}
           aria-hidden="true"
           data-axis="money"
-          className="pointer-events-none absolute left-full -translate-y-1/2 whitespace-nowrap pl-2 text-xs tabular-nums text-muted-foreground duration-300 animate-in fade-in motion-reduce:animate-none"
+          className="pointer-events-none absolute right-full -translate-y-1/2 whitespace-nowrap pr-2 text-xs tabular-nums text-muted-foreground duration-300 animate-in fade-in motion-reduce:animate-none"
           style={{ top: `${(toY(tick) / HEIGHT) * 100}%` }}
         >
           {formatCompactMoney(tick).replace("-", "−")}
