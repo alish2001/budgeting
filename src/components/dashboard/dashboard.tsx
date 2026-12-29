@@ -87,6 +87,7 @@ export function Dashboard() {
       openDebt: open("debt"),
       openAsset: open("asset"),
       openBank: () => open("bank")(),
+      openLunchMoney: () => open("lunch-money")(),
     };
   }, []);
 
