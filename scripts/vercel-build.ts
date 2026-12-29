@@ -15,5 +15,8 @@ if (isPreview && canStore) process.env.NEXT_PUBLIC_BACKEND = "on";
 const isOn = process.env.NEXT_PUBLIC_BACKEND === "on";
 if (isOn && !canStore) throw new Error("Storage is on, but its database or login settings are missing");
 console.log(isOn ? "Permanent storage: on" : "Permanent storage: off, everything stays in the browser");
+if (isPreview && DATABASE_URL && !canStore) {
+  console.log("There is a database but no login: tick NEON_AUTH_BASE_URL in Neon, under Integrations > Vercel > Manage > Settings");
+}
 if (isOn) run(`bun run db ${isPreview ? "sample" : "migrate"}`);
 run("bun run build");
