@@ -17,6 +17,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Pay before tax** (Canada): enter a salary, province and RRSP match; the plan gets take-home pay and counts both RRSP contributions as saving
 - **Debts** (optional): balance, interest and how it’s repaid (monthly, each statement, interest plus extras, all at once) give a payoff date and count against net worth
 - **Transactions** (`?view=transactions&month=YYYY-MM`), optional and off the main tabs: import bank CSVs or type purchases, and compare a month with the plan. Never shared
+- **Explore spending** (`?view=explore`), an experiment opened from the palette: purchases an AI has tagged, at any level of detail, as bubbles, streams or categories
 - **Lunch Money import** (`Cmd/Ctrl+K`): paste an API key to bring in balances as assets and debts, transactions, and a plan with the same categories and typical amounts. The key is never stored
 - **Assets** (optional): what you own, by type, each growing or losing value at its own rate; with debts they make up net worth
 - **Undo/redo** for every change to the current plan, plus downloadable backups
@@ -106,6 +107,7 @@ budgeting/
 │   │   │   ├── plan-section.tsx, plan-order.tsx, reveal.tsx  # Columns, headings and folding; what comes first
 │   │   │   ├── category-section.tsx, ledger-row.tsx, quick-entry.tsx
 │   │   │   ├── transactions-view.tsx, bank-dialog.tsx  # Actual spending and its CSV import
+│   │   │   ├── lens-view.tsx, lens-bubbles.tsx, lens-flow.tsx, lens-categories.tsx  # Explore spending, loaded only when opened
 │   │   │   ├── lunch-money-dialog.tsx  # Key, live progress, then a review before anything changes
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
 │   │   │   ├── future-view.tsx, value-chart.tsx, net-worth-breakdown.tsx
@@ -132,6 +134,7 @@ budgeting/
 │   │   ├── canada-tax.ts, pay.ts  # Yearly tax tables; salary → take-home and RRSP lines
 │   │   ├── loan.ts, debt.ts       # Payoff maths; the plan’s debts
 │   │   ├── spending.ts, bank-csv.ts # Purchases against the plan; reading bank files
+│   │   ├── lens.ts, lens-layout.ts, lens-storage.ts, lens-prompt.ts, lens-sample.ts # AI-tagged purchases as a tree; use-morph.ts animates it
 │   │   ├── lunch-money.ts         # Reads Lunch Money’s v2 API into `ImportedData`; knows nothing about plans
 │   │   ├── account-import.ts      # `ImportedData`, what every source produces, and applying it to a plan
 │   │   ├── plan-draft.ts          # A typical month by category, and adding it to the plan
@@ -379,6 +382,11 @@ The application uses a dedicated context for UI design language selection:
 - **Transactions never go into a share link.** `BudgetStoreState.spending` is stored apart from the plan (`oversight-spending-v1`) and in backups, not in links or saved plans. Change it only through `updateSpending`, so undo works. About 150 characters each in localStorage.
 - Purchases point at a plan item or category by id, with names kept beside them because opening a saved plan creates new ids. Read them through `createResolver`.
 - Spending more than planned is information, not an error: no red, no “over budget”.
+- **A lens** (`lib/lens.ts`, Explore spending) is a file an AI writes from the instructions in `lens-prompt.ts`. It describes each shop once, in a `path` from broad to narrow plus a tag per angle. Zooming and regrouping only re-add the same purchases, so every level has the same total; never ask an AI to re-sort on zoom. Change the prompt and `parseLens` together.
+- A lens is stored by itself (`oversight-lens-v1`), not in the plan, transactions, links or backups. Shop names must never reach the URL, because analytics sees it.
+- Bubbles are laid out once, all the way down, and looked at through a camera (`View` in `lens-layout.ts`): scrolling, pinching and dragging move it, and a bubble opens as it fills the view. Whatever fills the view is where you are, which `lens-view.tsx` keeps in `history.state`, so the browser’s back button works.
+- **Explore’s categories share Plan’s building blocks** (`COLUMNS_CLASS`, `Figures`, `IconTile`), so a change to Plan’s lines shows up there too. Clicking a line goes into it; it never folds.
+- `useMorph`, which moves the streams, writes to the DOM on every frame. Node ids leave out the angle, so a shop travels when it’s regrouped.
 - Private settings (`currentNetWorth`, `assets`, `annualReturn`, `annualInflation`, `keepUnplanned`, `showTargets`) are never serialized into links.
 
 ### Serialization System
@@ -465,6 +473,7 @@ Off unless the app is built with `NEXT_PUBLIC_BACKEND=on` and runs with `DATABAS
 - **Privacy**: every table has row-level security. Go through `Database.asUser`, which sets who is asking for one transaction. `asSystem` skips it: migrations and shared prices only
 - **Same SQL in the browser**: `/rewind` runs it in PGlite in a worker when there is no backend, so migrations must work in both
 - **App sync** (`src/lib/backend-sync.tsx`): the app still works from localStorage. `/api/state` refuses a save made from an old revision (409); the other copy is kept as a saved plan
+- **Ids**: ids that aren’t UUIDs (`lunchmoney:123`) become one per person, and `app_ids` gives the app its own back, so importing again still updates instead of duplicating
 - **Changing the schema**: add a new numbered migration, never edit one that has run on real data
 - Never put real finances or keys in this public repo. `sample.ts` is invented
 

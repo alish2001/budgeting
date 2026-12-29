@@ -305,10 +305,11 @@ describe("the app's state", () => {
     const at = (label: string) => made.budgetItems.find((item) => item.label === label)!;
     made.budgetItems.push(
       { id: crypto.randomUUID(), label: "Car loan", amount: 400, categoryId: at("Rent").categoryId, sortOrder: 20, debt: { balance: 9000, annualRate: 5.5 } },
-      { id: crypto.randomUUID(), label: "Visa", amount: 0, categoryId: null, sortOrder: 21, debt: { balance: 310.25, annualRate: 0, repayment: { kind: "statement" } } },
+      { id: crypto.randomUUID(), label: "Visa", amount: 0, categoryId: null, sortOrder: 21, debt: { balance: 310.25, annualRate: 0, repayment: { kind: "statement", isAssumed: true } } },
+      { id: "lunchmoney-plaid:7", label: "Imported card", amount: 0, categoryId: null, sortOrder: 22, debt: { balance: 55, annualRate: 0 } },
     );
     made.settings.assets = [
-      { id: crypto.randomUUID(), label: "Chequing", kind: "cash", value: 2500 },
+      { id: "lunchmoney-manual:12", label: "Chequing", kind: "cash", value: 2500 },
       { id: crypto.randomUUID(), label: "TFSA", kind: "invested", value: 18_000.55, annualRate: 6 },
       { id: crypto.randomUUID(), label: "Condo", kind: "home", value: 510_000, annualRate: 2 },
       { id: crypto.randomUUID(), label: "Guitar", kind: "other", value: 900 },
@@ -324,7 +325,7 @@ describe("the app's state", () => {
     const gone = crypto.randomUUID();
     return {
       currentPlan,
-      savedBudgets: [{ id: crypto.randomUUID(), name: "Old", createdAt: "2026-01-02T03:04:05.000Z", lastModifiedAt: "2026-01-03T00:00:00.000Z", data: SAMPLE_PLAN }],
+      savedBudgets: [{ id: "sb1", name: "Old", createdAt: "2026-01-02T03:04:05.000Z", lastModifiedAt: "2026-01-03T00:00:00.000Z", data: SAMPLE_PLAN }],
       spending: {
         transactions: [
           { id: crypto.randomUUID(), date: "2026-11-01", label: "Market", amount: 54.2, target: groceries.id },
@@ -332,6 +333,7 @@ describe("the app's state", () => {
           { id: crypto.randomUUID(), date: "2026-11-03", label: "Card payment", amount: 300, target: "skip" },
           { id: crypto.randomUUID(), date: "2026-11-04", label: "Mystery", amount: 5 },
           { id: crypto.randomUUID(), date: "2026-11-05", label: "From an old plan", amount: 7, target: gone },
+          { id: "lunchmoney:99", date: "2026-11-06", label: "Bakery", amount: 8, target: groceries.id, category: "Food › Groceries" },
         ],
         rules: { market: groceries.id, "card payment": "skip" },
         names: { [groceries.id]: ["Needs", "Groceries"], [wants.id]: ["Wants"], [gone]: ["Treats", "Cake"] },
@@ -395,8 +397,8 @@ describe("the app's state", () => {
     expect(log.names[log.transactions[0].target!]).toEqual(["Needs", "Groceries"]);
     await database.asUser(me, async (db) => {
       const worth = async (day: string) => (await getHoldings(db, day)).reduce((sum, { value }) => sum + value, 0);
-      expect(await worth(daysAgo(10))).toBeCloseTo(2500 + 18_000.55 + 510_000 + 900 - 9000 - 310.25, 2);
-      expect(await worth(TODAY)).toBeCloseTo(3100 + 18_000.55 + 510_000 - 310.25, 2);
+      expect(await worth(daysAgo(10))).toBeCloseTo(2500 + 18_000.55 + 510_000 + 900 - 9000 - 310.25 - 55, 2);
+      expect(await worth(TODAY)).toBeCloseTo(3100 + 18_000.55 + 510_000 - 310.25 - 55, 2);
     });
     await database.asUser(me, (db) => saveState(db, me, { currentPlan: before.currentPlan }, { revision: 2, today }));
     expect(comparable(await read(me))).toEqual(comparable(before));
@@ -431,9 +433,11 @@ describe("the app's state", () => {
   });
 
   test("old ids always turn into the same new one", () => {
-    expect(toUuid("id-abc")).toBe(toUuid("id-abc"));
-    expect(toUuid("id-abc")).not.toBe(toUuid("id-abd"));
-    expect(toUuid("id-abc")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(toUuid("id-abc", "me")).toBe(toUuid("id-abc", "me"));
+    expect(toUuid("id-abc", "me")).not.toBe(toUuid("id-abd", "me"));
+    // Two people can import from the same source without meeting.
+    expect(toUuid("id-abc", "me")).not.toBe(toUuid("id-abc", "you"));
+    expect(toUuid("id-abc", "me")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 });
 

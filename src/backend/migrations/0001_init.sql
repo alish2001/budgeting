@@ -280,6 +280,8 @@ create table transactions (
   source text not null default 'person',
   -- The source's own id, so importing twice changes nothing.
   external_id text,
+  -- What the source calls it, such as "Food › Groceries".
+  source_category text,
   created_at timestamptz not null default now(),
   unique (user_id, id),
   foreign key (user_id, account_id) references accounts (user_id, id) on delete cascade,
@@ -371,4 +373,13 @@ create table imports (
   finished_at timestamptz not null default now(),
   counts jsonb not null default '{}',
   foreign key (user_id, connection_id) references connections (user_id, id) on delete cascade
+);
+
+-- What the app calls a row when that isn't its uuid, such as "lunchmoney:123". The
+-- app needs it back unchanged to recognize the same thing in its next import.
+create table app_ids (
+  user_id uuid not null references profiles (id) on delete cascade,
+  id uuid not null,
+  app_id text not null,
+  primary key (user_id, id)
 );
