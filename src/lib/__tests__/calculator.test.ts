@@ -128,6 +128,22 @@ describe("savings categories", () => {
     expect(isSavingsCategory(plan, null)).toBe(false);
     expect(serializePlan(plan).categories[0].kind).toBe("save");
   });
+
+  test("an emergency fund is saving, an emergency expense is not", () => {
+    const isSaving = (name: string) => {
+      const plan = planFromSerialized({
+        ...SAMPLE,
+        categories: [{ name, targetPercentage: 0, items: [] }],
+      });
+      return isSavingsCategory(plan, plan.categories[0].id);
+    };
+    for (const name of ["Emergency", "🚨 Emergency", "Emergency fund", "Emergency Funds", "emergency savings", "Emergency cash"]) {
+      expect([name, isSaving(name)]).toEqual([name, true]);
+    }
+    for (const name of ["Emergency repairs", "Emergency vet", "Emergency car repairs"]) {
+      expect([name, isSaving(name)]).toEqual([name, false]);
+    }
+  });
 });
 
 describe("share links", () => {
@@ -167,6 +183,15 @@ describe("undo history", () => {
     expect(undone.store.currentPlan).toBe(initial.store.currentPlan);
     expect(undone.store.revision).toBeGreaterThan(cleared.store.revision);
     expect(historyReducer(undone, { type: "REDO" }).store.currentPlan.budgetItems).toHaveLength(0);
+  });
+
+  test("clearing keeps net worth settings but not the target display", () => {
+    const settings = { currentNetWorth: 40_000, annualReturn: 6, annualInflation: 3, keepUnplanned: false };
+    const updated = historyReducer(start(), { type: "UPDATE_SETTINGS", settings: { ...settings, showTargets: true } });
+    const cleared = historyReducer(updated, { type: "CLEAR_ALL" }).store.currentPlan;
+    expect(cleared.incomeItems).toHaveLength(0);
+    expect(cleared.settings).toMatchObject(settings);
+    expect(cleared.settings.showTargets).toBeUndefined();
   });
 
   test("one slider drag is one step", () => {
