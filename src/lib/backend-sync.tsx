@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import Link from "next/link";
-import { Cloud, CloudOff } from "lucide-react";
+import { CloudOff } from "lucide-react";
 import type { AppChanges, StoredState } from "@/backend/plan-store";
 import { callApi } from "@/lib/api";
 import { useBudget } from "@/lib/budget-context";
@@ -10,20 +10,12 @@ import { normalizePlan } from "@/lib/budget-normalize";
 import { hasPlanData } from "@/lib/budget-plan";
 import { isUntouchedSample } from "@/lib/sample-plan";
 import { mergeSpending } from "@/lib/spending";
+import { setSyncStatus as setStatus, useSyncStatus } from "@/lib/sync-status";
 
 /** The revision this device last agreed on with the database. */
 const SYNCED_KEY = "oversight-synced-revision";
 const SAVE_AFTER_MS = 900;
-
-type Status = "checking" | "signed-out" | "saved" | "saving" | "offline";
-
-const LABELS: Record<Status, string> = {
-  checking: "Checking your account",
-  "signed-out": "Sign in to keep this everywhere",
-  saved: "Saved to your account",
-  saving: "Saving",
-  offline: "Offline. Changes are kept here",
-};
+const TRY_AGAIN_MS = 15_000;
 
 /**
  * Keeps the plan in the database while the app keeps working from this device, so
@@ -32,7 +24,7 @@ const LABELS: Record<Status, string> = {
  */
 export function BackendSync() {
   const { state: plan, savedBudgets, spending, isHydrated, openStored, saveCurrentBudget } = useBudget();
-  const [status, setStatus] = useState<Status>("checking");
+  const status = useSyncStatus();
   const latest = useRef({ plan, savedBudgets, spending });
   const agreed = useRef<{ plan?: typeof plan; savedBudgets?: typeof savedBudgets; spending?: typeof spending } | null>(null);
   const revision = useRef(0);
@@ -87,7 +79,7 @@ export function BackendSync() {
     return () => window.clearTimeout(start);
   }, [isHydrated, pull]);
 
-  const push = useCallback(async () => {
+  const push = useCallback(async (isRetry = false) => {
     if (!agreed.current || isBusy.current) return;
     const now = latest.current;
     const changes: AppChanges = {};
@@ -96,7 +88,8 @@ export function BackendSync() {
     if (now.spending !== agreed.current.spending) changes.spending = now.spending;
     if (Object.keys(changes).length === 0) return setStatus("saved");
     isBusy.current = true;
-    setStatus("saving");
+    // While offline, the note stays until a save has worked
+    if (!isRetry) setStatus("saving");
     try {
       const response = await callApi("/api/state", { method: "PUT", body: { ...changes, revision: revision.current } });
       if (response.status === 409) {
@@ -121,21 +114,46 @@ export function BackendSync() {
 
   // Also runs when a save ends, for whatever changed while it was on its way.
   useEffect(() => {
-    if (status === "checking" || status === "signed-out") return;
-    const timer = window.setTimeout(() => void push(), status === "offline" ? 15_000 : SAVE_AFTER_MS);
+    if (status !== "saving" && status !== "saved") return;
+    const timer = window.setTimeout(() => void push(), SAVE_AFTER_MS);
     return () => window.clearTimeout(timer);
   }, [plan, savedBudgets, spending, status, push]);
 
-  const Icon = status === "offline" || status === "signed-out" ? CloudOff : Cloud;
-  const className =
-    "fixed bottom-4 left-4 z-40 hidden h-9 items-center gap-2 rounded-full px-3 text-xs text-muted-foreground outline-none md:inline-flex";
-  return status === "signed-out" ? (
-    <Link href="/rewind" className={`${className} hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring`}>
-      <Icon className="size-3.5" aria-hidden /> {LABELS[status]}
-    </Link>
-  ) : (
-    <p role="status" className={className}>
-      <Icon className="size-3.5" aria-hidden /> {LABELS[status]}
-    </p>
+  useEffect(() => {
+    if (status !== "offline") return;
+    let isTrying = false;
+    const retry = async () => {
+      if (isTrying) return;
+      isTrying = true;
+      // Nothing agreed on yet means the app opened offline
+      await (agreed.current ? push(true) : pull());
+      isTrying = false;
+    };
+    const timer = window.setInterval(() => void retry(), TRY_AGAIN_MS);
+    window.addEventListener("online", retry);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("online", retry);
+    };
+  }, [status, push, pull]);
+
+  // Saving is quiet when it works
+  if (status === "signed-out")
+    return (
+      <Link
+        href="/rewind"
+        className="fixed bottom-4 left-4 z-40 hidden h-9 items-center gap-2 rounded-full px-3 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:inline-flex"
+      >
+        <CloudOff className="size-3.5" aria-hidden /> Sign in to keep this everywhere
+      </Link>
+    );
+  return (
+    <div role="status">
+      {status === "offline" && (
+        <p className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] left-4 z-40 inline-flex h-9 items-center gap-2 rounded-full border border-border bg-popover px-3 text-xs text-muted-foreground md:bottom-4">
+          <CloudOff className="size-3.5" aria-hidden /> Not saved to your account yet
+        </p>
+      )}
+    </div>
   );
 }

@@ -30,10 +30,16 @@ async function findPerson(db: Database): Promise<string> {
 const COMMANDS: Record<string, () => Promise<unknown>> = {
   migrate: () => migrate(database),
 
-  /** A login you can use straight away: demo@example.com / oversight-demo. */
+  /** A login you can use straight away: demo@example.com / oversight-demo. Never next to anyone's real money. */
   async sample() {
     await migrate(database);
     const login = createLogin(pool, DATABASE_URL);
+    // Its made-up market prices are shared, so they would change what other people's holdings are worth
+    const others = await pool.query(
+      `select 1 from accounts join members using (space_id)
+        where user_id::text not in (select id::text from ${login.usersTable} where email = 'demo@example.com') limit 1`,
+    );
+    if (others.rows.length > 0) return "left out: someone else has accounts here";
     const origin = process.env.NEON_AUTH_BASE_URL ? "http://localhost:3000" : (process.env.BETTER_AUTH_URL ?? "http://localhost:3000");
     const ask = async (what: string) => {
       const response = await login.handle(new Request(`${origin}/api/auth/${what}/email`, {
