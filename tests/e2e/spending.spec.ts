@@ -26,7 +26,7 @@ async function openSample(page: Page) {
 }
 
 async function importBank(page: Page) {
-  await page.goto("/?month=2026-12");
+  await page.goto("/?view=transactions&month=2026-12");
   await page.getByRole("button", { name: "Import from your bank" }).click();
   await page.getByLabel("Bank CSV files").setInputFiles(bankFile);
   await page.getByRole("button", { name: "Import 12" }).click();
@@ -36,8 +36,10 @@ async function importBank(page: Page) {
 test.beforeEach(async ({ page }) => openSample(page));
 
 test("import a bank file, sort a shop once, and see it against the plan", async ({ page }) => {
-  await page.getByRole("button", { name: /Compare it with what you actually spent in December/ }).click();
-  await expect(page).toHaveURL(/month=2026-12/);
+  // Plan says nothing about transactions until there are some.
+  await expect(page.getByText(/actually spent/i)).toHaveCount(0);
+  await page.getByRole("button", { name: "Transactions" }).click();
+  await expect(page).toHaveURL(/view=transactions&month=2026-12/);
   await importBank(page);
 
   const main = page.getByRole("main");
@@ -62,42 +64,50 @@ test("import a bank file, sort a shop once, and see it against the plan", async 
   await expect(page.getByRole("button", { name: "Nothing new" })).toBeDisabled();
 });
 
-test("it lasts through a reload, but not in a new session, a link or a backup", async ({ page, context }) => {
+test("it’s kept between visits and in backups, but never shared", async ({ page, context }) => {
   const sharedBefore = await shareLink(page);
+  await expect(page.getByText("Your transactions aren’t shared")).toHaveCount(0);
   await importBank(page);
-  await page.reload();
-  await expect(page.getByRole("main")).toContainText("$2,429");
+  await page.waitForTimeout(400);
 
-  expect(await shareLink(page)).toBe(sharedBefore);
-  const kept = await page.evaluate(() => JSON.stringify({ ...localStorage }));
-  expect(kept).not.toContain("LOBLAWS");
-  expect(page.url()).not.toContain("LOBLAWS");
+  expect(await shareLink(page, "Your transactions aren’t shared")).toBe(sharedBefore);
 
-  await page.goto("/");
   await page.getByRole("button", { name: "More" }).click();
   const download = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "Download backup" }).click();
-  const stream = await (await download).createReadStream();
-  let backup = "";
-  for await (const chunk of stream) backup += chunk;
-  expect(backup).toContain("Groceries");
-  expect(backup).not.toContain("LOBLAWS");
+  const backup = await (await download).path();
+  await expect(page.getByRole("button", { name: /Actually spent in December/ })).toContainText("$2,429");
 
+  // Another visit, in a new tab, which then clears everything for both.
   const newTab = await context.newPage();
-  await newTab.goto("/?month=2026-12");
+  await newTab.clock.install({ time: new Date("2026-12-22T12:00:00") });
+  await newTab.goto("/?view=transactions&month=2026-12");
+  await expect(newTab.getByRole("main")).toContainText("$2,429");
+  await newTab.getByRole("button", { name: "Clear December" }).click();
   await expect(newTab.getByText(/Nothing for December yet/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Actually spent in December/ })).toHaveCount(0);
+
+  await newTab.keyboard.press("ControlOrMeta+k");
+  await newTab.getByRole("option", { name: "Import Budget" }).click();
+  await newTab.getByLabel("Backup file").setInputFiles(backup);
+  await expect(newTab.getByRole("main")).toContainText("$2,429");
 });
 
-async function shareLink(page: Page): Promise<string> {
+async function shareLink(page: Page, note?: string): Promise<string> {
   await page.goto("/");
+  await expect(page.getByRole("button", { name: /^Edit Rent/ })).toBeVisible();
   await page.keyboard.press("s");
-  const link = await page.getByRole("dialog").locator("input").first().inputValue();
+  const dialog = page.getByRole("dialog");
+  if (note) await expect(dialog.getByText(note)).toBeVisible();
+  const code = await dialog.getByLabel("Budget code").inputValue();
+  expect(code.length).toBeGreaterThan(50);
   await page.keyboard.press("Escape");
-  return link;
+  await expect(dialog).toHaveCount(0);
+  return code;
 }
 
 test("type a purchase, then correct and remove it", async ({ page }) => {
-  await page.goto("/?month=2026-12");
+  await page.goto("/?view=transactions&month=2026-12");
   await page.keyboard.press("n");
   await expect(page.getByLabel("Add a purchase")).toBeFocused();
   await page.keyboard.type("Groceries 40");
@@ -111,7 +121,7 @@ test("type a purchase, then correct and remove it", async ({ page }) => {
 });
 
 test("months, going back, and a file that isn’t one", async ({ page }) => {
-  await page.goto("/?month=2026-12");
+  await page.goto("/?view=transactions&month=2026-12");
   await expect(page.getByRole("button", { name: "Next month" })).toBeDisabled();
   await page.getByRole("button", { name: "Previous month" }).click();
   await expect(page.getByRole("main")).toContainText("November 2026");

@@ -16,7 +16,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Three views** (`?view=`): **Plan** (editable sheet), **Flow** (income → categories → items), **Future** (net worth projection, what-if slider, milestones)
 - **Pay before tax** (Canada): enter a salary, province and RRSP match; the plan gets take-home pay and counts both RRSP contributions as saving
 - **Debts** (optional): balance, interest and payment give a payoff date and count against net worth
-- **Actual spending** (`?month=YYYY-MM`, inside Plan): import bank CSVs or type purchases, and compare a month with the plan. Session only
+- **Transactions** (`?view=transactions&month=YYYY-MM`), optional and off the main tabs: import bank CSVs or type purchases, and compare a month with the plan. Never shared
 - **Undo/redo** for every change to the current plan, plus downloadable backups
 - **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server
 - **Keyboard first**: `Cmd/Ctrl+K` palette (also a calculator and quick add), arrow keys between rows, single-key shortcuts (`?` lists them)
@@ -101,7 +101,7 @@ budgeting/
 │   │   │   ├── plan-hero.tsx, allocation-bar.tsx
 │   │   │   ├── plan-grid.tsx      # Income, categories, drag and drop
 │   │   │   ├── category-section.tsx, ledger-row.tsx, quick-entry.tsx
-│   │   │   ├── month-view.tsx, bank-dialog.tsx  # Actual spending and its CSV import
+│   │   │   ├── transactions-view.tsx, bank-dialog.tsx  # Actual spending and its CSV import
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
 │   │   │   ├── future-view.tsx, value-chart.tsx
 │   │   │   ├── shared-plan-view.tsx  # What a share link opens
@@ -338,7 +338,8 @@ The application uses a dedicated context for UI design language selection:
 - **Each January**, update the tables and `TAX_YEAR` in `lib/canada-tax.ts` from the CRA’s T4127 and Revenu Québec. Stored plans pick the new rates up when they load.
 - **Debts** are details on a budget item (`BudgetLineItem.debt`); the item’s amount is the payment. Payoff maths is in `lib/loan.ts` (ordinary dollars), the effect on net worth in `lib/debt.ts` (today’s dollars).
 - `pay`, `debt` and `fromPay` stay on the device: `serializePlan` leaves them out unless `includePrivate` is set, which only saved plans use.
-- **Actual spending is ephemeral on purpose.** `BudgetStoreState.spending` goes to sessionStorage (`oversight-spending-session-v1`), never localStorage, links, saved plans or backups, and doesn’t bump `revision`. Change it only through `updateSpending`, so undo works.
+- **Transactions are secondary.** The app has to make sense without them, so they get a button, not a tab, and Plan mentions them only once there are some.
+- **Transactions never go into a share link.** `BudgetStoreState.spending` is stored apart from the plan (`oversight-spending-v1`) and in backups, not in links or saved plans. Change it only through `updateSpending`, so undo works. About 150 characters each in localStorage.
 - Purchases point at a plan item or category by id, with names kept beside them because opening a saved plan creates new ids. Read them through `createResolver`.
 - Spending more than planned is information, not an error: no red, no “over budget”.
 - Private settings (`currentNetWorth`, `annualReturn`, `annualInflation`, `keepUnplanned`, `showTargets`) are never serialized into links.

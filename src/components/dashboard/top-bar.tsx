@@ -38,13 +38,12 @@ import { useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
 import { summarizePlan } from "@/lib/plan-summary";
 import {
-  openSpendingMonth,
+  openTransactions,
   setDashboardView,
   useDashboardView,
   usePeriod,
   type DashboardView,
 } from "@/lib/url-state";
-import { localToday } from "@/lib/bank-csv";
 import { cn } from "@/lib/utils";
 
 export const VIEW_OPTIONS: { value: DashboardView; label: string; hint: string }[] = [
@@ -77,6 +76,7 @@ export function TopBar({
 }: TopBarProps) {
   const {
     state,
+    spending,
     undo,
     redo,
     canUndo,
@@ -89,7 +89,7 @@ export function TopBar({
   const { resolvedTheme, setTheme } = useTheme();
   const view = useDashboardView();
   const period = usePeriod();
-  const { spending, leftover } = summarizePlan(state, period);
+  const { spending: planned, leftover } = summarizePlan(state, period);
   const hasData = hasPlanData(state);
   const isDark = resolvedTheme === "dark";
 
@@ -113,7 +113,7 @@ export function TopBar({
                 className="flex items-baseline gap-4 whitespace-nowrap"
               >
                 <span className="flex items-baseline gap-1.5">
-                  <Money whole value={spending} className="text-lg font-semibold tracking-tight tabular-nums" />
+                  <Money whole value={planned} className="text-lg font-semibold tracking-tight tabular-nums" />
                   <span className="text-xs text-muted-foreground">spent</span>
                 </span>
                 <span className="flex items-baseline gap-1.5">
@@ -227,6 +227,17 @@ export function TopBar({
           <Button
             variant="ghost"
             size="icon"
+            className={cn("pointer-coarse:size-11", view === "transactions" && "bg-muted")}
+            onClick={() => openTransactions()}
+            aria-label="Transactions"
+            aria-current={view === "transactions" ? "page" : undefined}
+            title="Transactions"
+          >
+            <Receipt />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
             className="max-md:hidden"
             onClick={onOpenPalette}
             aria-label="Open command menu"
@@ -260,9 +271,6 @@ export function TopBar({
               <DropdownMenuItem onSelect={() => onOpen("targets")}>
                 <SlidersHorizontal className="size-4" /> Targets…
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => openSpendingMonth(localToday().slice(0, 7))}>
-                <Receipt className="size-4" /> Actual spending
-              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setTheme(isDark ? "light" : "dark")}>
                 {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
                 {isDark ? "Light mode" : "Dark mode"}
@@ -274,7 +282,10 @@ export function TopBar({
               <DropdownMenuItem onSelect={() => onOpen("import")}>
                 <Download className="size-4" /> Import or restore…
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={!hasData} onSelect={onDownloadBackup}>
+              <DropdownMenuItem
+                disabled={!hasData && spending.transactions.length === 0}
+                onSelect={onDownloadBackup}
+              >
                 <FileDown className="size-4" /> Download backup
               </DropdownMenuItem>
               <DropdownMenuSeparator />

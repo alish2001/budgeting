@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, Copy, Link as LinkIcon, Lock, MessageSquareText, Share } from "lucide-react";
+import { Check, Copy, Link as LinkIcon, Lock, MessageSquareText, Receipt, Share } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -23,7 +23,7 @@ interface ShareDialogProps {
 }
 
 export function ShareDialog({ open, onOpenChange }: ShareDialogProps) {
-  const { state } = useBudget();
+  const { state, spending } = useBudget();
   const period = usePeriod();
   const [copied, setCopied] = useState<Copied | null>(null);
   const [copyFailed, setCopyFailed] = useState(false);
@@ -87,6 +87,13 @@ export function ShareDialog({ open, onOpenChange }: ShareDialogProps) {
         <p aria-live="polite" className="empty:hidden text-sm text-negative">
           {copyFailed ? "The browser blocked copying. Select the code below and copy it instead." : ""}
         </p>
+
+        {spending.transactions.length > 0 && (
+          <div className="flex items-center gap-2.5 rounded-lg bg-muted px-3 py-2.5 text-sm">
+            <Receipt className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <p>Your transactions aren’t shared. Only the plan is.</p>
+          </div>
+        )}
 
         <div className="flex gap-2.5 text-xs text-muted-foreground">
           <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />

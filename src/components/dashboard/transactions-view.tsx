@@ -2,7 +2,7 @@
 
 import { useId, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronLeft, ChevronRight, FileUp, Trash2 } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, FileUp, Trash2 } from "lucide-react";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { FIELD_CLASS } from "@/components/dashboard/form-fields";
 import { Reveal } from "@/components/dashboard/ledger-row";
@@ -23,6 +23,7 @@ import { getGradientEnd, getUnassignedColor, resolveCategoryColor } from "@/lib/
 import {
   addRows,
   createResolver,
+  EMPTY_SPENDING,
   merchantKey,
   NOT_SPENDING,
   removeTransactions,
@@ -32,7 +33,7 @@ import {
   type SpendingLine,
   type Transaction,
 } from "@/lib/spending";
-import { openSpendingMonth, setDashboardView } from "@/lib/url-state";
+import { openTransactions, useTransactionsMonth } from "@/lib/url-state";
 import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
@@ -49,29 +50,23 @@ function shiftMonth(month: string, by: number): string {
   return localToday(new Date(year, number - 1 + by, 1)).slice(0, 7);
 }
 
-/** On the plan: this month so far, and the way in. */
-export function SpendingTeaser() {
+/** On the plan, once there's something to say. Until then transactions stay out of the way. */
+export function SpendingSoFar() {
   const { state, spending } = useBudget();
   const month = localToday().slice(0, 7);
   const { planned, spent } = useMemo(() => summarizeMonth(state, spending, month), [state, spending, month]);
-  const hasSpending = spending.transactions.length > 0;
+  if (!spending.transactions.some(({ date }) => date.startsWith(month))) return null;
 
   return (
     <button
       type="button"
-      onClick={() => openSpendingMonth(month)}
+      onClick={() => openTransactions(month)}
       className="group -mx-2.5 mt-4 flex min-h-11 w-[calc(100%+1.25rem)] items-center gap-3 rounded-lg px-2.5 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span className="min-w-0 flex-1 text-muted-foreground">
-        {hasSpending ? (
-          <>
-            Actually spent in {monthName(month)}:{" "}
-            <span className="font-medium tabular-nums text-foreground">{formatWholeMoney(spent)}</span> of{" "}
-            <span className="tabular-nums">{formatWholeMoney(planned)}</span>
-          </>
-        ) : (
-          <>Compare it with what you actually spent in {monthName(month)}</>
-        )}
+        Actually spent in {monthName(month)}:{" "}
+        <span className="font-medium tabular-nums text-foreground">{formatWholeMoney(spent)}</span> of{" "}
+        <span className="tabular-nums">{formatWholeMoney(planned)}</span>
       </span>
       <ArrowRight
         aria-hidden="true"
@@ -81,8 +76,9 @@ export function SpendingTeaser() {
   );
 }
 
-/** One month: planned against what was actually spent. */
-export function MonthView({ month }: { month: string }) {
+/** What was actually spent, a month at a time, next to what was planned. */
+export function TransactionsView() {
+  const month = useTransactionsMonth();
   const { state, spending, updateSpending } = useBudget();
   const { openBank } = useDetailDialogs();
   const { designLanguage } = useDesignLanguage();
@@ -112,21 +108,14 @@ export function MonthView({ month }: { month: string }) {
   return (
     <>
       <div className="flex items-center justify-between gap-2">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="-ml-3 text-muted-foreground pointer-coarse:h-11"
-          onClick={() => setDashboardView("plan")}
-        >
-          <ArrowLeft /> Plan
-        </Button>
+        <h2 className="text-base font-semibold">Transactions</h2>
         <div className="flex items-center">
           <Button
             variant="ghost"
             size="icon"
             className="pointer-coarse:size-11"
             aria-label="Previous month"
-            onClick={() => openSpendingMonth(shiftMonth(month, -1))}
+            onClick={() => openTransactions(shiftMonth(month, -1))}
           >
             <ChevronLeft />
           </Button>
@@ -139,7 +128,7 @@ export function MonthView({ month }: { month: string }) {
             className="-mr-2 pointer-coarse:size-11"
             aria-label="Next month"
             disabled={month >= thisMonth}
-            onClick={() => openSpendingMonth(shiftMonth(month, 1))}
+            onClick={() => openTransactions(shiftMonth(month, 1))}
           >
             <ChevronRight />
           </Button>
@@ -247,25 +236,37 @@ export function MonthView({ month }: { month: string }) {
 
       <div className="mt-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-muted-foreground">
         <p className="max-w-prose">
-          Purchases stay in this tab and are gone once you close it. They’re never part of a share
-          link, saved plan or backup.
+          Purchases are saved in this browser and in backups you download. They’re never part of a
+          share link.
         </p>
-        {inMonth.length > 0 && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="-mx-3 text-muted-foreground pointer-coarse:h-11"
-            onClick={() =>
-              updateSpending(
-                removeTransactions(spending, new Set(inMonth.map(({ id }) => id))),
-                `Cleared ${monthName(month)}`,
-                { announce: true },
-              )
-            }
-          >
-            <Trash2 /> Clear {monthName(month)}
-          </Button>
-        )}
+        <div className="-mx-3 flex flex-wrap">
+          {inMonth.length > 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground pointer-coarse:h-11"
+              onClick={() =>
+                updateSpending(
+                  removeTransactions(spending, new Set(inMonth.map(({ id }) => id))),
+                  `Cleared ${monthName(month)}`,
+                  { announce: true },
+                )
+              }
+            >
+              <Trash2 /> Clear {monthName(month)}
+            </Button>
+          )}
+          {spending.transactions.length > inMonth.length && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground pointer-coarse:h-11"
+              onClick={() => updateSpending(EMPTY_SPENDING, "Cleared every month", { announce: true })}
+            >
+              <Trash2 /> Clear every month
+            </Button>
+          )}
+        </div>
       </div>
     </>
   );

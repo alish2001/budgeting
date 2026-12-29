@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from "react";
+import { localToday } from "@/lib/bank-csv";
 import { clearBudgetFromUrl, getBudgetCodeFromUrl } from "@/lib/budget-serialization";
 
-export type DashboardView = "plan" | "flow" | "future";
+/** Transactions are optional, so they have a view of their own but no tab. */
+export type DashboardView = "plan" | "flow" | "future" | "transactions";
 export const DASHBOARD_VIEWS: DashboardView[] = ["plan", "flow", "future"];
 
 const CHANGE_EVENT = "oversight:urlchange";
@@ -14,6 +16,7 @@ function subscribe(onChange: () => void) {
 
 function readView(): DashboardView {
   const view = new URLSearchParams(window.location.search).get("view");
+  if (view === "transactions") return view;
   return DASHBOARD_VIEWS.find((candidate) => candidate === view) ?? "plan";
 }
 
@@ -22,7 +25,7 @@ export function useDashboardView(): DashboardView {
 }
 
 export function setDashboardView(view: DashboardView): void {
-  if (view === readView() && readMonth() === null) return;
+  if (view === readView()) return;
   const url = new URL(window.location.href);
   url.searchParams.delete("month");
   if (view === "plan") url.searchParams.delete("view");
@@ -31,21 +34,21 @@ export function setDashboardView(view: DashboardView): void {
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
-/** The month whose actual spending is on screen, as YYYY-MM. Part of the plan view. */
-function readMonth(): string | null {
+/** The month open in the transactions section, as YYYY-MM. */
+function readTransactionsMonth(): string {
   const month = new URLSearchParams(window.location.search).get("month");
-  return readView() === "plan" && month && /^20\d{2}-(?:0[1-9]|1[0-2])$/.test(month) ? month : null;
+  return month && /^20\d{2}-(?:0[1-9]|1[0-2])$/.test(month) ? month : localToday().slice(0, 7);
 }
 
-export function useSpendingMonth(): string | null {
-  return useSyncExternalStore(subscribe, readMonth, () => null);
+export function useTransactionsMonth(): string {
+  return useSyncExternalStore(subscribe, readTransactionsMonth, () => "");
 }
 
-/** Open a month's spending. Going from month to month doesn't fill up the back button. */
-export function openSpendingMonth(month: string): void {
+/** Going from month to month doesn't fill up the back button. */
+export function openTransactions(month = localToday().slice(0, 7)): void {
   const url = new URL(window.location.href);
-  const isOpen = readMonth() !== null;
-  url.searchParams.delete("view");
+  const isOpen = readView() === "transactions";
+  url.searchParams.set("view", "transactions");
   url.searchParams.set("month", month);
   window.history[isOpen ? "replaceState" : "pushState"](null, "", url.pathname + url.search);
   window.dispatchEvent(new Event(CHANGE_EVENT));

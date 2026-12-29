@@ -51,8 +51,7 @@ import { cn, formatCurrency, formatMoney } from "@/lib/utils";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { getIncomeColor, resolveCategoryColor } from "@/lib/design-language";
 
-import { localToday } from "@/lib/bank-csv";
-import { DASHBOARD_VIEWS, openSpendingMonth, setDashboardView } from "@/lib/url-state";
+import { DASHBOARD_VIEWS, openTransactions, setDashboardView } from "@/lib/url-state";
 
 import type { PaletteMode } from "./types";
 
@@ -228,9 +227,9 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           closePalette();
           setTimeout(() => openDebt(), 170);
           break;
-        case "actual-spending":
+        case "transactions":
           closePalette();
-          openSpendingMonth(localToday().slice(0, 7));
+          openTransactions();
           break;
         case "import-bank":
           closePalette();
@@ -636,9 +635,9 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                             </Command.Item>
                           </>
                         )}
-                        <Command.Item value="Actual spending" keywords={["transactions", "month", "purchases", "spent"]} onSelect={() => handleSelect("actual-spending")} className={itemClass}>
+                        <Command.Item value="Transactions" keywords={["actual", "month", "purchases", "spent"]} onSelect={() => handleSelect("transactions")} className={itemClass}>
                           <Receipt className="size-4 text-muted-foreground" />
-                          <span className="flex-1">Actual Spending</span>
+                          <span className="flex-1">Transactions</span>
                         </Command.Item>
                         <Command.Item value="Import bank transactions" keywords={["csv", "statement", "purchases"]} onSelect={() => handleSelect("import-bank")} className={itemClass}>
                           <Download className="size-4 text-muted-foreground" />

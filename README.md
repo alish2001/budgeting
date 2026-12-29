@@ -8,7 +8,7 @@ A modern budgeting web application that helps you track expenses using the **50/
 - Type `Groceries 550` and press Enter. Sums and `1200/yr` work too
 - Enter a Canadian salary before tax, with an RRSP match, and get your take-home pay
 - Track debts and see when they’re paid off
-- See what you actually spent: import a bank CSV or type purchases in. Kept for the session only
+- See what you actually spent: import a bank CSV or type purchases in. Never part of a share link
 - **Plan**, **Flow** and **Future** views of the same numbers
 - Undo anything, download backups
 - Share a link that never sends your numbers to the server

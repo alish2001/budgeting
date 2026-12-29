@@ -13,7 +13,7 @@ export const BOOT_SCRIPT = `(() => {
   try {
     const query = new URLSearchParams(location.search);
     const asked = query.get("view");
-    if (asked === "flow" || asked === "future") view = asked;
+    if (asked === "flow" || asked === "future" || asked === "transactions") view = asked;
     root.dataset.period = query.get("per") === "year" ? "year" : "month";
     let hasPlan = false;
     const stored = localStorage.getItem("${CURRENT_PLAN_STORAGE_KEY}");
@@ -26,7 +26,7 @@ export const BOOT_SCRIPT = `(() => {
     if (query.has("budget") || new URLSearchParams(location.hash.slice(1)).has("budget")) boot = "shared";
     else if (view === "flow") boot = "flow";
     else if (view === "future") boot = hasPlan ? "future" : "bare";
-    else if (query.has("month")) boot = "bare";
+    else if (view === "transactions") boot = "bare";
     else if (hasPlan) boot = "plan";
   } catch {}
   root.dataset.boot = boot;

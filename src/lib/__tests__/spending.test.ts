@@ -9,6 +9,7 @@ import {
   EMPTY_SPENDING,
   guessTarget,
   merchantKey,
+  mergeSpending,
   normalizeSpending,
   NOT_SPENDING,
   sortTransaction,
@@ -205,10 +206,10 @@ describe("where it’s kept", () => {
   const start = () => createHistory({ currentPlan: plan, savedBudgets: [], revision: 3, spending: EMPTY_SPENDING });
   const update = { type: "UPDATE_SPENDING", spending: log, label: "Imported", announce: true } as const;
 
-  test("never in a share link or saved plan, and not a change to the plan", () => {
+  test("never in a share link or saved plan", () => {
     const { store } = historyReducer(start(), update);
     expect(store.currentPlan).toBe(plan);
-    expect(store.revision).toBe(3);
+    expect(store.revision).toBe(4);
     expect(encodeBudget(store.currentPlan)).toBe(encodeBudget(plan));
     expect(JSON.stringify(serializePlan(store.currentPlan, { includePrivate: true }))).not.toContain("2026-12-01");
   });
@@ -224,12 +225,12 @@ describe("where it’s kept", () => {
     expect(state.store.spending).toBe(log);
   });
 
-  test("another tab’s plan doesn’t wipe it", () => {
-    const state = historyReducer(historyReducer(start(), update), {
-      type: "HYDRATE",
-      storeState: { currentPlan: plan, savedBudgets: [], revision: 9 },
-    });
-    expect(state.store.spending).toBe(log);
+  test("restoring a backup adds what’s missing, once", () => {
+    const later = addRows(log, plan, [row("2026-12-05", "LOBLAWS", 30)]).log;
+    const elsewhere = addRows(EMPTY_SPENDING, plan, [row("2026-12-01", "RENT", 1850), row("2026-12-06", "TTC", 3)]).log;
+    const merged = mergeSpending(later, elsewhere);
+    expect(merged.transactions.map(({ label }) => label)).toEqual(["RENT", "LOBLAWS", "TTC"]);
+    expect(mergeSpending(undefined, later).transactions).toEqual(later.transactions);
   });
 
   test("stored junk is ignored", () => {

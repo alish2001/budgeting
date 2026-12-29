@@ -9,10 +9,10 @@ import {
 import { isRecord } from "@/lib/budget-normalize";
 
 /**
- * What was actually spent. It lasts for one browser session and stays apart
- * from the plan, so it can't end up in a share link, saved plan or backup.
+ * What was actually spent. It's kept on the device and in backups, but apart
+ * from the plan, so it can't end up in a share link.
  */
-export const SPENDING_STORAGE_KEY = "oversight-spending-session-v1";
+export const SPENDING_STORAGE_KEY = "oversight-spending-v1";
 
 /** Transfers, card payments and pay: real, but not spending. */
 export const NOT_SPENDING = "skip";
@@ -266,6 +266,28 @@ export function sortTransaction(
     ),
     rules: scope === "merchant" ? { ...log.rules, [key]: target } : log.rules,
     names: withName(log, plan, target),
+  };
+}
+
+/** Restore a log from a backup, keeping whatever has been added since. */
+export function mergeSpending(
+  restored: SpendingLog = EMPTY_SPENDING,
+  current: SpendingLog = EMPTY_SPENDING,
+): SpendingLog {
+  const keyOf = ({ date, amount, label }: Transaction) => `${date}|${amount}|${label}`;
+  const matches = new Map<string, number>();
+  for (const transaction of restored.transactions) {
+    matches.set(keyOf(transaction), (matches.get(keyOf(transaction)) ?? 0) + 1);
+  }
+  const extra = current.transactions.filter((transaction) => {
+    const left = matches.get(keyOf(transaction)) ?? 0;
+    matches.set(keyOf(transaction), left - 1);
+    return left <= 0;
+  });
+  return {
+    transactions: [...restored.transactions, ...extra],
+    rules: { ...current.rules, ...restored.rules },
+    names: { ...current.names, ...restored.names },
   };
 }
 

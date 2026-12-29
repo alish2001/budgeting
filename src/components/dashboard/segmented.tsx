@@ -25,13 +25,14 @@ export function Segmented<T extends string>({
   "data-tour": tourId,
 }: SegmentedProps<T>) {
   const id = useId();
+  const hasActive = options.some((option) => option.value === value);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     if (step === 0) return;
     event.preventDefault();
     const index = options.findIndex((option) => option.value === value);
-    const next = (index + step + options.length) % options.length;
+    const next = index === -1 ? 0 : (index + step + options.length) % options.length;
     onChange(options[next].value);
     event.currentTarget.querySelectorAll<HTMLButtonElement>("button")[next]?.focus();
   };
@@ -44,7 +45,7 @@ export function Segmented<T extends string>({
       onKeyDown={handleKeyDown}
       className={cn("inline-flex rounded-full bg-muted p-1", className)}
     >
-      {options.map((option) => {
+      {options.map((option, index) => {
         const isActive = option.value === value;
         return (
           <button
@@ -52,7 +53,7 @@ export function Segmented<T extends string>({
             type="button"
             role="radio"
             aria-checked={isActive}
-            tabIndex={isActive ? 0 : -1}
+            tabIndex={isActive || (!hasActive && index === 0) ? 0 : -1}
             title={option.hint}
             onClick={() => onChange(option.value)}
             className={cn(

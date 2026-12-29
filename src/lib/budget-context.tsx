@@ -61,6 +61,7 @@ import { isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
 import { syncPay, withSavingsCategory } from "@/lib/pay";
 import {
   EMPTY_SPENDING,
+  mergeSpending,
   normalizeSpending,
   SPENDING_STORAGE_KEY,
   type SpendingLog,
@@ -112,7 +113,7 @@ export interface BudgetStoreState {
   currentPlan: BudgetPlan;
   savedBudgets: SavedBudget[];
   revision: number;
-  /** Kept in this tab only, so it has no part in `revision`. */
+  /** What was actually spent. Stored apart from the plan, so sharing can't include it. */
   spending?: SpendingLog;
 }
 
@@ -160,7 +161,7 @@ type BudgetAction =
   | { type: "SET_SELECTED_CATEGORY"; categoryId: string | SpecialSelectionId | null }
   | { type: "CLEAR_ALL" }
   | { type: "IMPORT_PLAN"; plan: BudgetPlan; message?: string }
-  | { type: "RESTORE_BACKUP"; plan: BudgetPlan; savedBudgets: SavedBudget[] }
+  | { type: "RESTORE_BACKUP"; plan: BudgetPlan; savedBudgets: SavedBudget[]; spending?: SpendingLog }
   | { type: "SET_CURRENT_BUDGET_NAME"; name: string | undefined; automatic?: boolean }
   | { type: "SAVE_CURRENT_BUDGET"; budget: SavedBudget; budgetName: string }
   | { type: "LOAD_SAVED_BUDGET"; budgetId: string }
@@ -440,7 +441,7 @@ function loadStoreFromStorage(): BudgetStoreState {
 
 function loadSpending(): SpendingLog {
   try {
-    return normalizeSpending(JSON.parse(window.sessionStorage.getItem(SPENDING_STORAGE_KEY) ?? "null"));
+    return normalizeSpending(JSON.parse(window.localStorage.getItem(SPENDING_STORAGE_KEY) ?? "null"));
   } catch {
     return EMPTY_SPENDING;
   }
@@ -823,6 +824,7 @@ function budgetReducer(state: BudgetStoreState, action: BudgetAction): BudgetSto
           ...state.savedBudgets,
           ...action.savedBudgets.filter((budget) => !existing.has(budget.id)),
         ],
+        spending: mergeSpending(action.spending, state.spending),
         revision: state.revision + 1,
       };
     }
@@ -1045,15 +1047,13 @@ export function historyReducer(state: HistoryState, action: HistoryAction): Hist
   }
 
   if (action.type === "HYDRATE") {
-    // Another tab's plan arrives without its spending; this tab keeps its own.
-    const store = { ...action.storeState, spending: action.storeState.spending ?? state.store.spending };
-    return { ...createHistory(store), noticeCount: state.noticeCount };
+    return { ...createHistory(action.storeState), noticeCount: state.noticeCount };
   }
 
   if (action.type === "UPDATE_SPENDING") {
     const noticeCount = action.announce ? state.noticeCount + 1 : state.noticeCount;
     return {
-      store: { ...state.store, spending: action.spending },
+      store: { ...state.store, spending: action.spending, revision: state.store.revision + 1 },
       past: [...state.past, toEntry(state.store, action.label)].slice(-HISTORY_LIMIT),
       future: [],
       coalesceKey: null,
@@ -1100,7 +1100,7 @@ interface BudgetContextType {
   savedBudgets: SavedBudget[];
   isHydrated: boolean;
 
-  /** What was actually spent. Lasts until the tab closes. */
+  /** What was actually spent. Never part of a share link or saved plan. */
   spending: SpendingLog;
   updateSpending: (spending: SpendingLog, label: string, options?: { announce?: boolean }) => void;
 
@@ -1215,10 +1215,12 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const hasLoadedFromStorage = useRef(isHydrated);
   const latestStoreStateRef = useRef(storeState);
   const persistTimeoutRef = useRef<number | null>(null);
-  const pendingSlicesRef = useRef({ currentPlan: false, savedBudgets: false });
+  const pendingSlicesRef = useRef({ currentPlan: false, savedBudgets: false, spending: false });
   const lastPersistedRevisionRef = useRef(storeState.revision);
   const lastPersistedCurrentRef = useRef(storeState.currentPlan);
   const lastPersistedSavedBudgetsRef = useRef(storeState.savedBudgets);
+  const { spending = EMPTY_SPENDING } = storeState;
+  const lastPersistedSpendingRef = useRef(spending);
 
   useEffect(() => {
     latestStoreStateRef.current = storeState;
@@ -1235,6 +1237,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     if (
       !pending.currentPlan &&
       !pending.savedBudgets &&
+      !pending.spending &&
       nextState.revision === lastPersistedRevisionRef.current
     ) {
       return;
@@ -1257,14 +1260,21 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         lastPersistedSavedBudgetsRef.current = nextState.savedBudgets;
       }
 
-      if (pending.currentPlan || pending.savedBudgets) {
+      // After the plan, so a full browser still keeps the plan itself.
+      if (pending.spending) {
+        const nextSpending = nextState.spending ?? EMPTY_SPENDING;
+        window.localStorage.setItem(SPENDING_STORAGE_KEY, JSON.stringify(nextSpending));
+        lastPersistedSpendingRef.current = nextSpending;
+      }
+
+      if (pending.currentPlan || pending.savedBudgets || pending.spending) {
         window.localStorage.setItem(
           APP_STATE_META_STORAGE_KEY,
           JSON.stringify(toPersistedMeta(nextState.revision)),
         );
       }
 
-      pendingSlicesRef.current = { currentPlan: false, savedBudgets: false };
+      pendingSlicesRef.current = { currentPlan: false, savedBudgets: false, spending: false };
       lastPersistedRevisionRef.current = nextState.revision;
       setPersistFailed(false);
     } catch (error) {
@@ -1286,7 +1296,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     lastPersistedRevisionRef.current = hydratedStoreState.revision;
     lastPersistedCurrentRef.current = hydratedStoreState.currentPlan;
     lastPersistedSavedBudgetsRef.current = hydratedStoreState.savedBudgets;
-    pendingSlicesRef.current = { currentPlan: false, savedBudgets: false };
+    lastPersistedSpendingRef.current = hydratedStoreState.spending ?? EMPTY_SPENDING;
+    pendingSlicesRef.current = { currentPlan: false, savedBudgets: false, spending: false };
 
     dispatch({ type: "HYDRATE", storeState: hydratedStoreState });
   }, [isHydrated]);
@@ -1309,7 +1320,11 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       pendingSlicesRef.current.savedBudgets = true;
     }
 
-    if (!pendingSlicesRef.current.currentPlan && !pendingSlicesRef.current.savedBudgets) {
+    if ((storeState.spending ?? EMPTY_SPENDING) !== lastPersistedSpendingRef.current) {
+      pendingSlicesRef.current.spending = true;
+    }
+
+    if (!Object.values(pendingSlicesRef.current).some(Boolean)) {
       return;
     }
 
@@ -1329,21 +1344,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       }
     };
   }, [flushPersistedState, isHydrated, storeState]);
-
-  // Only this tab ever reads it back, after a reload, so there's nothing to debounce.
-  const { spending = EMPTY_SPENDING } = storeState;
-  const lastStoredSpendingRef = useRef(spending);
-  useEffect(() => {
-    if (spending === lastStoredSpendingRef.current) return;
-    try {
-      if (spending.transactions.length === 0) window.sessionStorage.removeItem(SPENDING_STORAGE_KEY);
-      else window.sessionStorage.setItem(SPENDING_STORAGE_KEY, JSON.stringify(spending));
-      lastStoredSpendingRef.current = spending;
-    } catch (error) {
-      // Still there until the page reloads, and the import can be repeated.
-      console.error("Failed to keep spending for this session:", error);
-    }
-  }, [spending]);
 
   // Flush pending writes when the tab is hidden or closed, or on unmount
   useEffect(() => {
@@ -1409,6 +1409,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         currentPlan: incomingPlan,
         savedBudgets: incomingSavedBudgets,
         revision: incomingMeta.revision,
+        spending: loadSpending(),
       };
 
       if (hasPlanData(incomingStoreState.currentPlan) && !incomingStoreState.currentPlan.name) {
@@ -1420,11 +1421,12 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         persistTimeoutRef.current = null;
       }
 
-      pendingSlicesRef.current = { currentPlan: false, savedBudgets: false };
+      pendingSlicesRef.current = { currentPlan: false, savedBudgets: false, spending: false };
       latestStoreStateRef.current = incomingStoreState;
       lastPersistedRevisionRef.current = incomingStoreState.revision;
       lastPersistedCurrentRef.current = incomingStoreState.currentPlan;
       lastPersistedSavedBudgetsRef.current = incomingStoreState.savedBudgets;
+      lastPersistedSpendingRef.current = incomingStoreState.spending ?? EMPTY_SPENDING;
       dispatch({ type: "HYDRATE", storeState: incomingStoreState });
     };
 
@@ -1647,7 +1649,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const redo = useCallback(() => dispatch({ type: "REDO" }), []);
 
   const createBackup = useCallback((): string => {
-    const { currentPlan, savedBudgets } = latestStoreStateRef.current;
+    const { currentPlan, savedBudgets, spending: log } = latestStoreStateRef.current;
     return JSON.stringify(
       {
         app: "oversight",
@@ -1655,6 +1657,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         exportedAt: new Date().toISOString(),
         currentPlan,
         savedBudgets,
+        spending: log,
       },
       null,
       2,
@@ -1676,6 +1679,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         type: "RESTORE_BACKUP",
         plan: restoredPlan,
         savedBudgets: restoredBudgets,
+        spending: normalizeSpending(parsed.spending),
       });
       return true;
     } catch {
