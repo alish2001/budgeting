@@ -70,7 +70,7 @@ type Stage =
   | { name: "key"; error?: string }
   | { name: "reading"; progress: LunchMoneyProgress }
   /** With the key, when it's to be kept, or null for the one that is. */
-  | { name: "review"; data: ImportedData; keep: { key: string | null; since: string } | null };
+  | { name: "review"; data: ImportedData; keep: { key: string | null; since: string; once?: boolean } | null };
 
 interface LunchMoneyDialogProps {
   open: boolean;
@@ -140,7 +140,7 @@ function LunchMoneyImport({ onClose }: { onClose: () => void }) {
         },
       });
       setKey("");
-      setStage({ name: "review", data, keep: usesSaved ? { key: null, since } : canKeep && isKept ? { key: trimmed, since } : null });
+      setStage({ name: "review", data, keep: usesSaved ? { key: null, since } : connection ? { key: trimmed, since, once: !canKeep || !isKept } : null });
     } catch (error) {
       if (controller.signal.aborted) return;
       const reason = error instanceof LunchMoneyError ? error.reason : "failed";
@@ -212,6 +212,7 @@ function LunchMoneyImport({ onClose }: { onClose: () => void }) {
           <p className="text-xs text-muted-foreground">
             {usesSaved || (canKeep && isKept)
               ? "The key is encrypted and saved to your account. It’s only used to read, and you can remove it here."
+              : connection ? "Your key is used to read Lunch Money for this import only. It isn’t saved."
               : "The key goes from this browser straight to Lunch Money and isn’t saved, so you’ll paste it again next time."}
           </p>
           <div className="flex items-center justify-between gap-2">
@@ -284,7 +285,7 @@ const plural = (count: number, noun: string) =>
 
 interface ReviewProps {
   data: ImportedData;
-  keep: { key: string | null; since: string } | null;
+  keep: { key: string | null; since: string; once?: boolean } | null;
   onClose: () => void;
 }
 
@@ -308,7 +309,7 @@ function Review({ data, keep, onClose }: ReviewProps) {
     const known = accounts.filter((account) => isInPlan(base, account));
     return new Set((known.length > 0 ? known : accounts).map(({ id }) => id));
   });
-  const [withTransactions, setWithTransactions] = useState(data.transactions.length > 0);
+  const [withTransactions, setWithTransactions] = useState((data.preview?.count ?? data.transactions.length) > 0);
   const [replacesUnlisted, setReplacesUnlisted] = useState(true);
 
   const [over, setOver] = useState(USUAL_MONTHS);
@@ -339,7 +340,7 @@ function Review({ data, keep, onClose }: ReviewProps) {
   const submit = () => {
     const { plan, log } = applyImport(base, spending, data, {
       accountIds: chosen,
-      withTransactions,
+      withTransactions: withTransactions && !keep,
       replacesUnlisted,
       rates: Object.fromEntries(
         picked.map((account) => [account.id, account.isCard ? (guessRate(account, data.currency)?.rate ?? 0) : (readRate(rates[account.id]) ?? 0)]),
@@ -348,19 +349,23 @@ function Review({ data, keep, onClose }: ReviewProps) {
     });
     const parts = [
       picked.length > 0 && plural(picked.length, "account"),
-      withTransactions && plural(data.transactions.length, "transaction"),
+      withTransactions && plural((data.preview?.count ?? data.transactions.length), "transaction"),
       readable.length > 0 && plural(readable.length, "plan item"),
     ].filter((part) => part !== false);
-    updateSpending(log, `Imported ${new Intl.ListFormat("en-US").format(parts)}`, { announce: true, plan });
-    if (keep) {
+    const receipt = `Imported ${new Intl.ListFormat("en-US").format(parts)}`;
+    const pending = keep && (!keep.once || withTransactions);
+    updateSpending(log, pending ? "Update plan from Lunch Money" : receipt, { announce: !pending, plan });
+    if (keep && (!keep.once || withTransactions)) {
       requestSync({
         key: keep.key,
+        once: keep.once,
+        receipt,
         since: withTransactions ? keep.since : localToday(),
         leftOut: accounts.filter(({ id }) => !chosen.has(id)).map(({ id }) => id),
       });
     }
     onClose();
-    const latest = data.transactions.reduce((last, { date }) => (date > last ? date : last), "");
+    const latest = data.preview?.latest ?? data.transactions.reduce((last, { date }) => (date > last ? date : last), "");
     if (withTransactions && latest && readable.length === 0) openTransactions(latest.slice(0, 7));
     else setDashboardView("plan");
   };
@@ -538,9 +543,9 @@ function AccountsStep({
       <div className="border-y border-border">
         <CheckRow
           isChecked={withTransactions}
-          isDisabled={data.transactions.length === 0}
+          isDisabled={(data.preview?.count ?? data.transactions.length) === 0}
           onChange={() => onWithTransactionsChange(!withTransactions)}
-          label={plural(data.transactions.length, "transaction")}
+          label={plural((data.preview?.count ?? data.transactions.length), "transaction")}
           detail={`Since ${formatDay(data.since)}`}
         />
         {unlisted > 0 && picked.length > 0 && (

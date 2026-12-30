@@ -6,6 +6,8 @@ import type { LunchMoneyConnection } from "@/lib/lunch-money-connection";
 
 /** A key waiting to be saved, once what was imported with it is. */
 export interface KeyToSave {
+  once?: boolean;
+  receipt?: string;
   /** Null for the one that's saved already. */
   key: string | null;
   since: string;
@@ -18,6 +20,7 @@ export interface LunchMoneySync {
   isSyncing: boolean;
   /** Someone asked for a sync; it starts as soon as everything here is saved. */
   isWanted: boolean;
+  receipt?: string | null;
   full?: boolean;
   keyToSave: KeyToSave | null;
   /** The last try never got an answer. */
@@ -47,7 +50,7 @@ export function useLunchMoneySync(): LunchMoneySync {
 
 /** Asks for a sync now, saving a new key first if there is one. */
 export function requestSync(keyToSave: KeyToSave | null = null, full = false) {
-  setLunchMoneySync({ full, isWanted: true, isUnreachable: false, ...(keyToSave ? { keyToSave } : {}) });
+  setLunchMoneySync({ receipt: null, full, isWanted: true, isUnreachable: false, ...(keyToSave ? { keyToSave } : {}) });
 }
 
 /** Swaps the saved key for another. Gives back what went wrong, or null; then the old one is still there. */

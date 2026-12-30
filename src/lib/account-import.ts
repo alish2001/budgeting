@@ -21,6 +21,7 @@ export interface ImportedData {
   /** Holdings the source had no price for. */
   unpriced: string[];
   transactions: ImportedTransaction[];
+  preview?: { count: number; latest: string };
   /** What the accounts that purchases are in are called, by id. */
   accountNames?: Record<string, string>;
   /** The period the purchases cover in full, inclusive. */

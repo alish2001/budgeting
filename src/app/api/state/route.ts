@@ -47,7 +47,7 @@ export const PUT = withUser(async ({ request, database, userId }) => {
       // The first save meets anything imported before it, and a loan or a car moves on by
       // itself: then the app needs to hear how things stand.
       const isNews = (body.revision === 0 && !body.patch) || (changes.currentPlan && (await hasMovedOn(db, spaceId, changes.currentPlan)));
-      const currentPlan = isNews ? await loadState(db, spaceId) : undefined;
+      const currentPlan = isNews ? await loadState(db, spaceId, !body.patch) : undefined;
       return body.patch ? { revision: saved, currentPlan: currentPlan?.currentPlan } : { revision: saved, state: currentPlan };
     });
   } catch (error) {
