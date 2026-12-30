@@ -293,6 +293,9 @@ export function BackendSync() {
           method: "POST", body: { key: keyToSave.key, since: keyToSave.since },
         });
         if (!response.ok) throw new Error(`Import: ${response.status}`);
+        const result = await response.json();
+        if (!Number.isInteger(result?.changed) || !Number.isInteger(result?.removed)) throw new Error("Missing import result");
+        setLunchMoneySync({ receipt: keyToSave.receipt });
         await catchUp();
         return;
       }
@@ -309,7 +312,10 @@ export function BackendSync() {
       const response = await callApi(full ? "/api/lunch-money/sync?full=1" : "/api/lunch-money/sync", { method: "POST" });
       if (!response.ok) throw new Error(`Syncing: ${response.status}`);
       const connection = (await response.json()) as LunchMoneyConnection;
-      if (!connection.problem) await catchUp();
+      if (!connection.problem && (connection as { counts?: unknown }).counts) {
+        setLunchMoneySync({ receipt: keyToSave?.receipt });
+        await catchUp();
+      } else if (keyToSave) setLunchMoneySync({ isUnreachable: true });
       setLunchMoneySync({ connection });
     } catch {
       setLunchMoneySync({ isUnreachable: true });

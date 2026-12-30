@@ -352,11 +352,14 @@ function Review({ data, keep, onClose }: ReviewProps) {
       withTransactions && plural((data.preview?.count ?? data.transactions.length), "transaction"),
       readable.length > 0 && plural(readable.length, "plan item"),
     ].filter((part) => part !== false);
-    updateSpending(log, `Imported ${new Intl.ListFormat("en-US").format(parts)}`, { announce: true, plan });
+    const receipt = `Imported ${new Intl.ListFormat("en-US").format(parts)}`;
+    const pending = keep && (!keep.once || withTransactions);
+    updateSpending(log, pending ? "Update plan from Lunch Money" : receipt, { announce: !pending, plan });
     if (keep && (!keep.once || withTransactions)) {
       requestSync({
         key: keep.key,
         once: keep.once,
+        receipt,
         since: withTransactions ? keep.since : localToday(),
         leftOut: accounts.filter(({ id }) => !chosen.has(id)).map(({ id }) => id),
       });

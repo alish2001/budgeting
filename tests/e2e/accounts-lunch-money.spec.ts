@@ -104,3 +104,18 @@ test("start over, keep the key, and import again with it", async ({ page, browse
   await openSettingsAgain();
   await expect(settings.getByText("Just now")).toBeVisible({ timeout: 15_000 });
 });
+
+test("a rejected one-time import never announces success", async ({ page }) => {
+  await openSettings(page);
+  await page.route("**/api/lunch-money/import", route => route.fulfill({ status: 422, json: { problem: "failed" } }));
+  await page.getByRole("button", { name: "Add API key…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("API key").fill("made-up-key");
+  await dialog.getByLabel(/Keep in sync/).uncheck();
+  await dialog.getByRole("button", { name: "Connect" }).click();
+  await dialog.getByRole("button", { name: "Next: your plan" }).click();
+  await dialog.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(page.getByText(/^Imported .*transactions/)).toHaveCount(0);
+  await expect(page.getByText(/Couldn’t confirm the transaction import/)).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText(/^Imported .*transactions/)).toHaveCount(0);
+});
