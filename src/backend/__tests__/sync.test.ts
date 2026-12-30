@@ -14,6 +14,7 @@ import { draftPlan } from "@/lib/plan-draft";
 import { EMPTY_SPENDING, NOT_SPENDING } from "@/lib/spending";
 import { createDefaultPlan } from "@/lib/budget-plan";
 import { accountLabel, readLunchMoney } from "@/lib/lunch-money";
+import { describePurchases } from "@/lib/purchases";
 
 const TODAY = new Date().toISOString().slice(0, 10);
 const SINCE = new Date(Date.now() - 200 * 86_400_000).toISOString().slice(0, 10);
@@ -84,6 +85,27 @@ async function importInApp(me: string) {
 const labelOf = (state: StoredState, target?: string) =>
   state.currentPlan.budgetItems.find(({ id }) => id === target)?.label ?? target;
 const find = (state: StoredState, id: number) => state.spending.transactions.find((row) => row.id === `lunchmoney:${id}`);
+
+test("a purchase that a sync brings in later is described like the rest of its shop", async () => {
+  const me = await person();
+  await importInApp(me);
+  await run(me);
+  const { spending, revision } = await read(me);
+  const shops = { "noodle house": { name: "Noodle House", path: ["Food", "Eating out", "Noodles"], tags: { need: "Want" }, unsure: false } };
+  await save(me, { spending: { ...spending, tags: { angles: [{ id: "need", label: "Need or want" }], shops, own: {} } } }, revision);
+  const visits = async () => {
+    const state = await read(me);
+    const lens = describePurchases(state.currentPlan, state.spending)!;
+    expect(lens.merchants.find(({ name }) => name === "Noodle House")).toMatchObject({ path: ["Food", "Eating out", "Noodles"], tags: { need: "Want" } });
+    return lens.purchases.filter(({ merchant }) => merchant === "Noodle House");
+  };
+  const before = (await visits()).length;
+  money.transactions.push(purchase(9100, 1, "NOODLE HOUSE #4", 21, null));
+  await run(me);
+  const after = await visits();
+  expect(after).toHaveLength(before + 1);
+  expect(after.at(-1)!.own).toBeUndefined();
+});
 
 describe("the saved key", () => {
   test("is encrypted, out of the person's reach, and gone when removed", async () => {
