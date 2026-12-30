@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { hearing } from "@/lib/assistant/hearing";
 import { drawLens } from "@/lib/assistant/lens-art";
 import { readStage } from "@/lib/assistant/stage";
 import { cn } from "@/lib/utils";
@@ -18,9 +19,6 @@ const MOODS: Record<Mood, { speed: number; zoom: number; energy: number; opal: n
 };
 /** Resting, it only needs this many pictures a second. */
 const IDLE_FPS = 30;
-
-/** How loud it is, 0 to 1, for as long as someone is talking. */
-export const hearing = { level: 0 };
 
 /**
  * The assistant's eye: opal around a lens. Behind the glass is the wall of light from Lab,

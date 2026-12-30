@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Check, ChevronDown, Square } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowUp, AudioLines, Check, ChevronDown, Mic, Square } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -10,6 +10,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { changeSettings, useAssistantSettings } from "@/lib/assistant/settings";
+import { useDictation } from "@/lib/assistant/use-dictation";
 import type { AssistantState } from "@/lib/assistant/use-assistant";
 import { cn } from "@/lib/utils";
 
@@ -113,12 +114,24 @@ interface ComposerProps {
   isFocused: boolean;
   isBrief: boolean;
   onListening: (isListening: boolean) => void;
+  /** Speech into the field. */
+  canHear: boolean;
+  /** Starts talking out loud instead. */
+  onTalk?: () => void;
 }
 
-export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, isBrief, onListening }: ComposerProps) {
+export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, isBrief, onListening, canHear, onTalk }: ComposerProps) {
   const [text, setText] = useState("");
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const { isManual } = useAssistantSettings();
+
+  const write = useCallback((said: string) => {
+    setText((typed) => (typed.trim() ? `${typed.trimEnd()} ${said}` : said));
+    fieldRef.current?.focus({ preventScroll: true });
+  }, []);
+  const dictation = useDictation(write);
+  const isHearing = dictation.state === "listening";
+  useEffect(() => onListening(isHearing), [isHearing, onListening]);
 
   useEffect(() => {
     if (isFocused) fieldRef.current?.focus({ preventScroll: true });
@@ -146,13 +159,14 @@ export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, 
         submit();
       }}
     >
+      {dictation.problem && <p role="alert" className="px-1 pb-2 text-xs text-negative">{dictation.problem}</p>}
       <div className={cn(isBrief && "flex items-end", "rounded-2xl border border-input bg-background transition-shadow focus-within:ring-2 focus-within:ring-ring/60")}>
         <textarea
           ref={fieldRef}
           rows={1}
           name="assistant"
           aria-label="Ask the assistant"
-          placeholder="Ask, or tell me what to change…"
+          placeholder={isHearing ? "Listening… press Enter when you’re done" : dictation.state === "writing" ? "Writing it down…" : "Ask, or tell me what to change…"}
           value={text}
           maxLength={8_000}
           enterKeyHint="send"
@@ -163,7 +177,8 @@ export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, 
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
             event.preventDefault();
-            submit();
+            if (isHearing) dictation.finish();
+            else submit();
           }}
           className="block w-full resize-none bg-transparent px-3.5 py-3 text-base leading-snug outline-none placeholder:text-muted-foreground md:text-sm"
         />
@@ -176,7 +191,26 @@ export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, 
           />}
           {!isBrief && models.length > 0 && <ModelChoice models={models} />}
           <span className="flex-1" />
-          {isBusy ? (
+          {canHear && !isBusy && (
+            <button
+              type="button"
+              aria-label={isHearing ? "Done talking" : "Say it instead of typing"}
+              title={isHearing ? "Done talking" : "Say it instead of typing"}
+              disabled={dictation.state === "writing"}
+              onClick={isHearing ? dictation.finish : dictation.start}
+              className={cn(
+                "flex size-8 items-center justify-center rounded-full outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:animate-pulse pointer-coarse:size-11",
+                isHearing ? "bg-(--assistant) text-white" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              {isHearing ? <Check className="size-4" /> : <Mic className="size-4" />}
+            </button>
+          )}
+          {!isBusy && onTalk && !text.trim() && !isHearing ? (
+            <button type="button" onClick={onTalk} aria-label="Talk out loud" title="Talk out loud" className="flex size-8 items-center justify-center rounded-full bg-(--assistant) text-white outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 pointer-coarse:size-11">
+              <AudioLines className="size-4" />
+            </button>
+          ) : isBusy ? (
             <button type="button" onClick={stop} aria-label="Stop" className="flex size-8 items-center justify-center rounded-full bg-foreground text-background outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 pointer-coarse:size-11">
               <Square className="size-3 fill-current" />
             </button>

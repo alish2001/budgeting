@@ -1,6 +1,7 @@
 import { getAccess, readLimits } from "@/backend/assistant/access";
 import { answer } from "@/backend/assistant/chat";
 import { chooseModel, listModels } from "@/backend/assistant/model";
+import { canHear, canTalk } from "@/backend/assistant/speech";
 import { withUser } from "@/backend/server";
 
 export const maxDuration = 300;
@@ -10,7 +11,7 @@ export const GET = withUser(async ({ database, userId }) => {
   const access = await getAccess(database, userId);
   const models = listModels();
   const isOn = access.isOn && models.length > 0;
-  return { isOn, canManage: access.canManage, isSetUp: models.length > 0, models: isOn ? models : [] };
+  return { isOn, canManage: access.canManage, isSetUp: models.length > 0, models: isOn ? models : [], canHear: isOn && canHear(), canTalk: isOn && canTalk() };
 });
 
 /** One step of a conversation. The browser runs the tools and comes back with the results. */

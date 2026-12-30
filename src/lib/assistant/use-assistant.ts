@@ -47,6 +47,10 @@ export function readProblem(error: Error): string {
   return /fetch|network|load failed/i.test(error.message) ? "Couldn’t reach the server. Try again." : error.message;
 }
 
+/** For when the answer is read out, and "yes, that one" is about something the voice said. */
+const describeTalk = (spoken: string) =>
+  `\nThey are talking out loud, and your answer is read to them: one or two short sentences, no lists. What they said may be misheard; take the likely meaning.${spoken ? ` The voice said just before: "${spoken.replace(/["<>\n]+/g, " ").slice(-600)}"` : ""}`;
+
 export type Asked = Question & { answer: (isAllowed: boolean) => void };
 
 /** The conversation, and the driver that carries out what comes back. */
@@ -135,7 +139,8 @@ export function useAssistant() {
     return () => window.clearTimeout(timer);
   }, [isBusy, endRun]);
 
-  const say = (text: string) => {
+  /** `aloud` when it's talked over instead of typed, with what the voice said meanwhile. */
+  const say = (text: string, aloud?: { spoken: string }) => {
     const said = text.trim();
     if (!said || isBusy) return;
     stopped.current = false;
@@ -144,7 +149,7 @@ export function useAssistant() {
     const { model, effort } = readSettings();
     const run = crypto.randomUUID();
     beginRun(run, said.length > 40 ? `${said.slice(0, 39).trimEnd()}…` : said);
-    void sendMessage({ text: said, metadata: { screen: getDriver().describeScreen(), run, model, effort } });
+    void sendMessage({ text: said, metadata: { screen: getDriver().describeScreen() + (aloud ? describeTalk(aloud.spoken) : ""), run, model, effort } });
   };
 
   const halt = () => {

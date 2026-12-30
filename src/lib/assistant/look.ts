@@ -221,18 +221,22 @@ export function answerQuery(
 ): Answer | { problem: string } {
   const { group = "none", show = group === "none" ? 20 : 40 } = query;
   const { placeOf, kindOf, needOf, isDescribed } = createReader(plan, log);
-  const words = toPlain(query.text ?? "").split(/\s+/).filter(Boolean).map(toStem);
+  let text = query.text ?? "";
   let inside: ((place: Place) => boolean) | null = null;
   if (query.in) {
-    const found = refs.find(query.in);
+    const named = plan.categories.findLast(({ name }) => name.toLowerCase() === query.in!.trim().toLowerCase());
+    const found = refs.find(query.in) ?? (named && { kind: "c" as const, id: named.id });
     if (found?.kind === "i") inside = (place) => place.itemId === found.id;
     else if (found?.kind === "c") {
       const ids = new Set(getSubtreeCategoryIds(plan.categories, found.id));
       inside = (place) => place.categoryId !== null && ids.has(place.categoryId);
-    } else return { problem: `${query.in} isn’t a category or a plan item. Use a reference from the screen, such as c1, or text instead.` };
+    } else text = `${text} ${query.in}`;
   }
+  const words = toPlain(text).split(/\s+/).filter(Boolean).map(toStem);
 
   const purchases: Transaction[] = [];
+  /** Shops nobody has said anything about yet, which a question about kinds can miss. */
+  const unclear = new Set<string>();
   let leftOut = 0;
   for (const transaction of log.transactions) {
     const { date, amount } = transaction;
@@ -241,14 +245,15 @@ export function answerQuery(
     const place = placeOf(transaction);
     if (query.waiting && place !== null) continue;
     if (query.undescribed && isDescribed(transaction)) continue;
+    if (place !== NOT_SPENDING && !isDescribed(transaction)) unclear.add(merchantKey(transaction.label));
     if (query.need && needOf(transaction) !== query.need) continue;
     if (inside && (place === null || place === NOT_SPENDING || !inside(place))) continue;
     if (words.length > 0) {
-      const text = toPlain(
+      const known = toPlain(
         [transaction.label, nameShop(log, transaction), transaction.category, transaction.note, ...kindOf(transaction),
           ...(place && place !== NOT_SPENDING ? [describePlace(plan, place)] : [])].join(" "),
       );
-      if (!words.every((word) => text.includes(word))) continue;
+      if (!words.every((word) => known.includes(word))) continue;
     }
     if (place === NOT_SPENDING) leftOut += 1;
     else purchases.push(transaction);
@@ -268,6 +273,9 @@ export function answerQuery(
     from, to, rows: [], notShown: 0, leftOut,
     ...(query.present && { title: query.present.title }),
   };
+  if (unclear.size > 0 && (words.length > 0 || query.need || group === "need" || group === "kind" || group === "detail")) {
+    answer.undescribed = unclear.size;
+  }
   if (query.present?.as === "usual month") {
     const usual = getUsualMonth(purchases, first, today);
     if (!usual) return { problem: "There aren’t three full months of purchases yet, so nobody can say what’s usual. Show a breakdown instead." };
@@ -328,9 +336,6 @@ export function answerQuery(
   else rows.sort((a, b) => b.total - a.total);
   answer.rows = group === "month" ? rows.slice(-show) : rows.slice(0, show);
   answer.notShown = Math.max(0, rows.length - show);
-  if (group === "need" || group === "kind" || group === "detail") {
-    answer.undescribed = new Set(purchases.filter((purchase) => !isDescribed(purchase)).map(({ label }) => merchantKey(label))).size;
-  }
   return answer;
 }
 
@@ -352,7 +357,7 @@ export function toBriefAnswer({ rows, usual, title, undescribed, leftOut, notSho
     ...rest,
     ...(title && { shownOnPlan: title }),
     ...(leftOut > 0 && { leftOutAsNotSpending: leftOut }),
-    ...(undescribed ? { shopsWithoutAKind: undescribed } : {}),
+    ...(undescribed ? { shopsWithoutAKind: undescribed, note: "This can miss shops without a kind. Describe those first, then ask again." } : {}),
     ...(usual && {
       usualByToday: { low: Math.round(usual.low[usual.today]), middle: Math.round(usual.middle[usual.today]), high: Math.round(usual.high[usual.today]) },
       usualWholeMonth: { low: Math.round(usual.low[usual.days]), middle: Math.round(usual.middle[usual.days]), high: Math.round(usual.high[usual.days]) },

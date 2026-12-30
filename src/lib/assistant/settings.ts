@@ -20,7 +20,7 @@ export interface AssistantSettings {
 }
 
 const STORAGE_KEY = "oversight-assistant";
-export const DEFAULT_SETTINGS: AssistantSettings = { isManual: false, right: 20, top: 76, width: 380, height: 560, phoneRight: 12, phoneUp: 0 };
+export const DEFAULT_SETTINGS: AssistantSettings = { isManual: false, right: 20, top: 124, width: 380, height: 560, phoneRight: 12, phoneUp: 0 };
 
 let settings: AssistantSettings | null = null;
 const listeners = new Set<() => void>();

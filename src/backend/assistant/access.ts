@@ -74,6 +74,16 @@ export async function settle(
       [id, input, output, Math.ceil(cost)]));
 }
 
+/** For what's paid by the minute: never more than what was booked. */
+export async function settleByTime(
+  database: Database, { userId, id, aMinute }: { userId: string; id: string; aMinute: number },
+): Promise<void> {
+  await database.asSystem((db) =>
+    db.query(
+      `update assistant_usage set cost_micros = least(cost_micros, ceil(extract(epoch from now() - at) / 60 * $3::numeric)::bigint)
+        where id = $1 and user_id = $2 and input_tokens is null`, [id, userId, aMinute]));
+}
+
 export interface PersonWithAccess extends Access {
   id: string;
   name: string;

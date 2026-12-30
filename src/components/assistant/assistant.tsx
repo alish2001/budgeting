@@ -8,9 +8,11 @@ import { Conversation } from "@/components/assistant/conversation";
 import { Eye, type Mood } from "@/components/assistant/eye";
 import { Flyer } from "@/components/assistant/flyer";
 import { Spotlight } from "@/components/assistant/spotlight";
+import { Talking } from "@/components/assistant/talking";
 import { changeSettings, useAssistantSettings } from "@/lib/assistant/settings";
 import { setCovered, useStage } from "@/lib/assistant/stage";
 import { useAssistant } from "@/lib/assistant/use-assistant";
+import { useVoice } from "@/lib/assistant/use-voice";
 import { useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
 import { useVisibleArea } from "@/lib/use-visible-area";
@@ -20,6 +22,8 @@ import { cn } from "@/lib/utils";
 const O_SIZE = 56;
 const PHONE_O_SIZE = 64;
 const MARGIN = 12;
+/** From the corner, for the note that's left of the chat while something happens. */
+const NOTE_MARGIN = 20;
 const SMALLEST = { width: 320, height: 320 };
 /** Narrower than this, the chat is a sheet along the bottom. */
 const PHONE = 640;
@@ -27,6 +31,10 @@ const PHONE = 640;
 const HAS_NAV = 768;
 /** The navigation and the gap above it, without the safe area. */
 const NAV_HEIGHT = 80;
+
+/** What the voice opens with: some of what it can do, so nobody has to guess. */
+const VOICE_GREETING = "Hi. You can ask me things like what you spent the most on this year, or whether this is a normal month. Or I can group your purchases into categories. What would you like?";
+const VOICE_GREETING_EMPTY = "Hi. Tell me what you make and what your rent is, and I’ll start your plan. Or ask me whether you can buy something. What would you like?";
 
 export const OPEN_ASSISTANT = "oversight:assistant";
 
@@ -84,10 +92,11 @@ function IconButton({ label, className, ...props }: React.ComponentProps<"button
 }
 
 /** The floating O, and the chat it opens into. */
-export function Assistant({ models }: { models: ModelOption[] }) {
+export function Assistant({ models, canHear, canTalk }: { models: ModelOption[]; canHear: boolean; canTalk: boolean }) {
   const assistant = useAssistant();
   const { messages, isBusy, isWorking, asked, startOver } = assistant;
   const { state, spending } = useBudget();
+  const { transactions } = spending;
   const settings = useAssistantSettings();
   const size = useWindowSize();
   const visible = useVisibleArea();
@@ -126,11 +135,19 @@ export function Assistant({ models }: { models: ModelOption[] }) {
         height,
       };
 
-  const mood: Mood = asked ? "asking" : isWorking ? "working" : isBusy ? "thinking" : isListening ? "listening" : "idle";
+  const voice = useVoice(assistant, transactions.length > 0 ? VOICE_GREETING : VOICE_GREETING_EMPTY);
+  const { talk } = voice;
+  const mood: Mood = asked ? "asking" : isWorking ? "working" : isBusy ? "thinking" : talk || isListening ? "listening" : "idle";
   // While something happens on the page, just a note in the corner
   const isBrief = assistant.isFolded && !isLarge;
 
+  // Placed from the bottom right, so a note grows up from the corner instead of off the page
+  const place = isBrief
+    ? { x: corner.isRight ? -NOTE_MARGIN : panel.width + NOTE_MARGIN - size.width, y: -NOTE_MARGIN }
+    : { x: panel.x + panel.width - size.width, y: panel.y + panel.height - size.height };
+
   const open = () => {
+    voice.end();
     setCorner({ isRight: left + oSize / 2 > size.width / 2, isTop: top + oSize / 2 < size.height / 2 });
     setIsOpen(true);
   };
@@ -139,6 +156,14 @@ export function Assistant({ models }: { models: ModelOption[] }) {
     setIsLarge(false);
     setIsListening(false);
     requestAnimationFrame(() => buttonRef.current?.focus({ preventScroll: true }));
+  };
+
+ /** The chat goes, the O listens from where it waits, and the page is all there is to see. */
+  const startTalking = () => {
+    setIsOpen(false);
+    setIsLarge(false);
+    setIsListening(false);
+    voice.start();
   };
 
   const toggle = useEffectEvent(() => (isOpen ? close() : open()));
@@ -196,7 +221,6 @@ export function Assistant({ models }: { models: ModelOption[] }) {
   };
 
   const hasPlan = hasPlanData(state);
-  const { transactions } = spending;
   const ideas = useMemo(() => {
     const waiting = transactions.some(({ target }) => target === undefined);
     return [
@@ -226,8 +250,8 @@ export function Assistant({ models }: { models: ModelOption[] }) {
             <motion.button
               ref={buttonRef}
               type="button"
-              aria-label={asked ? "Assistant, waiting for your answer" : "Open the assistant"}
-              title="Assistant (A)"
+              aria-label={talk ? "Stop listening" : asked ? "Assistant, waiting for your answer" : "Open the assistant"}
+              title={talk ? "Stop listening" : "Assistant (A)"}
               initial={{ scale: reduceMotion ? 1 : 0, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: reduceMotion ? 1 : 0.6, opacity: 0, transition: { duration: 0.12 } }}
@@ -240,7 +264,11 @@ export function Assistant({ models }: { models: ModelOption[] }) {
                   hasDragged.current = hasMoved;
                 });
               }}
-              onClick={() => !hasDragged.current && open()}
+              onClick={() => {
+                if (hasDragged.current) return;
+                if (talk) voice.end();
+                else open();
+              }}
               data-assistant-home
               className="relative flex touch-none items-center justify-center rounded-full shadow-[0_8px_26px_-8px_rgb(0_0_0/0.5)] outline-none before:absolute before:-inset-2 before:rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               style={{ width: oSize, height: oSize }}
@@ -248,13 +276,24 @@ export function Assistant({ models }: { models: ModelOption[] }) {
               <Eye mood={mood} style={{ fontSize: oSize }} />
               {asked && <span className="absolute right-0 top-0 size-3 rounded-full border-2 border-card bg-negative" />}
             </motion.button>
+            <AnimatePresence>
+              {talk ? (
+                <Talking key="talk" assistant={assistant} talk={talk} isLeftOfO={left + oSize / 2 > size.width / 2} isAboveO={hasNav || top > size.height / 2} onEnd={voice.end} />
+              ) : voice.problem && (
+                <motion.p key="problem" role="alert" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                  className={cn("absolute inset-y-0 my-auto h-fit w-max max-w-[min(17rem,60vw)] rounded-xl border border-border bg-popover px-3 py-2 text-xs shadow-lg", left + oSize / 2 > size.width / 2 ? "right-full mr-3" : "left-full ml-3")}
+                >
+                  {voice.problem}
+                </motion.p>
+              )}
+            </AnimatePresence>
           </div>
         )}
         {isOpen && (
           <div
             key="chat"
-            className={cn("fixed", layer, isPhone ? "inset-x-0 bottom-0" : "left-0 top-0")}
-            style={isPhone ? { bottom: visible?.below ?? 0 } : { transform: `translate(${panel.x}px, ${panel.y}px)` }}
+            className={cn("fixed", layer, isPhone ? "inset-x-0 bottom-0" : "bottom-0 right-0", !isPhone && !draft && "transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none")}
+            style={isPhone ? { bottom: visible?.below ?? 0 } : { transform: `translate(${place.x}px, ${place.y}px)` }}
           >
             <motion.section
               ref={panelRef}
@@ -277,12 +316,12 @@ export function Assistant({ models }: { models: ModelOption[] }) {
                   ? isBrief
                     ? { maxHeight: visible ? visible.height - 8 : "44dvh", transformOrigin: phoneOrigin }
                     : { transformOrigin: phoneOrigin, height: visible ? Math.min(visible.height - 8, 520) : isLarge ? "92dvh" : "52dvh" }
-                  : { width: panel.width, ...(isBrief ? { maxHeight: Math.min(340, panel.height) } : { height: panel.height }), transformOrigin: `${corner.isTop ? "top" : "bottom"} ${corner.isRight ? "right" : "left"}` }
+                  : { width: panel.width, ...(isBrief ? { maxHeight: Math.min(340, panel.height) } : { height: panel.height }), transformOrigin: `${corner.isTop && !isBrief ? "top" : "bottom"} ${corner.isRight ? "right" : "left"}` }
               }
             >
               <header
-                onPointerDown={isPhone || isLarge ? undefined : (event) => move(event)}
-                className={cn("flex shrink-0 select-none items-center gap-2.5 py-2 pl-3.5 pr-2", !isPhone && !isLarge && "cursor-grab touch-none active:cursor-grabbing")}
+                onPointerDown={isPhone || isLarge || isBrief ? undefined : (event) => move(event)}
+                className={cn("flex shrink-0 select-none items-center gap-2.5 py-2 pl-3.5 pr-2", !isPhone && !isLarge && !isBrief && "cursor-grab touch-none active:cursor-grabbing")}
               >
                 <span data-assistant-home className="shrink-0"><Eye mood={mood} style={{ fontSize: 34 }} /></span>
                 <h2 className="delight-serif-display min-w-0 flex-1 truncate text-base font-semibold tracking-tight">
@@ -299,7 +338,7 @@ export function Assistant({ models }: { models: ModelOption[] }) {
                 <IconButton label="Close" onClick={close}>{isPhone ? <ChevronDown /> : <Minus />}</IconButton>
               </header>
               <Conversation assistant={assistant} ideas={ideas} isBrief={isBrief} />
-              <Composer assistant={assistant} models={models} isFocused={!isPhone} isBrief={isBrief} onListening={setIsListening} />
+              <Composer assistant={assistant} models={models} isFocused={!isPhone} isBrief={isBrief} onListening={setIsListening} canHear={canHear} onTalk={canTalk ? startTalking : undefined} />
               {!isPhone && !isLarge && !isBrief && (
                 <div
                   aria-hidden="true"

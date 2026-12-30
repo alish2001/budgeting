@@ -21,13 +21,13 @@ export const MOST_STEPS = 40;
 /** Tools and prompt, which every request carries. */
 const FIXED_BYTES = 24_000;
 
-const REFUSALS: Record<Refusal, string> = {
+export const REFUSALS: Record<Refusal, string> = {
   off: "The assistant isn’t switched on for your account.",
   person: "You’ve used this month’s share of the assistant. It’s back on the 1st.",
   everyone: "The assistant has reached its limit for this month. It’s back on the 1st.",
 };
 
-const refuse = (error: string, status: number) => Response.json({ error }, { status });
+export const refuse = (error: string, status: number) => Response.json({ error }, { status });
 
 /**
  * What providers attach for themselves (their own ids, hidden thinking) only holds while a
