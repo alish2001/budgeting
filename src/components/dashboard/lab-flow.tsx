@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
@@ -33,6 +33,7 @@ import {
   type SimulationInput,
 } from "@/lib/lab";
 import { getTint, type Description } from "@/lib/lab-colors";
+import { useStage, type LabRequest } from "@/lib/assistant/stage";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { useVisibleArea } from "@/lib/use-visible-area";
 import { cn, formatPercent, formatWholeMoney } from "@/lib/utils";
@@ -164,7 +165,11 @@ export interface LabFlowProps {
   onClosed: () => void;
   /** Once the page behind can take focus again. */
   onReturnFocus: () => void;
+  /** The assistant answers the questions, up to this result. A tap on anything takes over. */
+  playedFor?: Pick<LabRequest, "scenario" | "keep" | "onShown">;
 }
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The first time through a decision: one big question at a time. */
 export function LabFlow({
@@ -179,9 +184,14 @@ export function LabFlow({
   onSave,
   onClosed,
   onReturnFocus,
+  playedFor,
 }: LabFlowProps) {
   const reduceMotion = useReducedMotion();
-  const visible = useVisibleArea();
+  const uncovered = useVisibleArea();
+  const covered = useStage("covered");
+  const [isPlaying, setIsPlaying] = useState(playedFor !== undefined);
+  // On a phone the chat takes the bottom of the screen, much like a keyboard does
+  const visible = uncovered ?? (playedFor && covered > 0 ? { top: 0, height: window.innerHeight - covered } : null);
   // Naming a home or a car changes the questions that follow
   const [{ template, initial }, setStart] = useState({ template: asked, initial: blank });
   const [draft, setDraft] = useState(initial);
@@ -238,14 +248,80 @@ export function LabFlow({
     }
   };
 
+  /** The same steps a person takes, at a pace you can follow. */
+  const play = useEffectEvent(async (isCancelled: () => boolean) => {
+    if (!playedFor) return;
+    const { scenario, keep, onShown } = playedFor;
+    const pause = reduceMotion ? 120 : 1;
+    const { label } = scenario;
+    let current: Scenario = initial;
+    const update = (next: Scenario) => {
+      current = next;
+      setDraft(next);
+    };
+    const show = (next: Step) => {
+      setDirection(1);
+      setStep(next);
+    };
+    await wait(500);
+    const order = getSteps(asked, template, scenario);
+    for (const at of order) {
+      if (isCancelled()) return;
+      show(at);
+      if (at === "name") {
+        for (let end = 1; end <= label.length && !isCancelled(); end += 1) {
+          update({ ...current, label: label.slice(0, end) });
+          await wait(Math.min(45, 600 / label.length) * pause);
+        }
+        await wait(260);
+      } else if (at === "amount") {
+        const digits = String(Math.round(getAmount(scenario)));
+        for (let end = 1; end <= digits.length && !isCancelled(); end += 1) {
+          const typed = Number(digits.slice(0, end));
+          update(current.kind === "cash" ? { ...current, label, amount: typed * Math.sign(scenario.kind === "cash" ? scenario.amount : 1) } : { ...current, label, price: typed });
+          await wait(90 * pause);
+        }
+        await wait(480);
+      } else if (at === "pay") {
+        await wait(900);
+      } else if (at !== "result") {
+        // The usual figures first, so the change to what was asked for can be seen
+        await wait(320);
+        update({ ...scenario, tint: current.tint });
+        await wait(620);
+      }
+    }
+    if (isCancelled()) return;
+    update({ ...scenario, tint: current.tint });
+    await wait(420);
+    setIsPlaying(false);
+    onShown();
+    if (keep) save();
+  });
+  useEffect(() => {
+    if (!isPlaying) return;
+    let isCancelled = false;
+    void play(() => isCancelled);
+    return () => {
+      isCancelled = true;
+    };
+  }, [isPlaying]);
+  const takeOver = () => {
+    if (!isPlaying) return;
+    setIsPlaying(false);
+    playedFor?.onShown();
+  };
+
   // Focus goes to the screen's own field, or else its question. Fields take it as they
   // mount, but not when you're back before the last one has finished leaving.
   useEffect(() => {
+    // The person may be writing to the assistant
+    if (playedFor) return;
     const target = step === "name" || step === "amount" ? "input" : "[data-question]";
     contentRef.current
       ?.querySelector<HTMLElement>(`[data-step="${step}"] ${target}`)
       ?.focus({ preventScroll: true });
-  }, [step]);
+  }, [step, playedFor]);
 
   const purchase = draft.kind === "cash" ? null : draft;
   const tint = getTint(initial.tint ?? 0, describeForTint(draft, initial), takenTints);
@@ -266,15 +342,25 @@ export function LabFlow({
   }, [assumptions, draft, months, thisMonth]);
 
   return (
-    <DialogPrimitive.Root open onOpenChange={(open) => !open && !isLeaving && setLeavingTo(origin)}>
+    <DialogPrimitive.Root
+      open
+      modal={!playedFor}
+      onOpenChange={(open) => {
+        if (open || isLeaving) return;
+        takeOver();
+        setLeavingTo(origin);
+      }}
+    >
       <DialogPrimitive.Portal>
         <DialogPrimitive.Content
           asChild
           aria-describedby={undefined}
+          onOpenAutoFocus={(event) => playedFor && event.preventDefault()}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            onReturnFocus();
+            if (!playedFor) onReturnFocus();
           }}
+          onPointerDownCapture={takeOver}
           onInteractOutside={(event) => event.preventDefault()}
           onKeyDown={(event) => {
             const isButton = (event.target as HTMLElement).closest("button, select, [role=slider]");
@@ -401,6 +487,7 @@ export function LabFlow({
                           value={draft.label}
                           placeholder="Anything"
                           color={color}
+                          isTypedFor={isPlaying}
                           onChange={(label) => setDraft({ ...draft, label })}
                         />
                       </div>
@@ -416,6 +503,7 @@ export function LabFlow({
                         color={color}
                         income={income}
                         leftNow={leftNow}
+                        isTypedFor={isPlaying}
                         onChange={setDraft}
                       />
                     )}
@@ -546,6 +634,7 @@ function AmountStep({
   color,
   income,
   leftNow,
+  isTypedFor,
   onChange,
 }: {
   template: ScenarioTemplate;
@@ -553,6 +642,7 @@ function AmountStep({
   color: string;
   income: number;
   leftNow: number;
+  isTypedFor: boolean;
   onChange: (draft: Scenario) => void;
 }) {
   const isMore = template === "pay" && draft.label === "Raise";
@@ -582,6 +672,9 @@ function AmountStep({
         />
       )}
       <BigAmount
+        // Taking over starts from what was typed so far
+        key={isTypedFor ? "watched" : "typed"}
+        isTypedFor={isTypedFor}
         label="Amount"
         value={draft.kind === "cash" ? Math.abs(draft.amount) : draft.price}
         color={color}

@@ -34,13 +34,17 @@ export function BigAmount({
   value,
   color,
   onChange,
+  isTypedFor = false,
 }: {
   label: string;
   value: number;
   color: string;
   onChange: (value: number) => void;
+  /** Someone else is typing: show the value, and leave the keyboard shut. */
+  isTypedFor?: boolean;
 }) {
-  const [text, setText] = useState(() => (value > 0 ? String(value) : ""));
+  const [typed, setText] = useState(() => (value > 0 ? String(value) : ""));
+  const text = isTypedFor ? (value > 0 ? String(value) : "") : typed;
   // A suggested amount is replaced by the first digit typed, not added to.
   const [isSuggested, setIsSuggested] = useState(value > 0);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -131,17 +135,19 @@ export function BigText({
   placeholder,
   color,
   onChange,
+  isTypedFor = false,
 }: {
   label: string;
   value: string;
   placeholder: string;
   color: string;
   onChange: (value: string) => void;
+  isTypedFor?: boolean;
 }) {
   const length = Math.max(6, (value || placeholder).length);
   return (
     <input
-      autoFocus
+      autoFocus={!isTypedFor}
       aria-label={label}
       value={value}
       placeholder={placeholder}

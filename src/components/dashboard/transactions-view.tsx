@@ -519,7 +519,7 @@ function TransactionList({ transactions, onSort }: { transactions: Transaction[]
   return (
     <ul className="mt-2 border-t border-dashed border-border pt-2">
       {shown.map((transaction) => (
-        <li key={transaction.id}>
+        <li key={transaction.id} data-transaction={transaction.id}>
           <button
             type="button"
             aria-expanded={openId === transaction.id}

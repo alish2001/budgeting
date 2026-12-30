@@ -214,6 +214,8 @@ export interface ToolResult {
 export interface MessageDetails {
   /** What was on the site when it was sent. */
   screen?: string;
+  /** The step that Undo takes back. Stays in the browser. */
+  run?: string;
 }
 
 export type AssistantMessage = UIMessage<MessageDetails, never, {

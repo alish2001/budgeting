@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, ClipboardPaste, Copy, CopyCheck, FileUp, Landmark, Minus, Plus, X } from "lucide-react";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { FIELD_CLASS } from "@/components/dashboard/form-fields";
@@ -28,6 +28,7 @@ import { LENS_PROMPT } from "@/lib/lens-prompt";
 import { createSampleLens } from "@/lib/lens-sample";
 import { hasTags } from "@/lib/spending-tags";
 import { describeWithFile } from "@/lib/tagged-file";
+import { useStage, type ExploreRequest } from "@/lib/assistant/stage";
 import { useBudget } from "@/lib/budget-context";
 import { usePurchases } from "@/lib/purchases";
 import { useElementWidth } from "@/lib/use-element-width";
@@ -305,6 +306,22 @@ const LOOKS: { value: Look; label: string }[] = [
   { value: "categories", label: "Categories" },
 ];
 
+/** As far along a kind as there is something to see. */
+function findKind(tree: LensNode, kind: string[]): LensNode {
+  let node = tree;
+  for (const name of kind) {
+    const wanted = name.toLowerCase();
+    let next: LensNode | undefined;
+    // Nearest first, so "Coffee" is found inside Food too
+    for (let level = node.children; level.length > 0 && !next; level = level.flatMap(({ children }) => children)) {
+      next = level.find(({ label }) => label.toLowerCase() === wanted);
+    }
+    if (!next || next.children.length === 0) break;
+    node = next;
+  }
+  return node === tree ? tree : getLensFocus(node);
+}
+
 function LensExplorer({ lens }: { lens: Lens }) {
   const [look, setLook] = useState<Look>("bubbles");
   const [angle, setAngle] = useState("");
@@ -354,6 +371,22 @@ function LensExplorer({ lens }: { lens: Lens }) {
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, [show]);
+
+  // The assistant shows something here
+  const request = useStage("explore");
+  const follow = useEffectEvent(({ kind, look: wanted }: ExploreRequest) => {
+    if (wanted) setLook(wanted);
+    setAngle("");
+    goTo(findKind(buildLensTree(lens, null), kind));
+  });
+  useEffect(() => {
+    if (!request) return;
+    // A step at a time, so it's clear where it is going
+    const timers = Array.from({ length: Math.max(1, request.kind.length) }, (_, index) =>
+      window.setTimeout(() => follow({ ...request, kind: request.kind.slice(0, index + 1) }), 120 + index * 650));
+    timers.push(window.setTimeout(request.onShown, 500 + timers.length * 650));
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [request]);
 
   const open = (node: LensNode) => {
     if (node.children.length > 0) goTo(getLensFocus(node));

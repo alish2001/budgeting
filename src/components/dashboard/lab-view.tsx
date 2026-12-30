@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { getTotalOwned } from "@/lib/assets";
+import { endLab, useStage } from "@/lib/assistant/stage";
 import { useBudget } from "@/lib/budget-context";
 import { createId, getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
 import { getDebts } from "@/lib/debt";
@@ -37,7 +38,7 @@ const TEMPLATES: { id: ScenarioTemplate; title: string; Icon: typeof Car }[] = [
 
 const NO_SCENARIOS: Scenario[] = [];
 
-type PendingFlow = Pick<LabFlowProps, "template" | "origin" | "takenTints" | "initial">;
+type PendingFlow = Pick<LabFlowProps, "template" | "origin" | "takenTints" | "initial" | "playedFor">;
 
 /** Scrolls so a new row can be seen, with as much of the result above it as fits. */
 function bringIntoView(id: string): Box | null {
@@ -74,6 +75,26 @@ export function LabView({
       isCurrent = false;
     };
   }, []);
+
+  // The assistant plays a decision through
+  const request = useStage("lab");
+  const [playedId, setPlayedId] = useState<number | null>(null);
+  const isReady = Flow !== null;
+  if (request && isReady && request.id !== playedId) {
+    setPlayedId(request.id);
+    const { template, scenario } = request;
+    const { innerWidth, innerHeight } = window;
+    const middle = { top: innerHeight * 0.45, bottom: innerHeight * 0.55, left: innerWidth * 0.4, right: innerWidth * 0.6 };
+    const { id, startMonth, tint } = scenario;
+    const blank = createBlankScenario(template, { id, startMonth, income: getTotalIncome(state), rent: 0 });
+    setFlow({
+      template,
+      origin: middle,
+      takenTints: (state.scenarios ?? []).map(tintOf),
+      initial: { ...blank, tint, ...(blank.kind === "cash" && scenario.kind === "cash" && { label: "" }) },
+      playedFor: request,
+    });
+  }
 
   const saved = state.scenarios ?? NO_SCENARIOS;
   const thisMonth = toMonthKey(new Date());
@@ -114,6 +135,7 @@ export function LabView({
 
   const flowDialog = flow && Flow && (
     <Flow
+      key={flow.initial.id}
       {...flow}
       assumptions={assumptions}
       income={income}
@@ -123,7 +145,10 @@ export function LabView({
         flushSync(() => saveScenario(scenario));
         return bringIntoView(scenario.id);
       }}
-      onClosed={() => setFlow(null)}
+      onClosed={() => {
+        setFlow(null);
+        if (flow.playedFor) endLab();
+      }}
       onReturnFocus={() => focusRow(flow.initial.id)}
     />
   );

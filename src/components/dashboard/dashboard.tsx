@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { readStoredPlanHasData, useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
 import { isSamplePlan } from "@/lib/sample-plan";
-import { signOut } from "@/lib/account";
+import { signOut, useOwner } from "@/lib/account";
 import { hasSeenTour, markTourSeen } from "@/lib/tour-storage";
 import type { LogoPlace } from "@/components/dashboard/ring-menu";
 import { loadLater } from "@/lib/load-later";
@@ -47,6 +47,10 @@ const DashboardOverlays = loadLater(() =>
   import("@/components/dashboard/dashboard-overlays").then((module) => module.DashboardOverlays),
 );
 
+const AssistantGate = loadLater(() =>
+  import("@/components/assistant/assistant-gate").then((module) => module.AssistantGate),
+);
+
 function isTyping(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
@@ -59,6 +63,7 @@ export function Dashboard() {
   const { resolvedTheme, setTheme } = useTheme();
   const view = useDashboardView();
   const period = usePeriod();
+  const owner = useOwner();
   const [dialog, setDialog] = useState<DashboardDialog | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [menuOrigin, setMenuOrigin] = useState<LogoPlace | null>(null);
@@ -164,13 +169,14 @@ export function Dashboard() {
       else if (key === "t") setDialog("targets");
       else if (key === "m") setPeriod(period === "year" ? "month" : "year");
       else if (key === "d") setTheme(resolvedTheme === "dark" ? "light" : "dark");
+      else if (key === "a" && owner) window.dispatchEvent(new Event("oversight:assistant"));
       else if (key === "?") setDialog("shortcuts");
       else return;
       event.preventDefault();
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [undo, redo, hasData, period, resolvedTheme, setTheme, openAdd]);
+  }, [undo, redo, hasData, period, resolvedTheme, setTheme, openAdd, owner]);
 
   return (
     <DetailDialogsProvider value={detailDialogs}>
@@ -251,6 +257,7 @@ export function Dashboard() {
         onStartTour={startTour}
         onEndTour={endTour}
       />
+      {HAS_BACKEND && owner && <AssistantGate key={owner.id} />}
       {HAS_BACKEND && <LunchMoneyNotice onOpen={detailDialogs.openLunchMoney} />}
       <Toaster onDownloadBackup={downloadBackup} />
     </div>
