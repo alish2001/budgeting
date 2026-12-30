@@ -16,6 +16,7 @@ import {
 import { getDebts } from "@/lib/debt";
 import { CATEGORY_SEPARATOR, createResolver, merchantKey, NOT_SPENDING, type Place, type SpendingLog, type Transaction } from "@/lib/spending";
 import { describeGrant } from "@/lib/stock";
+import type { BookQuery, FoundMoves, MoveLine } from "@/lib/assistant/books";
 import { findUntidyMoves } from "@/lib/assistant/moves";
 import { getDebtPayments, getOwnAccounts } from "@/lib/transfers";
 import type { ToolInput } from "@/lib/assistant/tools";
@@ -61,6 +62,11 @@ function describeScenario(scenario: Scenario): string {
 
 /** Everything on the site, as the person has it now. */
 export function describeScreen(plan: BudgetPlan, log: SpendingLog, refs: Refs, page: string, today: string): string {
+  return `${describePlan(plan, refs, page, today)}\n${describePurchases(summarizeLog(plan, log))}`;
+}
+
+/** The same without the purchases, which can be far too many to have here. */
+export function describePlan(plan: BudgetPlan, refs: Refs, page: string, today: string): string {
   const lines = [`Page: ${page}. Today: ${today}. Plan ${quote(plan.name ?? "Untitled")}. Amounts a month, in dollars.`, "Income"];
   const income = getSortedIncomeItems(plan);
   for (const item of income) {
@@ -101,16 +107,37 @@ export function describeScreen(plan: BudgetPlan, log: SpendingLog, refs: Refs, p
     lines.push(`  ${refs.of("s", scenario.id)} ${quote(scenario.label)} ${describeScenario(scenario)}, ${scenario.startMonth}${scenario.isOff ? ", off" : ""}`);
   }
 
-  const { transactions } = log;
-  if (transactions.length === 0) return [...lines, "Purchases: none yet"].join("\n");
-  const resolve = createResolver(plan, log);
-  const waiting = transactions.filter(({ target }) => resolve(target) === null).length;
-  const dates = transactions.map(({ date }) => date).sort();
-  lines.push(`Purchases: ${transactions.length} from ${dates[0]} to ${dates.at(-1)}, ${waiting} not sorted into the plan`);
-  const shops = new Set(transactions.filter(({ target }) => resolve(target) !== NOT_SPENDING).map(({ label }) => merchantKey(label)));
-  const described = [...shops].filter((key) => log.tags?.shops[key]).length;
-  lines.push(`Shops: ${shops.size}, ${described} described${described > 0 ? `. Kinds in use: ${listKinds(log).slice(0, 40).join(", ")}` : ""}`);
   return lines.join("\n");
+}
+
+/** What the assistant knows about purchases before it asks. */
+export interface PurchaseSummary {
+  count: number;
+  first: string;
+  last: string;
+  waiting: number;
+  shops: number;
+  described: number;
+  /** In use, the most common first. */
+  kinds: string[];
+}
+
+export function summarizeLog(plan: BudgetPlan, log: SpendingLog): PurchaseSummary {
+  const { transactions } = log;
+  const resolve = createResolver(plan, log);
+  const dates = transactions.map(({ date }) => date).sort();
+  const shops = new Set(transactions.filter(({ target }) => resolve(target) !== NOT_SPENDING).map(({ label }) => merchantKey(label)));
+  return {
+    count: transactions.length, first: dates[0] ?? "", last: dates.at(-1) ?? "",
+    waiting: transactions.filter(({ target }) => resolve(target) === null).length,
+    shops: shops.size, described: [...shops].filter((key) => log.tags?.shops[key]).length, kinds: listKinds(log),
+  };
+}
+
+export function describePurchases({ count, first, last, waiting, shops, described, kinds }: PurchaseSummary): string {
+  if (count === 0) return "Purchases: none yet";
+  return `Purchases: ${count} from ${first} to ${last}, ${waiting} not sorted into the plan
+Shops: ${shops}, ${described} described${described > 0 ? `. Kinds in use: ${kinds.slice(0, 40).join(", ")}` : ""}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -137,7 +164,7 @@ export function getShopKeys(log: SpendingLog): Map<string, Set<string>> {
 
 export function describePlace(plan: BudgetPlan, place: Place | null | typeof NOT_SPENDING): string {
   if (place === NOT_SPENDING) return "Not spending";
-  if (!place) return "Waiting to be sorted";
+  if (!place) return WAITING;
   const path = getCategoryPath(plan, place.categoryId ?? "").map(({ name }) => name);
   const item = plan.budgetItems.find(({ id }) => id === place.itemId)?.label;
   return [...path, ...(item ? [item] : [])].join(" › ") || "No category";
@@ -162,6 +189,8 @@ export interface Row {
   perMonth: number;
   /** A month, for places in the plan. */
   planned?: number;
+  /** A purchase, or a shop by its name in lower case. */
+  id?: string;
   /** What the model calls it. */
   ref?: string;
   detail?: string;
@@ -194,6 +223,26 @@ const NEED_WORDS: [RegExp, string][] = [
   [/^savings?$/i, "Saving"],
 ];
 
+/** Everything a question can ask of a place in the plan. */
+export function readPlace(plan: BudgetPlan, place: Place) {
+  const names = getCategoryPath(plan, place.categoryId ?? "").map(({ name }) => name);
+  const name = describePlace(plan, place);
+  const path = name.split(CATEGORY_SEPARATOR);
+  const kind = NEED_WORDS.some(([words]) => words.test(path[0])) ? path.slice(1) : path;
+  return {
+    name,
+    top: names[0] ?? "No category",
+    /** What bought there is, going by where it's planned. */
+    kind: kind.length > 0 ? kind : undefined,
+    need: isSavingsCategory(plan, place.categoryId) ? "Saving"
+      : NEED_WORDS.find(([words]) => names.some((category) => words.test(category.trim())))?.[1],
+  };
+}
+
+export const NOT_DESCRIBED = "Not described";
+export const NOT_KNOWN = "Not known";
+export const WAITING = "Waiting to be sorted";
+
 /** Everything a question can ask of one purchase. */
 function createReader(plan: BudgetPlan, log: SpendingLog) {
   const resolve = createResolver(plan, log);
@@ -204,50 +253,74 @@ function createReader(plan: BudgetPlan, log: SpendingLog) {
     return payment ? { ...line, amount: payment.amount } : line;
   };
   const placeOf = (transaction: Transaction) => payments.get(transaction.id) ?? resolve(transaction.target);
-  const kindOf = (transaction: Transaction): string[] => {
-    const described = log.tags?.own[transaction.id]?.path ?? log.tags?.shops[merchantKey(transaction.label)]?.path;
-    if (described) return described;
+  const readPlaceOf = (transaction: Transaction) => {
     const place = placeOf(transaction);
-    const planned = place && place !== NOT_SPENDING ? describePlace(plan, place).split(CATEGORY_SEPARATOR) : [];
-    const path = NEED_WORDS.some(([words]) => words.test(planned[0] ?? "")) ? planned.slice(1) : planned;
-    if (path.length > 0) return path;
-    return transaction.category?.split(CATEGORY_SEPARATOR) ?? ["Not described"];
+    return place && place !== NOT_SPENDING ? readPlace(plan, place) : null;
   };
-  const needOf = (transaction: Transaction): string => {
-    const said = log.tags?.own[transaction.id]?.tags?.need ?? log.tags?.shops[merchantKey(transaction.label)]?.tags.need;
-    if (said) return said;
-    const place = placeOf(transaction);
-    if (!place || place === NOT_SPENDING) return "Not known";
-    if (isSavingsCategory(plan, place.categoryId)) return "Saving";
-    const names = getCategoryPath(plan, place.categoryId ?? "").map(({ name }) => name.trim());
-    return NEED_WORDS.find(([words]) => names.some((name) => words.test(name)))?.[1] ?? "Not known";
-  };
+  const kindOf = (transaction: Transaction): string[] =>
+    log.tags?.own[transaction.id]?.path ?? log.tags?.shops[merchantKey(transaction.label)]?.path ?? readPlaceOf(transaction)?.kind
+      ?? transaction.category?.split(CATEGORY_SEPARATOR) ?? [NOT_DESCRIBED];
+  const needOf = (transaction: Transaction): string =>
+    log.tags?.own[transaction.id]?.tags?.need ?? log.tags?.shops[merchantKey(transaction.label)]?.tags.need ?? readPlaceOf(transaction)?.need ?? NOT_KNOWN;
+  const topOf = (transaction: Transaction): string => readPlaceOf(transaction)?.top ?? WAITING;
   const isDescribed = (transaction: Transaction) =>
     Boolean(log.tags?.own[transaction.id]?.path ?? log.tags?.shops[merchantKey(transaction.label)]);
-  return { asCounted, placeOf, kindOf, needOf, isDescribed };
+  return { asCounted, placeOf, kindOf, needOf, topOf, isDescribed };
 }
 
 const toPlain = (text: string) => text.toLowerCase().replace(/['’]/g, "");
 /** "coffees" finds "coffee". */
 const toStem = (word: string) => (word.length > 3 ? word.replace(/(?:es|s)$/, "") : word);
 
+/** Every one of these has to be in what's known about a purchase. */
+export const toWords = (text = "") => toPlain(text).split(/\s+/).filter(Boolean).map(toStem);
+
+export const usualShow = (group: Answer["group"]) => (group === "none" ? 20 : 40);
+
+/** A place by reference or name, as an id. Any other word is searched for. */
+export function toBookQuery(plan: BudgetPlan, { in: said, ...query }: Query, refs: Refs): BookQuery {
+  if (!said) return query;
+  const named = plan.categories.findLast(({ name }) => name.toLowerCase() === said.trim().toLowerCase());
+  const found = refs.find(said) ?? (named && { kind: "c" as const, id: named.id });
+  if (found?.kind === "i") return { ...query, in: { item: found.id } };
+  if (found?.kind === "c") return { ...query, in: { category: found.id } };
+  return { ...query, text: `${query.text ?? ""} ${said}` };
+}
+
+/** Gives every row a name the model can use. */
+export const withRefs = (answer: Answer, refs: Refs): Answer => ({
+  ...answer,
+  rows: answer.rows.map((row) => (row.id ? { ...row, ref: refs.of(answer.group === "none" ? "t" : "h", row.id) } : row)),
+});
+
+/** Averages go over the whole time that was looked at, not only when something was bought. */
+export function getSpan({ from, to }: Pick<BookQuery, "from" | "to">, first: string, last: string, today: string) {
+  const start = from && from > first ? from : first;
+  const latest = last > today ? last : today;
+  const end = to && to < latest ? to : latest;
+  return { from: start, to: end, months: Math.max(1, ((Date.parse(end) - Date.parse(start)) / 86_400_000 + 1) / DAYS_A_MONTH) };
+}
+
+export const TOO_SHORT = "There aren’t three full months of purchases yet, so nobody can say what’s usual. Show a breakdown instead.";
+/** A question where shops without a kind could be missing. */
+export const minds = ({ group, need }: BookQuery, words: string[]) =>
+  words.length > 0 || need !== undefined || group === "need" || group === "kind" || group === "detail";
+
 export function answerQuery(
   plan: BudgetPlan, log: SpendingLog, query: Query, refs: Refs, today: string,
 ): Answer | { problem: string } {
-  const { group = "none", show = group === "none" ? 20 : 40 } = query;
-  const { asCounted, placeOf, kindOf, needOf, isDescribed } = createReader(plan, log);
-  let text = query.text ?? "";
-  let inside: ((place: Place) => boolean) | null = null;
-  if (query.in) {
-    const named = plan.categories.findLast(({ name }) => name.toLowerCase() === query.in!.trim().toLowerCase());
-    const found = refs.find(query.in) ?? (named && { kind: "c" as const, id: named.id });
-    if (found?.kind === "i") inside = (place) => place.itemId === found.id;
-    else if (found?.kind === "c") {
-      const ids = new Set(getSubtreeCategoryIds(plan.categories, found.id));
-      inside = (place) => place.categoryId !== null && ids.has(place.categoryId);
-    } else text = `${text} ${query.in}`;
-  }
-  const words = toPlain(text).split(/\s+/).filter(Boolean).map(toStem);
+  const answer = findAnswer(plan, log, toBookQuery(plan, query, refs), today);
+  return "problem" in answer ? answer : withRefs(answer, refs);
+}
+
+/** From a list in memory. `src/backend/purchases/look.ts` says the same in SQL: change them together. */
+export function findAnswer(plan: BudgetPlan, log: SpendingLog, query: BookQuery, today: string): Answer | { problem: string } {
+  const { group = "none", show = usualShow(group), skip = 0 } = query;
+  const { asCounted, placeOf, kindOf, needOf, topOf, isDescribed } = createReader(plan, log);
+  const words = toWords(query.text);
+  const categories = query.in && "category" in query.in ? new Set(getSubtreeCategoryIds(plan.categories, query.in.category)) : null;
+  const item = query.in && "item" in query.in ? query.in.item : null;
+  const inside = query.in && ((place: Place) => (categories ? place.categoryId !== null && categories.has(place.categoryId) : place.itemId === item));
 
   const purchases: Transaction[] = [];
   /** Shops nobody has said anything about yet, which a question about kinds can miss. */
@@ -275,36 +348,29 @@ export function answerQuery(
     else purchases.push(transaction);
   }
 
-  // Averages go over the whole time that was looked at, not only when something was bought
   const dates = log.transactions.map(({ date }) => date).sort();
   const first = dates[0] ?? today;
-  const latest = dates.at(-1) ?? today;
-  const from = query.from && query.from > first ? query.from : first;
-  const end = latest > today ? latest : today;
-  const to = query.to && query.to < end ? query.to : end;
-  const months = Math.max(1, ((Date.parse(to) - Date.parse(from)) / 86_400_000 + 1) / DAYS_A_MONTH);
+  const { from, to, months } = getSpan(query, first, dates.at(-1) ?? today, today);
   const total = purchases.reduce((sum, { amount }) => sum + amount, 0);
   const answer: Answer = {
     group, count: purchases.length, total: round(total), perMonth: round(total / months), months: Math.round(months * 10) / 10,
     from, to, rows: [], notShown: 0, leftOut,
     ...(query.present && { title: query.present.title }),
   };
-  if (unclear.size > 0 && (words.length > 0 || query.need || group === "need" || group === "kind" || group === "detail")) {
-    answer.undescribed = unclear.size;
-  }
+  if (unclear.size > 0 && minds(query, words)) answer.undescribed = unclear.size;
   if (query.present?.as === "usual month") {
     const usual = getUsualMonth(purchases, first, today);
-    if (!usual) return { problem: "There aren’t three full months of purchases yet, so nobody can say what’s usual. Show a breakdown instead." };
+    if (!usual) return { problem: TOO_SHORT };
     answer.usual = usual;
   }
 
   if (group === "none") {
     const rows = [...purchases].sort((a, b) => b.amount - a.amount || b.date.localeCompare(a.date));
-    answer.rows = rows.slice(0, show).map((transaction) => ({
-      ref: refs.of("t", transaction.id), name: nameShop(log, transaction), total: round(transaction.amount), count: 1, perMonth: 0,
+    answer.rows = rows.slice(skip, skip + show).map((transaction) => ({
+      id: transaction.id, name: nameShop(log, transaction), total: round(transaction.amount), count: 1, perMonth: 0,
       detail: [transaction.date, describePlace(plan, placeOf(transaction)), transaction.note?.slice(0, 60)].filter(Boolean).join(", "),
     }));
-    answer.notShown = Math.max(0, rows.length - show);
+    answer.notShown = Math.max(0, rows.length - skip - show);
     return answer;
   }
 
@@ -313,11 +379,7 @@ export function answerQuery(
       case "month": return transaction.date.slice(0, 7);
       case "shop": return nameShop(log, transaction);
       case "place": return describePlace(plan, placeOf(transaction));
-      case "category": {
-        const place = placeOf(transaction);
-        const top = place && place !== NOT_SPENDING ? getCategoryPath(plan, place.categoryId ?? "")[0]?.name ?? "No category" : null;
-        return top ?? "Waiting to be sorted";
-      }
+      case "category": return topOf(transaction);
       case "need": return needOf(transaction);
       case "detail": return kindOf(transaction).slice(0, 2).join(CATEGORY_SEPARATOR);
       default: return kindOf(transaction)[0];
@@ -339,7 +401,7 @@ export function answerQuery(
     if (group === "shop") {
       const [one] = list;
       const isKnown = isDescribed(one);
-      row.ref = refs.of("h", name.toLowerCase());
+      row.id = name.toLowerCase();
       row.detail = [
         placeOf(one) === null ? "waiting" : `in ${describePlace(plan, placeOf(one))}`,
         isKnown ? `kind ${kindOf(one).join(CATEGORY_SEPARATOR)}` : one.category && `imported as ${one.category}`,
@@ -350,13 +412,14 @@ export function answerQuery(
   });
   if (group === "month") rows.sort((a, b) => a.name.localeCompare(b.name));
   else rows.sort((a, b) => b.total - a.total);
-  answer.rows = group === "month" ? rows.slice(-show) : rows.slice(0, show);
-  answer.notShown = Math.max(0, rows.length - show);
+  // The latest months, in order
+  answer.rows = group === "month" ? rows.slice(Math.max(0, rows.length - skip - show), rows.length - skip) : rows.slice(skip, skip + show);
+  answer.notShown = Math.max(0, rows.length - skip - show);
   return answer;
 }
 
 /** Planned a month, by the names that a question groups by. */
-function getPlanned(plan: BudgetPlan, group: "category" | "place"): Map<string, number> {
+export function getPlanned(plan: BudgetPlan, group: "category" | "place"): Map<string, number> {
   const planned = new Map<string, number>();
   const add = (name: string, amount: number) => planned.set(name, (planned.get(name) ?? 0) + amount);
   for (const item of plan.budgetItems) {
@@ -394,21 +457,35 @@ export function toBriefAnswer({ rows, usual, title, undescribed, leftOut, notSho
 
 const MOST_MOVES = 40;
 
-/** Moves between own accounts, as short lines. The certain ones only as examples: they're linked all at once. */
-export function describeMoves(plan: BudgetPlan, log: SpendingLog, refs: Refs): Record<string, unknown> {
+/** Moves between own accounts, in short. The certain ones only as examples: they're linked all at once. */
+export function findMoves(plan: BudgetPlan, log: SpendingLog): FoundMoves {
   const { sure, unsure, unmarked, alone, linked } = findUntidyMoves(plan, log);
   const names = new Map([...Object.entries(log.accounts ?? {}), ...getOwnAccounts(plan).map(({ id, name }): [string, string] => [id, name])]);
-  const line = (transaction: Transaction) =>
-    [refs.of("t", transaction.id), transaction.date, transaction.amount < 0 ? `${round(-transaction.amount)} in` : `${round(transaction.amount)} out`,
-      transaction.label.trim().slice(0, 50), transaction.account && names.get(transaction.account)].filter(Boolean).join(" | ");
-  // Every month's card payment looks the same: one line for each shop is enough to mark them all
+  const toLine = ({ id, date, label, amount, account }: Transaction): MoveLine => {
+    const name = account && names.get(account);
+    return { id, date, label, amount, ...(name && { account: name }) };
+  };
   const byShop = Map.groupBy(unmarked, ({ label }) => merchantKey(label));
   return {
+    linked, alone,
+    sure: { count: sure.length, examples: sure.slice(0, 5).map(([one, other]) => [toLine(one), toLine(other)]) },
+    unsure: unsure.slice(0, MOST_MOVES).map(({ transaction, others }) => ({ line: toLine(transaction), others: others.map(toLine) })),
+    unmarked: [...byShop.values()].slice(0, MOST_MOVES).map((list) =>
+      ({ shop: nameShop(log, list[0]), count: list.length, total: round(list.reduce((sum, { amount }) => sum + amount, 0)) })),
+  };
+}
+
+/** For the model, as short lines. */
+export function toBriefMoves({ sure, unsure, unmarked, alone, linked }: FoundMoves, refs: Refs): Record<string, unknown> {
+  const line = ({ id, date, amount, label, account }: MoveLine) =>
+    [refs.of("t", id), date, amount < 0 ? `${round(-amount)} in` : `${round(amount)} out`, label.trim().slice(0, 50), account].filter(Boolean).join(" | ");
+  return {
     linkedAlready: linked,
-    fitForSure: { count: sure.length, examples: sure.slice(0, 5).map(([one, other]) => `${line(one)} with ${line(other)}`) },
-    couldBeMoves: unsure.slice(0, MOST_MOVES).map(({ transaction, others }) => `${line(transaction)}. Other side may be: ${others.map(line).join("; ")}`),
-    lookLikeMovesNotMarked: [...byShop.values()].slice(0, MOST_MOVES).map((list) =>
-      `${refs.of("h", nameShop(log, list[0]).toLowerCase())} | ${nameShop(log, list[0]).slice(0, 50)} | ${list.length} times | ${round(list.reduce((sum, { amount }) => sum + amount, 0))}`),
+    fitForSure: { count: sure.count, examples: sure.examples.map(([one, other]) => `${line(one)} with ${line(other)}`) },
+    couldBeMoves: unsure.map((move) => `${line(move.line)}. Other side may be: ${move.others.map(line).join("; ")}`),
+    lookLikeMovesNotMarked: unmarked.map(({ shop, count, total }) => `${refs.of("h", shop.toLowerCase())} | ${shop.slice(0, 50)} | ${count} times | ${total}`),
     markedWithoutOtherSide: alone,
   };
 }
+
+export const describeMoves = (plan: BudgetPlan, log: SpendingLog, refs: Refs) => toBriefMoves(findMoves(plan, log), refs);

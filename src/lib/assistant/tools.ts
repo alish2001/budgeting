@@ -71,6 +71,18 @@ const planChange = z.object({
   stock: stock.optional().describe("With what: stock, for shares that vest on top of a salary, such as RSUs. name is the company or ticker, in is the salary when there are several"),
 });
 
+export const purchaseQuery = z.object({
+  ...purchaseFilter,
+  group: z.enum(["none", "shop", "month", "category", "place", "kind", "detail", "need"]).optional()
+    .describe("One row for each shop, month, plan category (category: top level, place: the exact spot), kind of spending (kind: broad, such as Food; detail: such as Food › Coffee), or need/want/saving. Leave out for the purchases themselves, largest first"),
+  show: z.number().int().min(1).max(150).optional().describe("Most rows to return. Usually 12 is plenty"),
+  skip: z.number().int().min(0).max(100_000).optional().describe("Rows to pass over, for the next ones after a result with notShown"),
+  present: z.object({
+    title: z.string().min(1).max(60).describe('Such as "What you spend a month"'),
+    as: z.enum(["breakdown", "usual month"]).describe("breakdown: a bar for each row. usual month: this month's line inside the range that months usually fall in"),
+  }).optional().describe("Put the result on the Plan page as a picture, for questions worth looking at. At most one of the queries"),
+});
+
 export const assistantTools = {
   show: tool({
     description:
@@ -93,16 +105,7 @@ export const assistantTools = {
     description:
       "Answer questions about real purchases. Sums, averages and counts come back exact. Ask everything you need as several queries in one call. Always use this for what was really spent; the plan on the screen is only what was planned.",
     inputSchema: z.object({
-      queries: list(z.object({
-        ...purchaseFilter,
-        group: z.enum(["none", "shop", "month", "category", "place", "kind", "detail", "need"]).optional()
-          .describe("One row for each shop, month, plan category (category: top level, place: the exact spot), kind of spending (kind: broad, such as Food; detail: such as Food › Coffee), or need/want/saving. Leave out for the purchases themselves, largest first"),
-        show: z.number().int().min(1).max(150).optional().describe("Most rows to return. Usually 12 is plenty"),
-        present: z.object({
-          title: z.string().min(1).max(60).describe('Such as "What you spend a month"'),
-          as: z.enum(["breakdown", "usual month"]).describe("breakdown: a bar for each row. usual month: this month's line inside the range that months usually fall in"),
-        }).optional().describe("Put the result on the Plan page as a picture, for questions worth looking at. At most one of the queries"),
-      }), 8).optional(),
+      queries: list(purchaseQuery, 8).optional(),
       transfers: z.boolean().optional().describe("Check moves between the person's own accounts: two sides that fit each other, ones that could be moves, and ones not marked yet"),
     }),
     // The chat draws all of it; the model gets by on much less
@@ -120,6 +123,7 @@ export const assistantTools = {
         shops: z.array(z.string().max(120)).max(300).optional().describe("References (h1, h2) from query_purchases with group shop"),
         purchases: z.array(ref).max(200).optional().describe("Only these purchases (t1), when they differ from the rest of the shop"),
         to: z.string().max(80).optional().describe('Where they go in the plan: a category or item, by reference or name. "transfer" for credit card payments and moves between own accounts. "not spending" for pay and anything else to leave out'),
+        everything: z.boolean().optional().describe("Also move purchases that somebody put elsewhere by hand. Only when the person asks for all of them"),
         account: z.string().max(80).optional().describe('With to "transfer": the account or debt on the other side, by reference or name, when it is known and isn\'t in the purchases itself'),
         kind: z.array(z.string().min(1).max(40)).min(1).max(4).optional().describe('What it is, from broad to narrow: ["Food", "Eating out", "Coffee"]. Reuse the words already in use'),
         need: z.enum(["Need", "Want", "Saving"]).optional().describe("Goes with kind"),
