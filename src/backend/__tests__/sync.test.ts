@@ -14,6 +14,8 @@ import { draftPlan } from "@/lib/plan-draft";
 import { EMPTY_SPENDING, NOT_SPENDING } from "@/lib/spending";
 import { createDefaultPlan } from "@/lib/budget-plan";
 import { accountLabel, readLunchMoney } from "@/lib/lunch-money";
+import { describePurchases } from "@/lib/purchases";
+import { getWrapped } from "@/lib/wrapped/story";
 
 const TODAY = new Date().toISOString().slice(0, 10);
 const SINCE = new Date(Date.now() - 200 * 86_400_000).toISOString().slice(0, 10);
@@ -297,4 +299,22 @@ describe("one to one with Lunch Money", () => {
 
 test("names here and there are the same", () => {
   expect(accountLabel(money.plaid[0])).toBe("Chequing");
+});
+
+test("your year is told from what a sync brought in, and grows with the next one", async () => {
+  const me = await person();
+  await importInApp(me);
+  await run(me);
+  const tell = async () => {
+    const { currentPlan, spending } = await read(me);
+    return getWrapped(describePurchases(currentPlan, spending)!)!;
+  };
+  const before = await tell();
+  expect(before.places.map(({ name }) => name).sort()).toEqual(["Loblaws", "Noodle House", "Pet Valu"]);
+  expect(before.kinds.map(({ label }) => label).sort()).toEqual(["Food", "Pets"]);
+  money.transactions.push(purchase(9001, 1, "Kite Shop", 45, null), purchase(9002, 1, "Acme Payroll", -210, 14, { plaid_account_id: 1 }));
+  await run(me);
+  const after = await tell();
+  expect(after.purchases).toHaveLength(before.purchases.length + 1);
+  expect(after.total).toBeCloseTo(before.total + 45, 2);
 });

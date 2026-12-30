@@ -5,7 +5,9 @@ import { UNSORTED, type Lens, type LensMerchant, type LensPurchase, type LensTag
 import { CATEGORY_SEPARATOR, createResolver, merchantKey, NOT_SPENDING, type SpendingLog, type Transaction } from "@/lib/spending";
 import type { BudgetPlan } from "@/types/budget";
 
-/** Where the plan puts a purchase at the top, such as Needs or Wants. */
+/** Top levels that don’t say what something was, the way Food does. */
+const SAYS_LITTLE = /^(?:needs?|wants?|essentials?|must[- ]haves?|nice[- ]to[- ]haves?|fixed|flexible|other|misc(?:ellaneous)?)$/i;
+/** Where one of those is kept instead, to group by. */
 export const PLAN_ANGLE = "plan";
 
 /** The value most of them share, or else the first. */
@@ -43,13 +45,16 @@ export function describePurchases(plan: BudgetPlan, log: SpendingLog): Lens | nu
   const spent = log.transactions.flatMap((transaction) => {
     const place = resolve(transaction.target);
     if (place === NOT_SPENDING || (place && isSavingsCategory(plan, place.categoryId))) return [];
+    const planned = [
+      ...getCategoryPath(plan, place?.categoryId ?? "").map(({ name }) => name),
+      ...(place?.itemId ? [items.get(place.itemId)!.label] : []),
+    ];
+    const group = planned.length > 1 && SAYS_LITTLE.test(planned[0].trim()) ? planned[0] : null;
     return [{
       transaction,
       key: merchantKey(transaction.label),
-      planned: [
-        ...getCategoryPath(plan, place?.categoryId ?? "").map(({ name }) => name),
-        ...(place?.itemId ? [items.get(place.itemId)!.label] : []),
-      ],
+      group,
+      inPlan: group ? planned.slice(1) : planned,
       sorted: place?.itemId ?? place?.categoryId ?? transaction.category ?? null,
     }];
   });
@@ -64,17 +69,15 @@ export function describePurchases(plan: BudgetPlan, log: SpendingLog): Lens | nu
   const usualPaths = new Map([...neighbours].map(([sorted, paths]) => [sorted, getSharedPath([...paths.values()])]));
 
   const shops = new Map<string, { transaction: Transaction; name: string; tags: LensTags }[]>();
-  for (const { transaction, key, planned, sorted } of spent) {
+  for (const { transaction, key, group, inPlan, sorted } of spent) {
     const own = log.tags?.own[transaction.id];
     const shop = log.tags?.shops[key];
     const described = own?.path ? own : shop;
     const usual = described?.path ? [] : (usualPaths.get(sorted ?? "") ?? []);
-    // Needs or Wants says little about what it was, so that becomes an angle
-    const inPlan = planned.length > 1 ? planned.slice(1) : planned;
     const imported = transaction.category?.split(CATEGORY_SEPARATOR) ?? [UNSORTED];
     const tags: LensTags = {
       path: described?.path ?? [usual, inPlan, imported].find((path) => path.length > 0)!,
-      tags: { ...(planned.length > 1 && { [PLAN_ANGLE]: planned[0] }), ...shop?.tags, ...own?.tags },
+      tags: { ...(group && { [PLAN_ANGLE]: group }), ...shop?.tags, ...own?.tags },
       unsure: described?.path ? (described.unsure ?? false) : usual.length > 0,
     };
     const named = own?.shop ?? shop?.name;
@@ -101,7 +104,7 @@ export function describePurchases(plan: BudgetPlan, log: SpendingLog): Lens | nu
   }
   purchases.sort((a, b) => a.date.localeCompare(b.date));
   const angles = [...(log.tags?.angles ?? [])];
-  if (spent.some(({ planned }) => planned.length > 1)) angles.push({ id: PLAN_ANGLE, label: "Plan" });
+  if (spent.some(({ group }) => group)) angles.push({ id: PLAN_ANGLE, label: "Plan" });
   return { angles, merchants, purchases };
 }
 
