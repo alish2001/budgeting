@@ -5,7 +5,8 @@ import type { Database } from "@/backend/db";
 import { askWhoseKey, fetchLunchMoney, LUNCH_MONEY, toRecord } from "@/backend/imports/lunch-money";
 import { syncLunchMoney } from "@/backend/imports/sync";
 import { findAssets, saveRecords, type ImportCounts } from "@/backend/imports/write";
-import { bankOfCanada, refreshMarketPrices } from "@/backend/prices/market";
+import { refreshMarketPrices } from "@/backend/prices/market";
+import { marketSources } from "@/backend/prices/sources";
 import type { Vault } from "@/backend/vault";
 import type { ImportedData } from "@/lib/account-import";
 import { LunchMoneyError, readLunchMoney, type LunchMoneyFailure } from "@/lib/lunch-money";
@@ -108,9 +109,6 @@ export async function removeKey(database: Database, userId: string): Promise<voi
 
 export type SyncResult = { counts: ImportCounts } | { problem: LunchMoneyFailure } | null;
 
-/** Its rates are only worth a short wait. */
-const centralBank = bankOfCanada((url) => fetch(url, { signal: AbortSignal.timeout(5000) }));
-
 async function readKey(database: Database, userId: string, vault: Vault): Promise<string | null> {
   const row = await find(database, userId);
   return row?.sealed ? open(vault, row.sealed, row.id) : null;
@@ -125,7 +123,7 @@ export async function readWithSavedKey(database: Database, userId: string, vault
 }
 
 /** Null when there is no key saved, or it's paused. A sync that fails changes nothing but `problem`. */
-export async function sync(database: Database, userId: string, vault: Vault, today: string, prices = [centralBank], full = false): Promise<SyncResult> {
+export async function sync(database: Database, userId: string, vault: Vault, today: string, prices = marketSources(), full = false): Promise<SyncResult> {
   const row = await find(database, userId);
   if (!row?.sealed || row.is_paused) return null;
   try {
@@ -133,9 +131,12 @@ export async function sync(database: Database, userId: string, vault: Vault, tod
     const [data] = await Promise.all([
       fetchLunchMoney({ key, lastSync: full ? null : row.last_synced_at, since: row.reads_since ?? `${Number(today.slice(0, 4)) - 1}${today.slice(4, 7)}-01`, until: today, signal: AbortSignal.timeout(TIME_LIMIT_MS), wait }),
       // Never a reason to fail: the last rate still stands.
-      refreshMarketPrices(database, prices, today).catch(() => null),
+      refreshMarketPrices(database, prices, today, userId).catch(() => null),
     ]);
-    return { counts: await syncLunchMoney(database, userId, data, today, row.id) };
+    const counts = await syncLunchMoney(database, userId, data, today, row.id);
+    // Again for coins this just brought in, while what Lunch Money says they're worth is fresh.
+    await refreshMarketPrices(database, prices, today, userId).catch(() => null);
+    return { counts };
   } catch (error) {
     const problem = error instanceof LunchMoneyError ? error.reason : "failed";
     // Never the error itself for one of Lunch Money's: its reason says enough.

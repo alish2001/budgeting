@@ -188,6 +188,12 @@ export function Rewind({ source, today, isSample }: RewindProps) {
               options={[{ value: "asset", label: "By thing" }, { value: "account", label: "By account" }]} />
           </div>
           <HoldingsList rows={holdings?.rows ?? []} facts={facts} angle={angle} />
+          {holdings?.rows.some(({ market }) => market === "coinmarketcap") && (
+            // Their terms ask for the credit and the link.
+            <p className="pt-4 text-xs text-muted-foreground">
+              Coin prices from <a href="https://coinmarketcap.com" target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-foreground">CoinMarketCap</a>
+            </p>
+          )}
         </section>
 
         {"sql" in source && <LookInside sql={source.sql} />}

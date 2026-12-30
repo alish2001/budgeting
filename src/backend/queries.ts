@@ -49,6 +49,8 @@ export interface HoldingRow {
   quote: string;
   value: number;
   isEstimate: boolean;
+  /** Whose prices it follows, such as "coinmarketcap". */
+  market: string | null;
 }
 
 /** Everything held on a day: turn it by asset or by account as needed. */
@@ -57,7 +59,8 @@ export function getHoldings(db: Db, on: string): Promise<HoldingRow[]> {
     `select ac.id as "accountId", ac.name as account, ac.institution, ac.kind as "accountKind",
             a.id as "assetId", a.symbol, a.name as asset, a.kind as "assetKind", ${GROUP} as "group",
             h.units::float8 as units, h.price::float8 as price, a.quote,
-            coalesce(h.value, 0)::float8 as value, h.is_estimate as "isEstimate"
+            coalesce(h.value, 0)::float8 as value, h.is_estimate as "isEstimate",
+            (select r.provider from price_rules r where r.asset_id = a.id and r.provider_symbol is not null) as market
      from holdings_on($1) h join accounts ac on ac.id = h.account_id join assets a on a.id = h.asset_id
      order by h.value desc nulls last, ac.name, a.name`,
     [on]);

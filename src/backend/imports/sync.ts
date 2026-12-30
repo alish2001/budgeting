@@ -1,9 +1,9 @@
 import { insertRows, type Database, type Db } from "@/backend/db";
-import type { ImportBatch } from "@/backend/imports/batch";
+import { assetKey, type ImportBatch } from "@/backend/imports/batch";
 import {
   isClosed, LUNCH_MONEY, NO_ACCOUNT, readCategories, readLunchMoneyData, type LunchMoneyData,
 } from "@/backend/imports/lunch-money";
-import { assetKey, findBatchAssets, saveRecords, storeBatch, type ImportCounts, type Stored } from "@/backend/imports/write";
+import { findBatchAssets, saveRecords, storeBatch, type ImportCounts, type Stored } from "@/backend/imports/write";
 import { loadState, readIds, saveState } from "@/backend/plan-store";
 import { refreshEstimates } from "@/backend/prices/estimates";
 import { followCategories } from "@/lib/follow-categories";
