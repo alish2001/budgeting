@@ -111,8 +111,9 @@ oversight/
 │   │   │   ├── lunch-money-dialog.tsx  # Key, live progress, then a review before anything changes
 │   │   │   ├── lunch-money-connection.tsx  # A saved key: last sync, “Sync now” and removing it
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
-│   │   │   ├── future-view.tsx, value-chart.tsx, net-worth-breakdown.tsx
-│   │   │   ├── lab-view.tsx, lab-board.tsx, lab-start.tsx, lab-visuals.tsx, scenario-editor.tsx, lab-fields.tsx
+│   │   │   ├── future-view.tsx, future-field.tsx, net-worth-breakdown.tsx  # The path through the years (canvas), then today’s net worth
+│   │   │   ├── logo-mark.tsx, ring-menu.tsx, ring-canvas.tsx  # The O in the top bar, and the full-screen menu it grows into
+│   │   │   ├── lab-view.tsx, lab-board.tsx, value-chart.tsx, lab-start.tsx, lab-visuals.tsx, scenario-editor.tsx, lab-fields.tsx
 │   │   │   ├── lab-flow.tsx, lab-flow-inputs.tsx, lab-paths.tsx  # Full-screen first run of a scenario
 │   │   │   ├── dissolve-text.tsx, simulation-field.tsx  # Lab’s headline and animated backdrop (canvas; a still frame with reduced motion)
 │   │   │   ├── shared-plan-view.tsx, shared-lab-view.tsx  # What a share link opens
@@ -337,6 +338,7 @@ The application uses a dedicated context for UI design language selection:
           └── Dashboard               (with Tour on a first visit; /onboarding redirects here)
               ├── TopBar              figures slide in once the hero scrolls away
               ├── PlanView | FlowView | FutureView | LabView
+              ├── RingMenu            the logo, grown to fill the screen
               ├── MobileNav, dialogs, Toaster
               └── CommandPalette
 ```
@@ -371,6 +373,8 @@ The application uses a dedicated context for UI design language selection:
 - **Assets** (`settings.assets`) belong to the person, not the plan, so they stay when another plan is opened. `settings.currentNetWorth` is whatever they own beyond that list, so totals come from `getTotalOwned()`, never from it alone.
 - **Project net worth from `getNetWorthOutlook()`**. It gives three starting points for `projectNetWorth`: everything, only money (no homes or cars), and only money within reach (no RRSP either). Pick the one the figure is about: an emergency fund can’t be a house.
 - **Future holds the full list of assets and debts** (`NetWorthBreakdown`). Its bars have one segment each; hover, a tap or a sliding finger names the nearest one in the section’s heading. A mouse click opens it; a tap only looks, and the lists open things.
+- **There is one logo.** While `RingMenu` is open, `data-ring-menu` on the root hides the O and the name in the bar, and the menu’s own copies fly from and back to exactly where the bar keeps them (`data-logo`, `data-wordmark`). `LogoMark` (SVG) and `getLogoShape` (canvas) must keep the same proportions, or landing shows a jump.
+- **Future’s milestones stand on the path**, so their list and the assumptions stay folded, below net worth.
 - `pay`, `debt` and `fromPay` stay on the device: `serializePlan` leaves them out unless `includePrivate` is set, which only saved plans use.
 - **Transactions are secondary.** The app has to make sense without them, so they get a button, not a tab, and Plan mentions them only once there are some.
 - **Imports are decoupled.** A source (`lib/lunch-money.ts`) only produces `ImportedData`; `applyImport` puts that into a plan. A new source or a database slots in there and shouldn’t touch the plan itself.
