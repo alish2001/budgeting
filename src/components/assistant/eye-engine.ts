@@ -15,12 +15,13 @@ const TURN = Math.PI * 2;
 const WELL = 0.68;
 /** Kept clear between the outer ring and the opal, however far it looks or opens. */
 const MARGIN = 0.03;
-const PUPIL = 0.26;
+const PUPIL = 0.25;
 
-/** The O's rings around the pupil: flat, cut off square, and always centred on it. */
+/** The O's rings around the pupil, thinner towards the middle: flat, cut off square, and always centred on it. */
 const RINGS = [
-  { radius: 0.482, width: 0.1, gaps: [0, 0.62], speed: 1, colors: ["#2cc4ff", "#6f7bff", "#c86bff", "#ff5f9f", "#2cc4ff"] },
-  { radius: 0.348, width: 0.056, gaps: [0.3], speed: -1.5, colors: ["#ff5f8f", "#ff9a45", "#ffd95a", "#ff9a45", "#ff5f8f"] },
+  { radius: 0.492, width: 0.116, gaps: [0, 0.62], speed: 1, colors: ["#2cc4ff", "#6f7bff", "#c86bff", "#ff5f9f", "#2cc4ff"] },
+  { radius: 0.373, width: 0.062, gaps: [0.3], speed: -1.5, colors: ["#ff5f8f", "#ff9a45", "#ffd95a", "#ff9a45", "#ff5f8f"] },
+  { radius: 0.3, width: 0.026, gaps: [0.75], speed: 2, colors: ["#4ee3a1", "#2cc4ff", "#4ee3a1"] },
 ];
 const GAP = 0.05;
 
@@ -30,7 +31,7 @@ const POSES: Record<EyeMood, { zoom: number; pupil: number; speed: number }> = {
   listening: { zoom: 1.06, pupil: 1.06, speed: 0.05 },
   thinking: { zoom: 0.98, pupil: 0.94, speed: 0.2 },
   working: { zoom: 0.86, pupil: 0.86, speed: 0.4 },
-  asking: { zoom: 1.12, pupil: 1.14, speed: 0.03 },
+  asking: { zoom: 1.1, pupil: 1.14, speed: 0.03 },
 };
 
 type Rgb = [number, number, number];
@@ -101,7 +102,7 @@ export function startEye(canvas: HTMLCanvasElement, isStill: boolean, initial: E
     const pose = POSES[state.mood];
     // Hunting for focus: a slow pull in and out
     zoom.goal = pose.zoom + (state.mood === "thinking" ? Math.sin(clock * 2.6) * 0.1 : 0);
-    pupil.goal = pose.pupil + (state.mood === "listening" ? state.level * 0.22 : 0);
+    pupil.goal = pose.pupil + (state.mood === "listening" ? state.level * 0.12 : 0);
     speed.goal = pose.speed;
 
     if (!aim() && clock > nextGlance) {
@@ -188,7 +189,7 @@ export function startEye(canvas: HTMLCanvasElement, isStill: boolean, initial: E
     const color = context.createConicGradient(0, 0, 0);
     colors.forEach((stop, index) => color.addColorStop(index / (colors.length - 1), stop));
     context.strokeStyle = color;
-    context.lineWidth = width;
+    context.lineWidth = Math.max(width, 1.1 / (size / 2));
     context.lineCap = "butt";
     // The same width of gap on every ring, so the inner one doesn't look closed
     const gap = (GAP * RINGS[0].radius) / radius;
