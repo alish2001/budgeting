@@ -58,6 +58,8 @@ Sign in as `demo@example.com` with `oversight-demo` to look around ten made-up y
 
 Set `KEYS_SECRET` (`openssl rand -base64 32`) to let people save a Lunch Money key and stay in sync. It encrypts those keys, so keep it out of the database and give each environment its own. Without it, Oversight only offers a one-time import. On Vercel, tick **Production** only: previews make their own, and can’t open keys saved on the live site.
 
+Set `COINMARKETCAP_API_KEY` (a free key from <https://coinmarketcap.com/api/>) for daily coin prices in Rewind and US share prices by ticker. Without it, a coin is only worth what Lunch Money says on the day of a sync.
+
 To try syncing with made-up money, run `bun src/backend/__tests__/fake-lunch-money.ts`, which says what to do next.
 
 ```bash

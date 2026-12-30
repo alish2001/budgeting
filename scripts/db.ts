@@ -11,7 +11,8 @@ import { migrate } from "@/backend/migrations";
 import { addPerson } from "@/backend/people";
 import { createPostgres } from "@/backend/postgres";
 import { refreshEstimates } from "@/backend/prices/estimates";
-import { bankOfCanada, refreshMarketPrices } from "@/backend/prices/market";
+import { refreshMarketPrices } from "@/backend/prices/market";
+import { marketSources } from "@/backend/prices/sources";
 import { addSample } from "@/backend/sample";
 import { createLogin } from "@/backend/server";
 
@@ -63,7 +64,7 @@ const COMMANDS: Record<string, () => Promise<unknown>> = {
       db.query(`insert into price_rules (asset_id, method, provider, provider_symbol)
                 select id, 'market', 'bank-of-canada', 'FXUSDCAD' from assets where kind = 'currency' and symbol = 'CAD'
                 on conflict do nothing`));
-    const market = await refreshMarketPrices(database, [bankOfCanada()], today);
+    const market = await refreshMarketPrices(database, marketSources(), today);
     const spaces = await database.asSystem((db) =>
       db.query<{ space_id: string; user_id: string }>("select distinct on (space_id) space_id, user_id from members"));
     for (const { space_id, user_id } of spaces) await database.asUser(user_id, (db) => refreshEstimates(db, today), space_id);

@@ -49,6 +49,8 @@ export interface HoldingRow {
   quote: string;
   value: number;
   isEstimate: boolean;
+  /** Whose prices it follows, such as "coinmarketcap". */
+  market: string | null;
 }
 
 /** Everything held on a day: turn it by asset or by account as needed. */
@@ -57,7 +59,8 @@ export function getHoldings(db: Db, on: string): Promise<HoldingRow[]> {
     `select ac.id as "accountId", ac.name as account, ac.institution, ac.kind as "accountKind",
             a.id as "assetId", a.symbol, a.name as asset, a.kind as "assetKind", ${GROUP} as "group",
             h.units::float8 as units, h.price::float8 as price, a.quote,
-            coalesce(h.value, 0)::float8 as value, h.is_estimate as "isEstimate"
+            coalesce(h.value, 0)::float8 as value, h.is_estimate as "isEstimate",
+            (select r.provider from price_rules r where r.asset_id = a.id and r.provider_symbol is not null) as market
      from holdings_on($1) h join accounts ac on ac.id = h.account_id join assets a on a.id = h.asset_id
      order by h.value desc nulls last, ac.name, a.name`,
     [on]);
@@ -77,6 +80,30 @@ export function getMoments(db: Db): Promise<Moment[]> {
      union all
      select closed_on, name || ' closed' from accounts where closed_on is not null
      order by 1`);
+}
+
+export interface PriceGap {
+  asset: string;
+  /** The first day it counts from. Null when there is no price at all. */
+  pricedFrom: string | null;
+}
+
+/** What was held before any price for it is known, so net worth leaves it out until then. */
+export function getPriceGaps(db: Db): Promise<PriceGap[]> {
+  return db.query<PriceGap>(
+    `select a.name as asset, p.first as "pricedFrom"
+     from (
+       select asset_id, min(least(on_date, ac.opened_on)) as first
+       from (select account_id, asset_id, on_date from balances where units <> 0
+             union all select account_id, asset_id, on_date from transactions where units <> 0) held
+       join accounts ac on ac.id = held.account_id
+       where ac.kind <> 'untracked' group by asset_id
+     ) h
+     join assets a on a.id = h.asset_id and a.kind <> 'currency'
+     left join lateral (select min(on_date) as first from prices where asset_id = a.id) p on true
+     -- A few days without one isn't worth mentioning.
+     where p.first is null or p.first > h.first + 7
+     order by a.name`);
 }
 
 export interface AccountFacts {
