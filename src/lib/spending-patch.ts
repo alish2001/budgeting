@@ -1,3 +1,4 @@
+import { isEqual } from "@/lib/rebase";
 import type { SpendingLog, Transaction } from "@/lib/spending";
 
 export interface SpendingDelta {
@@ -10,7 +11,7 @@ export function transactionDelta(before: Transaction[], after: Transaction[]): S
   const upserts: Transaction[] = [];
   for (const row of after) {
     const old = previous.get(row.id);
-    if (old !== row && (!old || JSON.stringify(old) !== JSON.stringify(row))) upserts.push(row);
+    if (old !== row && (!old || !isEqual(old, row))) upserts.push(row);
     previous.delete(row.id);
   }
   return { upserts, deletes: [...previous.keys()] };
@@ -19,16 +20,21 @@ export function transactionDelta(before: Transaction[], after: Transaction[]): S
 export function spendingPatch(before: SpendingLog, after: SpendingLog) {
   const delta = transactionDelta(before.transactions, after.transactions);
   const changed = (key: keyof Omit<SpendingLog, "transactions">) =>
-    before[key] !== after[key] && JSON.stringify(before[key]) !== JSON.stringify(after[key]);
+    !isEqual(before[key], after[key]);
   return {
     ...delta,
     ...(changed("rules") && { rules: after.rules }),
-    ...(changed("names") && { names: after.names }),
+    // The account never forgets a name, so there's only something to say about new ones
+    ...(Object.entries(after.names).some(([id, name]) => !isEqual(before.names[id], name)) && { names: after.names }),
     ...(changed("tags") && { tags: after.tags }),
   };
 }
 
 export type SpendingPatch = ReturnType<typeof spendingPatch>;
+
+/** Nothing to send: other objects, that say the same. */
+export const isEmptyPatch = ({ upserts, deletes, ...rest }: SpendingPatch) =>
+  upserts.length + deletes.length + Object.keys(rest).length === 0;
 
 /** Split transaction changes by UTF-8 size and row count. Only send metadata once. */
 export function* batches({ upserts, deletes, tags, ...metadata }: SpendingPatch): Generator<SpendingPatch> {

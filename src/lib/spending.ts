@@ -295,7 +295,7 @@ export function createResolver(plan: BudgetPlan, log: SpendingLog) {
   };
 }
 
-function withName(log: SpendingLog, plan: BudgetPlan, target: string): SpendingLog["names"] {
+export function withName(log: SpendingLog, plan: BudgetPlan, target: string): SpendingLog["names"] {
   const names = target === NOT_SPENDING ? null : namesOf(plan, target);
   return names ? { ...log.names, [target]: names } : log.names;
 }
@@ -524,6 +524,7 @@ export function sortTransaction(
         const { link, ...rest } = transaction;
         return { ...rest, target, ...(isMove && link && { link }) };
       }),
+      log.transactions,
     ),
     rules: scope !== "one" ? { ...log.rules, [key]: target } : log.rules,
   };
@@ -556,7 +557,7 @@ export function mergeSpending(
 }
 
 export function removeTransactions(log: SpendingLog, ids: Set<string>): SpendingLog {
-  return { ...log, transactions: dropLoneLinks(log.transactions.filter(({ id }) => !ids.has(id))) };
+  return { ...log, transactions: dropLoneLinks(log.transactions.filter(({ id }) => !ids.has(id)), log.transactions) };
 }
 
 // ---------------------------------------------------------------------------
