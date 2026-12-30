@@ -21,6 +21,8 @@ const market = tokenizedStocks({
     asked.push(pathname.replace("/v5/real-world-assets/", ""));
     if (status !== 200) return Response.json({}, { status });
     const found = assets.filter(({ symbol, rwa_id }) => symbol === searchParams.get("symbol") || String(rwa_id) === searchParams.get("rwa_id"));
+    // The real one does this when it knows none of them.
+    if (!found.length) return Response.json({}, { status: 400 });
     return Response.json({ data: { rwa_assets: found.map((asset) => (pathname.endsWith("info") ? { ...asset, tokens: undefined } : { ...asset, primary_exchange: undefined })) } });
   }) as unknown as typeof fetch,
 });

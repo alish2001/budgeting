@@ -41,10 +41,15 @@ function connect({ key, read = fetch, api = "https://pro-api.coinmarketcap.com" 
     const response = await read(`${api}${path}?${new URLSearchParams(query)}`, {
       headers: { "X-CMC_PRO_API_KEY": key, accept: "application/json" },
     });
-    if (!response.ok) throw new Error(`answered ${response.status}`);
+    if (!response.ok) throw Object.assign(new Error(`answered ${response.status}`), { status: response.status });
     return ((await response.json()) as { data?: unknown }).data;
   };
 }
+
+/** Looking up tickers, it answers 400 when it knows none of them. That's an answer, not a failure. */
+const unlessUnknown = (error: unknown) => {
+  if ((error as { status?: number }).status !== 400) throw error;
+};
 
 export function coinMarketCap(options: Options): MarketSource {
   const ask = connect(options);
@@ -52,7 +57,7 @@ export function coinMarketCap(options: Options): MarketSource {
     name: NAME,
     covers: "crypto",
     async find(asset) {
-      const listed = await ask("/v3/cryptocurrency/quotes/latest", { symbol: asset.symbol, convert: "USD", skip_invalid: "true" });
+      const listed = await ask("/v3/cryptocurrency/quotes/latest", { symbol: asset.symbol, convert: "USD", skip_invalid: "true" }).catch(unlessUnknown);
       return choose(asset, Array.isArray(listed) ? listed : []);
     },
     async read(id, since, until) {
@@ -112,7 +117,7 @@ const SPREAD = 0.03;
 export function tokenizedStocks(options: Options): StockMarket {
   const ask = connect(options);
   const list = async (path: string, query: Record<string, string>) =>
-    ((await ask(`/v5/real-world-assets/${path}`, { ...query, skip_invalid: "true" })) as { rwa_assets?: TokenizedStock[] } | undefined)?.rwa_assets ?? [];
+    ((await ask(`/v5/real-world-assets/${path}`, { ...query, skip_invalid: "true" }).catch(unlessUnknown)) as { rwa_assets?: TokenizedStock[] } | undefined)?.rwa_assets ?? [];
   return {
     name: "coinmarketcap-stocks",
     credit: { name: "CoinMarketCap", url: "https://coinmarketcap.com" },

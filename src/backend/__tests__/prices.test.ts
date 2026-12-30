@@ -29,8 +29,10 @@ const market = coinMarketCap({
     if (status !== 200) return Response.json({ status: { error_code: status } }, { status });
     const query = url.searchParams;
     if (url.pathname === "/v3/cryptocurrency/quotes/latest") {
-      return Response.json({ data: coins.filter(({ symbol }) => symbol === query.get("symbol"))
-        .map(({ price, ...coin }) => ({ ...coin, quote: [{ id: 2781, symbol: "USD", price }] })) });
+      const found = coins.filter(({ symbol }) => symbol === query.get("symbol"));
+      // The real one does this when it knows none of them.
+      if (!found.length) return Response.json({}, { status: 400 });
+      return Response.json({ data: found.map(({ price, ...coin }) => ({ ...coin, quote: [{ id: 2781, symbol: "USD", price }] })) });
     }
     const coin = coins.find(({ id }) => String(id) === query.get("id"))!;
     const [from, to] = ["time_start", "time_end"].map((name) => Date.parse(query.get(name)!));
