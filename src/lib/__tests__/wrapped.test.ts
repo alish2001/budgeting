@@ -58,6 +58,14 @@ describe("getWrapped", () => {
     expect(story.purchases[0].day).toBe(0);
   });
 
+  test("tells this year when there are years of purchases", () => {
+    const rows = ["2024", "2025", "2026"].flatMap((year) =>
+      ["01", "03", "06", "09", "11", "12"].flatMap((month) => daily(`${year}-${month}`, "Cafe", 28)));
+    const story = getWrapped(createLens(rows))!;
+    expect(story.title).toBe("2026");
+    expect(story.purchases).toHaveLength(168);
+  });
+
   test("keeps to twelve months across two calendar years", () => {
     const rows = ["2025-01", "2025-08", "2025-11", "2026-02", "2026-06"].flatMap((month) => daily(month, "Cafe", 12));
     const story = getWrapped(createLens(rows))!;

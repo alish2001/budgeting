@@ -101,14 +101,15 @@ function settleRefunds(purchases: Lens["purchases"]): Lens["purchases"] {
 function pickSpan(purchases: Lens["purchases"]) {
   const last = purchases[purchases.length - 1].date;
   const year = last.slice(0, 4);
-  const inYear = purchases.filter(({ date }) => date.startsWith(year));
+  const yearBack = toTime(last) - 364 * DAY;
+  const recent = purchases.filter(({ date }) => toTime(date) >= yearBack);
+  const inYear = recent.filter(({ date }) => date.startsWith(year));
   const covered = (toTime(last) - toTime(inYear[0].date)) / DAY;
-  if (inYear.length >= purchases.length * 0.9 && covered > 270) {
+  if (inYear.length >= recent.length * 0.9 && covered > 270) {
     return { from: `${year}-01-01`, to: last, title: year, isCalendarYear: true };
   }
-  const yearBack = toTime(last) - 364 * DAY;
   // Counted from the first purchase in those months, not from an empty stretch before it
-  const from = purchases.find(({ date }) => toTime(date) >= yearBack)!.date;
+  const from = recent[0].date;
   const months = Math.round((toTime(last) - toTime(from)) / DAY / 30.4);
   const title = months >= 12 ? "last 12 months" : months >= 2 ? `last ${months} months` : "last few weeks";
   return { from, to: last, title, isCalendarYear: false };

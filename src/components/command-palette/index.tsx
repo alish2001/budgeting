@@ -7,7 +7,6 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as VisuallyHidden from "@radix-ui/react-visually-hidden";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "next-themes";
-import { useRouter } from "next/navigation";
 import {
   Plus,
   Pencil,
@@ -63,7 +62,7 @@ import { cn, formatCurrency, formatMoney } from "@/lib/utils";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { getIncomeColor, resolveCategoryColor } from "@/lib/design-language";
 
-import { DASHBOARD_VIEWS, openTransactions, setDashboardView } from "@/lib/url-state";
+import { DASHBOARD_VIEWS, getWrappedHref, openTransactions, setDashboardView, useDashboardView } from "@/lib/url-state";
 
 import type { PaletteMode } from "./types";
 
@@ -92,13 +91,13 @@ interface CommandPaletteProps {
 export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
   const { openPay, openDebt, openAsset, openBank } = useDetailDialogs();
   const router = useRouter();
+  const view = useDashboardView();
   const [open, setOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [mode, setMode] = useState<PaletteMode>({ type: "default" });
   const [search, setSearch] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const { theme, setTheme } = useTheme();
-  const router = useRouter();
   const owner = useOwner();
   const { designLanguage, setDesignLanguage } = useDesignLanguage();
   const {
@@ -257,7 +256,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           break;
         case "wrapped":
           closePalette();
-          router.push("/wrapped");
+          router.push(getWrappedHref(view));
           break;
         case "import-bank":
           closePalette();
@@ -324,7 +323,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           break;
       }
     },
-    [theme, setTheme, closePalette, setDesignLanguage, onOpen, openPay, openDebt, openAsset, openBank, onStartTour, openSamplePlan, router],
+    [theme, setTheme, closePalette, setDesignLanguage, onOpen, openPay, openDebt, openAsset, openBank, onStartTour, openSamplePlan, router, view],
   );
 
   const handleClearConfirm = useCallback(() => {

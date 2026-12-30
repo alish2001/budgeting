@@ -29,6 +29,15 @@ export function useDashboardView(): DashboardView {
   return useSyncExternalStore(subscribe, readView, () => "plan");
 }
 
+export const getViewHref = (view: DashboardView) => (view === "plan" ? "/" : `/?view=${view}`);
+
+/** Your year is a page of its own, and closing it goes back to where it was opened. */
+export const getWrappedHref = (from: DashboardView) => `/wrapped?from=${from}`;
+export function readFrom(): DashboardView {
+  const from = new URLSearchParams(window.location.search).get("from");
+  return DASHBOARD_VIEWS.find((view) => view === from) ?? "plan";
+}
+
 export function setDashboardView(view: DashboardView): void {
   if (view === readView()) return;
   const url = new URL(window.location.href);

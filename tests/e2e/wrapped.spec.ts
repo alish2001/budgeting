@@ -78,3 +78,27 @@ test("tells your own year from Explore's file, and says why it can't", async ({ 
   await page.reload();
   await expect(page.getByText("25 purchases, and every square is one of them.")).toBeVisible();
 });
+
+test("opens from the bottom of Future and from the palette, and closes back to where it was", async ({ page }) => {
+  await page.goto("/?view=future");
+  await page.getByRole("link", { name: "Look back on your year" }).click();
+  await expect(heading(page)).toHaveText("Your 2026");
+  await page.getByRole("link", { name: "Close" }).click();
+  await expect(page).toHaveURL(/view=future/);
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByRole("option", { name: "Play Your Year" }).click();
+  await expect(heading(page)).toHaveText("Your 2026");
+});
+
+test("is made of the purchases under Transactions", async ({ page }) => {
+  await page.evaluate(() => {
+    const transactions = Array.from({ length: 25 }, (_, day) => ({
+      id: `made-up-${day}`, date: `2026-03-${String(day + 1).padStart(2, "0")}`, label: "Tea House", amount: 4, category: "Drinks",
+    }));
+    const pay = { id: "pay", date: "2026-03-05", label: "Payroll", amount: -2000, target: "skip" };
+    localStorage.setItem("oversight-spending-v1", JSON.stringify({ transactions: [...transactions, pay], rules: {}, names: {} }));
+  });
+  await page.reload();
+  await expect(page.getByText("25 purchases, and every square is one of them.")).toBeVisible();
+  await expect(page.getByText("made up")).toHaveCount(0);
+});

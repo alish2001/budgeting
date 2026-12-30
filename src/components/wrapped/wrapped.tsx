@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useReducedMotion } from "framer-motion";
-import { ArrowLeft, ArrowRight, Download, FileUp, Pause, Play, RotateCcw, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Download, Pause, Play, RotateCcw, X } from "lucide-react";
 import { Money } from "@/components/dashboard/money";
 import { Button } from "@/components/ui/button";
 import { drawPicture } from "@/components/wrapped/wrapped-picture";
@@ -11,7 +11,14 @@ import { toRgb, WrappedField, type Rgb } from "@/components/wrapped/wrapped-fiel
 import { getCategoryPalette } from "@/lib/design-language";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { readLens } from "@/lib/lens";
-import { storeLens, useStoredLens } from "@/lib/lens-storage";
+import { useOwner } from "@/lib/account";
+import { BackendSync } from "@/lib/backend-sync";
+import { BudgetProvider, useBudget } from "@/lib/budget-context";
+import { HAS_BACKEND } from "@/lib/has-backend";
+import { describePurchases, usePurchases } from "@/lib/purchases";
+import { useSyncStatus } from "@/lib/sync-status";
+import { describeWithFile } from "@/lib/tagged-file";
+import { getViewHref, readFrom } from "@/lib/url-state";
 import {
   arrangeBig,
   arrangeCash,
@@ -64,14 +71,25 @@ const noChange = () => () => {};
 /** Waits for the browser, since whose year it is depends on what's stored there. */
 export function Wrapped() {
   const isReady = useSyncExternalStore(noChange, () => true, () => false);
-  return isReady ? <WrappedLoader /> : <main className="h-dvh bg-background" />;
+  if (!isReady) return <main className="h-dvh bg-background" />;
+  return (
+    <BudgetProvider>
+      <WrappedLoader />
+      {/* Its notes are for the pages where things get changed */}
+      {HAS_BACKEND && <div hidden><BackendSync /></div>}
+    </BudgetProvider>
+  );
 }
 
 function WrappedLoader() {
-  const stored = useStoredLens();
-  const [opened, setOpened] = useState<WrappedStory | null>(null);
+  const { state: plan, spending, updateSpending } = useBudget();
   const [error, setError] = useState<string | null>(null);
-  const own = useMemo(() => opened ?? (stored && getWrapped(stored)), [opened, stored]);
+  const purchases = usePurchases();
+  const owner = useOwner();
+  const status = useSyncStatus();
+  /** Whatever is playing, so a sync halfway through doesn't start it over. */
+  const [held, setHeld] = useState<{ story: WrappedStory; isSample: boolean } | null>(null);
+  const own = useMemo(() => purchases && getWrapped(purchases), [purchases]);
   const sample = useMemo(() => getWrapped(createSampleYear())!, []);
 
   const readFile = useCallback(
@@ -80,14 +98,14 @@ function WrappedLoader() {
       if (file.size > MAX_BYTES) return setError("That file is too large to be tagged spending.");
       const result = readLens(await file.text());
       if ("error" in result) return setError(result.error);
-      const story = getWrapped(result.lens);
-      if (!story) return setError(`That’s fewer than ${FEWEST_PURCHASES} purchases, too few for a story.`);
-      // What Explore already has is never replaced from here
-      if (!stored) storeLens(result.lens);
+      const { log } = describeWithFile(plan, spending, result.lens);
+      const described = describePurchases(plan, log);
+      if (!described || !getWrapped(described)) return setError(`That’s fewer than ${FEWEST_PURCHASES} purchases, too few for a story.`);
       setError(null);
-      setOpened(story);
+      setHeld(null);
+      updateSpending(log, "Tagged spending");
     },
-    [stored],
+    [plan, spending, updateSpending],
   );
 
   useEffect(() => {
@@ -107,18 +125,39 @@ function WrappedLoader() {
     };
   }, [readFile]);
 
-  const story = own ?? sample;
-  return <Player key={`${story.from}${story.total}`} story={story} isSample={!own} error={error} onFile={readFile} />;
+  // Someone signed in never sees a made-up year first when their own is on its way
+  if (!own && !held && owner && status === "checking") {
+    return (
+      <main className="grid h-dvh place-content-center bg-background">
+        <p role="status" className="wrapped-late text-muted-foreground">Gathering your purchases</p>
+      </main>
+    );
+  }
+  const { story, isSample } = held ?? { story: own ?? sample, isSample: !own };
+  return (
+    <Player
+      key={`${story.from}${story.total}`}
+      story={story}
+      isSample={isSample}
+      soFar={purchases?.purchases.length ?? 0}
+      error={error}
+      onFile={readFile}
+      onPlaying={(isPlaying) => setHeld(isPlaying ? { story, isSample } : null)}
+    />
+  );
 }
 
 interface PlayerProps {
   story: WrappedStory;
   isSample: boolean;
+  /** How many purchases of their own there are, when that's too few for a story. */
+  soFar: number;
+  onPlaying: (isPlaying: boolean) => void;
   error: string | null;
   onFile: (file: File | undefined) => void;
 }
 
-function Player({ story, isSample, error, onFile }: PlayerProps) {
+function Player({ story, isSample, soFar, error, onFile, onPlaying }: PlayerProps) {
   const reduceMotion = useReducedMotion();
   const { designLanguage } = useDesignLanguage();
   const scenes = useMemo(() => getScenes(story), [story]);
@@ -147,6 +186,7 @@ function Player({ story, isSample, error, onFile }: PlayerProps) {
     (next: number) => {
       if (next < 0 || next >= scenes.length) return;
       setIndex(next);
+      onPlaying(next > 0);
       setTouched(null);
       setMonth(story.fullestMonth);
       setKind(null);
@@ -156,7 +196,7 @@ function Player({ story, isSample, error, onFile }: PlayerProps) {
         setIsPaused(false);
       }
     },
-    [scenes, story],
+    [scenes, story, onPlaying],
   );
 
   // Text takes the room it needs, and the squares get what's left
@@ -345,7 +385,7 @@ function Player({ story, isSample, error, onFile }: PlayerProps) {
               </RoundButton>
             )}
             <Link
-              href="/"
+              href={getViewHref(readFrom())}
               aria-label="Close"
               title="Close"
               className="flex size-11 items-center justify-center rounded-full outline-none hover:bg-current/10 focus-visible:ring-2 focus-visible:ring-current"
@@ -374,6 +414,7 @@ function Player({ story, isSample, error, onFile }: PlayerProps) {
             scene={scene}
             story={story}
             isSample={isSample}
+            soFar={soFar}
             month={month}
             kind={kind}
             place={place}
@@ -527,6 +568,7 @@ interface SceneTextProps {
   scene: Scene;
   story: WrappedStory;
   isSample: boolean;
+  soFar: number;
   month: number;
   kind: number | null;
   place: number | null;
@@ -714,7 +756,11 @@ function CountUp({ value, className }: { value: number; className?: string }) {
   return <Money whole value={shown} className={className} />;
 }
 
-function Opening({ story, isSample, error, onPlay, onFile }: SceneTextProps) {
+function Opening({ story, isSample, soFar, error, onPlay, onFile }: SceneTextProps) {
+  const owner = useOwner();
+  const status = useSyncStatus();
+  const canSignIn = HAS_BACKEND && !owner;
+  const isUnreachable = owner !== null && status === "offline";
   const inputRef = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -726,9 +772,15 @@ function Opening({ story, isSample, error, onPlay, onFile }: SceneTextProps) {
         <Button className="h-12 rounded-full px-7 text-base" onClick={onPlay}>
           Play <ArrowRight />
         </Button>
-        <Button variant="ghost" className="h-12 rounded-full px-4" onClick={() => inputRef.current?.click()}>
-          <FileUp /> {isSample ? "Use my own" : "Use another file"}
-        </Button>
+        {isSample && !isUnreachable && (
+          <Button asChild variant="ghost" className="h-12 rounded-full px-4">
+            {canSignIn ? (
+              <Link href="/sign-in?next=/wrapped">Sign in for your own</Link>
+            ) : (
+              <Link href="/?view=transactions">{soFar > 0 ? "Add purchases" : "Use my own"}</Link>
+            )}
+          </Button>
+        )}
         <input
           ref={inputRef}
           type="file"
@@ -741,11 +793,22 @@ function Opening({ story, isSample, error, onPlay, onFile }: SceneTextProps) {
           }}
         />
       </div>
-      <p className="mt-3 max-w-[44ch] text-xs text-muted-foreground sm:text-sm squat:mt-1">
-        {isSample
-          ? "This one is made up. Your own takes the tagged file from Explore, and stays in this browser."
-          : "It stays in this browser."}
-      </p>
+      {isSample && (
+        <p className="pointer-events-auto mt-3 max-w-[44ch] text-xs text-muted-foreground sm:text-sm squat:mt-1">
+          {isUnreachable
+            ? "Your purchases can’t be reached right now, so this year is made up."
+            : soFar > 0
+              ? `This one is made up. You have ${plural(soFar, "purchase")} so far, and yours starts at ${FEWEST_PURCHASES}.`
+              : "This one is made up. Yours starts once your purchases are in."}{" "}
+          <button
+            type="button"
+            className="underline underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => inputRef.current?.click()}
+          >
+            Open a tagged file
+          </button>
+        </p>
+      )}
       <p role="alert" className="mt-2 text-sm text-negative empty:hidden">
         {error}
       </p>
