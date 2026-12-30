@@ -19,6 +19,7 @@ import { hasPlanData } from "@/lib/budget-plan";
 import { isSamplePlan } from "@/lib/sample-plan";
 import { hasSeenTour, markTourSeen } from "@/lib/tour-storage";
 import { loadLater } from "@/lib/load-later";
+import { HAS_BACKEND } from "@/lib/has-backend";
 import {
   DASHBOARD_VIEWS,
   setDashboardView,
@@ -211,7 +212,7 @@ export function Dashboard() {
           </motion.div>
         </AnimatePresence>
         <footer className="mt-12 flex flex-wrap justify-between gap-x-6 gap-y-1 text-xs text-muted-foreground">
-          <p>Your plan stays in this browser. No account, nothing uploaded.</p>
+          {!HAS_BACKEND && <p>Your plan stays in this browser. No account, nothing uploaded.</p>}
           <p>By Ali Shariatmadari</p>
         </footer>
       </main>

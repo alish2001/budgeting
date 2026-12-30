@@ -51,15 +51,14 @@ import {
   serializedV2ToV3,
   wouldCreateCycle,
 } from "@/lib/budget-plan";
-import { CURRENT_PLAN_STORAGE_KEY, generateBudgetName } from "@/lib/budget-storage";
+import { CURRENT_PLAN_STORAGE_KEY, generateBudgetName, getBudgetNameOrDefault } from "@/lib/budget-storage";
 import {
   isRecord,
   normalizeAmount,
-  normalizeScenarios,
   normalizeIsoDate,
   normalizeLabel,
   normalizePlan,
-  normalizeSerializedBudget,
+  normalizeSavedBudget,
 } from "@/lib/budget-normalize";
 import { isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
 import { syncPay, withSavingsCategory } from "@/lib/pay";
@@ -205,41 +204,9 @@ function createInitialStoreState(): BudgetStoreState {
   };
 }
 
-function getBudgetNameOrDefault(name: string | undefined, fallback?: string): string {
-  const trimmed = typeof name === "string" ? name.trim() : "";
-  if (trimmed) return trimmed;
-
-  const fallbackTrimmed = typeof fallback === "string" ? fallback.trim() : "";
-  if (fallbackTrimmed) return fallbackTrimmed;
-
-  return generateBudgetName();
-}
-
 // ---------------------------------------------------------------------------
 // Parsing
 // ---------------------------------------------------------------------------
-
-function normalizeSavedBudget(value: unknown): SavedBudget | null {
-  if (!isRecord(value)) return null;
-
-  const data = normalizeSerializedBudget(value.data);
-  if (!data) return null;
-  const scenarios = normalizeScenarios(value.scenarios);
-
-  const nowIso = new Date().toISOString();
-
-  return {
-    id: typeof value.id === "string" && value.id.trim() ? value.id : createId(),
-    name: getBudgetNameOrDefault(
-      typeof value.name === "string" ? value.name : undefined,
-      undefined,
-    ),
-    createdAt: normalizeIsoDate(value.createdAt, nowIso),
-    lastModifiedAt: normalizeIsoDate(value.lastModifiedAt, nowIso),
-    data,
-    ...(scenarios ? { scenarios } : {}),
-  };
-}
 
 // ---------------------------------------------------------------------------
 // Legacy v2 migration
@@ -1291,6 +1258,8 @@ interface BudgetContextType {
   // data ops
   createBackup: () => string;
   restoreBackup: (text: string) => boolean;
+  /** Swaps in what was saved elsewhere, as if it had been here all along. */
+  openStored: (stored: Pick<BudgetStoreState, "currentPlan" | "savedBudgets" | "spending">) => void;
   clearAllData: () => void;
   importBudget: (data: AnySerializedBudget) => void;
   /** Swap in made-up numbers. A plan of your own is saved first. */
@@ -1821,6 +1790,11 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const openStored = useCallback<BudgetContextType["openStored"]>((stored) => {
+    const { revision } = latestStoreStateRef.current;
+    dispatch({ type: "HYDRATE", storeState: { ...stored, revision: revision + 1 } });
+  }, []);
+
   const updateSpending = useCallback(
     (
       next: SpendingLog,
@@ -1944,6 +1918,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         persistFailed,
         createBackup,
         restoreBackup,
+        openStored,
         addBudgetItem,
         updateBudgetItem,
         removeBudgetItem,
