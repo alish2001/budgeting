@@ -8,7 +8,8 @@ import { loadState, readIds, saveState } from "@/backend/plan-store";
 import { refreshEstimates } from "@/backend/prices/estimates";
 import { followCategories } from "@/lib/follow-categories";
 import { accountLabel } from "@/lib/lunch-money";
-import { CATEGORY_SEPARATOR, chooseImportedTarget, findTwins, merchantKey, NOT_SPENDING } from "@/lib/spending";
+import { pairTransfers, type Side } from "@/lib/transfers";
+import { CATEGORY_SEPARATOR, categoryKey, chooseImportedTarget, findTwins, getTransferAccount, isTransferTarget, merchantKey, NOT_SPENDING } from "@/lib/spending";
 
 type Json = Record<string, unknown>;
 
@@ -44,6 +45,7 @@ export async function syncLunchMoney(database: Database, userId: string, data: L
     const stored = await storeBatch(db, spaceId, assets, { ...batch, accounts, transactions });
     await emptyOtherHoldings(db, spaceId, connection.id, assets, batch, today);
     await sortIntoPlan(db, spaceId, batch, stored);
+    await linkSides(db);
     await refreshEstimates(db, today);
     await db.query("update connections set problem = null where id = $1", [connection.id]);
     const { accounts: count, added, updated, duplicates, removed } = stored;
@@ -170,6 +172,10 @@ async function followCategoryChanges(db: Db, spaceId: string, connectionId: stri
          returning id
        )
        update source_records set payload = null where connection_id = $2 and transaction_id in (select id from again)`, [turned, connectionId]);
+    // Where they went was decided for what the category used to be.
+    await db.query(
+      `update merchants set category_id = null, plan_item_id = null, is_spending = true, is_transfer = false, other_account_id = null
+       where key = any($1::text[])`, [turned.map(categoryKey)]);
   }
   if (renamed.length === 0 && !isAdded) return;
   const state = await loadState(db, spaceId);
@@ -239,24 +245,46 @@ async function sortIntoPlan(db: Db, spaceId: string, batch: ImportBatch, { conne
     if (!row) return [];
     const target = chooseImportedTarget(plan, log, {
       id: external_id, date: row.on, label: row.label, amount: -(row.baseUnits ?? row.units) || 0, category: row.category,
-      kind: row.kind === "income" ? "income" : row.kind === "spending" ? "spending" : "excluded",
+      // Money in without a category is left out as such, not as a transfer.
+      kind: row.kind === "transfer" ? "excluded" : row.kind === "spending" || row.kind === "other" ? "spending" : "income",
     }, row.category?.join(CATEGORY_SEPARATOR));
     if (!target) return [];
-    const isSkipped = target === NOT_SPENDING;
+    const kind = isTransferTarget(target) ? "transfer" : target === NOT_SPENDING ? "other" : "spending";
+    const other = getTransferAccount(target);
     const item = items.get(target);
-    const categoryId = item ? item.categoryId : isSkipped ? null : target;
+    const categoryId = item ? item.categoryId : kind !== "spending" ? null : target;
     return [{
-      id: transaction_id, is_spending: !isSkipped,
+      id: transaction_id, kind, other_account_id: other ? ids.toRow(other) : null,
       plan_item_id: item ? ids.toRow(item.id) : null, category_id: categoryId ? ids.toRow(categoryId) : null,
       sorted_by: log.rules[merchantKey(row.label)] ? "rule" : "source",
     }];
   });
   await db.query(
-    `update transactions t set plan_item_id = p.plan_item_id, category_id = case when p.is_spending then p.category_id else t.category_id end,
-       sorted_by = p.sorted_by, kind = case when p.is_spending then 'spending' when t.kind = 'spending' then 'transfer' else t.kind end
-     from jsonb_to_recordset($1::jsonb) as p(id uuid, is_spending boolean, plan_item_id uuid, category_id uuid, sorted_by text)
+    `update transactions t set plan_item_id = p.plan_item_id, category_id = case when p.kind = 'spending' then p.category_id else t.category_id end,
+       sorted_by = p.sorted_by, other_account_id = (select ac.id from accounts ac where ac.id = p.other_account_id),
+       kind = case when p.kind = 'other' and t.kind not in ('spending', 'transfer') then t.kind else p.kind end
+     from jsonb_to_recordset($1::jsonb) as p(id uuid, kind text, other_account_id uuid, plan_item_id uuid, category_id uuid, sorted_by text)
      where t.id = p.id
        -- A rule can point at something that's gone since.
        and (p.plan_item_id is null or exists (select 1 from plan_items i where i.id = p.plan_item_id))
        and (p.category_id is null or exists (select 1 from categories c where c.id = p.category_id))`, [JSON.stringify(placed)]);
+}
+
+/** Makes both sides of a move one event, for whatever hasn't been looked at yet. */
+async function linkSides(db: Db) {
+  const sides = await db.query<Side>(
+    `select t.id, t.on_date as date, t.label, -coalesce(t.base_units, t.units)::float8 as amount,
+            case when ac.kind <> 'untracked' then t.account_id end as account, t.kind = 'transfer' as "isTransfer",
+            t.source_category is null and t.plan_item_id is null and t.category_id is null as "isOpen",
+            not t.is_paired as "isNew"
+     from transactions t join assets a on a.id = t.asset_id join accounts ac on ac.id = t.account_id
+     where a.kind = 'currency' and t.event_id is null and t.kind in ('spending', 'transfer', 'other')
+     order by t.on_date, t.id`);
+  const pairs = pairTransfers(sides).map(([out, into]) => ({ one: out.id, two: into.id }));
+  await db.query(
+    `with pairs as (select gen_random_uuid() as event_id, one, two from jsonb_to_recordset($1::jsonb) as p(one uuid, two uuid))
+     update transactions t set event_id = p.event_id, kind = 'transfer' from pairs p where t.id in (p.one, p.two)`,
+    [JSON.stringify(pairs)]);
+  await db.query("update transactions set is_paired = true where not is_paired");
+  if (pairs.length > 0) await moveOn(db);
 }

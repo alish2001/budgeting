@@ -1,5 +1,6 @@
 import { insertRows, type Database, type Db } from "@/backend/db";
 import type { AssetRef, ImportBatch } from "@/backend/imports/batch";
+import { toUuid } from "@/backend/ids";
 import { merchantKey } from "@/lib/spending";
 
 export interface ImportCounts {
@@ -67,13 +68,13 @@ export async function storeBatch(db: Db, spaceId: string, assets: Map<string, st
     on_date: row.on, units: row.units, base_units: row.baseUnits ?? null, kind: row.kind, label: row.label, unit_price: row.unitPrice ?? null,
     merchant_id: merchants.get(merchantKey(row.label)) ?? null,
     category_id: row.category ? (categories.get(row.category.join("\n")) ?? null) : null,
-    source_category: row.category?.join(" › ") ?? null, note: row.note ?? null,
+    source_category: row.category?.join(" › ") ?? null, note: row.note ?? null, event_id: row.link ? toUuid(row.link, spaceId) : null,
   }));
   const [{ links, resorted, ...counts }] = await db.query<{ links: { external_id: string; transaction_id: string; is_new: boolean }[]; resorted: string[]; added: number; updated: number; duplicates: number }>(`
     with incoming as (
       select * from jsonb_to_recordset($1::jsonb) as r(
         external_id text, payload jsonb, account_id uuid, asset_id uuid, on_date date, units numeric, base_units numeric, kind text,
-        label text, unit_price numeric, merchant_id uuid, category_id uuid, source_category text, note text)
+        label text, unit_price numeric, merchant_id uuid, category_id uuid, source_category text, note text, event_id uuid)
     ),
     fresh as (
       -- Two coffees on one day are both real; only as many as are here already are repeats.
@@ -98,28 +99,32 @@ export async function storeBatch(db: Db, spaceId: string, assets: Map<string, st
     ),
     added as (
       insert into transactions (id, space_id, account_id, asset_id, on_date, units, base_units, kind, label, unit_price,
-                                merchant_id, category_id, sorted_by, source_category, note)
+                                merchant_id, category_id, sorted_by, source_category, note, event_id)
       select new_id, $2, account_id, asset_id, on_date, units, base_units, kind, label, unit_price, merchant_id, category_id,
-             case when category_id is not null then 'source' end, source_category, note
+             case when category_id is not null then 'source' end, source_category, note, event_id
       from placed where same_id is null
       returning id
     ),
     changed as (
       -- The source may correct what happened. Until it says something new, what the person
       -- changed here stands, and so does how they sorted it until it's put elsewhere there.
-      select i.*, t.id, i.source_category is distinct from t.source_category
-               and (t.source_category is not null or (t.plan_item_id is null and t.category_id is null)) as is_resorted
+      select i.*, t.id, e.now_event_id, (i.source_category is distinct from t.source_category
+               and (t.source_category is not null or (t.plan_item_id is null and t.category_id is null)))
+               -- Grouped there with the other side of the same move.
+               or (i.event_id is not null and t.event_id is distinct from i.event_id) as is_resorted
       from incoming i
       join source_records r on r.connection_id = $3 and r.kind = 'transaction' and r.external_id = i.external_id
       join transactions t on t.space_id = $2 and t.id = r.transaction_id
+      -- A group taken apart there comes apart here. A link that was made here stays.
+      cross join lateral (select case when i.event_id is null and r.payload->>'group_parent_id' is null then t.event_id else i.event_id end as now_event_id) e
       where (nullif(i.payload, 'null') is null or nullif(r.payload, 'null') is null or i.payload <> r.payload)
-        and (t.on_date, t.units, t.base_units, t.label, t.account_id, t.asset_id, t.source_category, coalesce(t.note, ''))
-          is distinct from (i.on_date, i.units, i.base_units, i.label, i.account_id, i.asset_id, i.source_category, coalesce(i.note, t.note, ''))
+        and (t.on_date, t.units, t.base_units, t.label, t.account_id, t.asset_id, t.source_category, coalesce(t.note, ''), t.event_id)
+          is distinct from (i.on_date, i.units, i.base_units, i.label, i.account_id, i.asset_id, i.source_category, coalesce(i.note, t.note, ''), e.now_event_id)
     ),
     updated as (
       update transactions t set on_date = c.on_date, units = c.units, base_units = c.base_units, label = c.label,
         merchant_id = c.merchant_id, account_id = c.account_id, asset_id = c.asset_id, note = coalesce(c.note, t.note),
-        source_category = c.source_category,
+        source_category = c.source_category, event_id = c.now_event_id,
         kind = case when c.is_resorted or (t.kind <> 'spending' and c.kind <> 'spending') then c.kind else t.kind end,
         category_id = case when c.is_resorted then c.category_id else t.category_id end,
         plan_item_id = case when not c.is_resorted then t.plan_item_id end,

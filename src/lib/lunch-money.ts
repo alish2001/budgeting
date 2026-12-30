@@ -199,24 +199,65 @@ function readCategories(list: Record<string, unknown>[]): Map<number, Category> 
   return known;
 }
 
+type Raw = Record<string, unknown>;
+
+/** The account a transaction is in: "plaid:2" or "manual:7". */
+export const accountIn = (raw: Raw): string | null =>
+  raw.plaid_account_id ? `plaid:${raw.plaid_account_id}` : raw.manual_account_id ? `manual:${raw.manual_account_id}` : null;
+
+/**
+ * Lunch Money folds grouped transactions into one. For a purchase and its refund that is the
+ * better way to count them, but the two sides of a transfer say more apart: which account
+ * the money left, and which it reached. Returns what to read, without the parents of groups
+ * that are taken apart, and without the members of those that aren't.
+ */
+export function unfoldTransfers(list: Raw[], isTransfer: (raw: Raw) => boolean): { list: Raw[]; moves: Map<unknown, Raw> } {
+  const members = Map.groupBy(list.filter(({ group_parent_id }) => typeof group_parent_id === "number"), (raw) => raw.group_parent_id);
+  const moves = new Map(
+    list.flatMap((raw): [unknown, Raw][] => {
+      const sides = raw.is_group_parent === true ? (members.get(raw.id) ?? []) : [];
+      if (sides.length < 2) return [];
+      const cents = sides.reduce((sum, side) => sum + Math.round((amountOf(side, "amount") ?? NaN) * 100), 0);
+      const isEven = cents === 0 && new Set(sides.map(accountIn)).size > 1;
+      // Nobody said what it is, but it's the same money leaving one account for another.
+      const isUnnamed = [raw, ...sides].every(({ category_id }) => typeof category_id !== "number");
+      return isTransfer(raw) || sides.every(isTransfer) || (isEven && isUnnamed) ? [[raw.id, raw]] : [];
+    }),
+  );
+  return {
+    moves,
+    list: list.filter((raw) => (typeof raw.group_parent_id === "number" ? moves.has(raw.group_parent_id) : !moves.has(raw.id))),
+  };
+}
+
+/** The link that the members of a group share. */
+export const groupLink = (groupId: unknown) => `lunchmoney-group:${groupId}`;
+
 function readTransaction(
-  raw: Record<string, unknown>,
+  raw: Raw,
   categories: Map<number, Category>,
+  /** The group it was taken out of. */
+  move?: Raw,
 ): ImportedTransaction | null {
   const date = text(raw.date).slice(0, 10);
   const amount = amountOf(raw, "amount");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || amount === null) return null;
   // Not settled, about to be deleted, or already counted through its parts or group.
   if (raw.is_pending === true || raw.status === "delete_pending") return null;
-  if (raw.is_split_parent === true || typeof raw.group_parent_id === "number") return null;
-  const category = typeof raw.category_id === "number" ? categories.get(raw.category_id) : undefined;
+  if (raw.is_split_parent === true || (typeof raw.group_parent_id === "number" && !move)) return null;
+  const categoryOf = ({ category_id }: Raw) => (typeof category_id === "number" ? categories.get(category_id) : undefined);
+  const own = categoryOf(raw);
+  const category = move && own?.kind !== "excluded" ? categoryOf(move) : own;
+  const account = accountIn(raw);
   return {
     id: `lunchmoney:${raw.id}`,
     date,
     label: (text(raw.payee) || text(raw.original_name) || "No name").slice(0, MAX_LABEL),
     amount,
     ...(category?.path.length ? { category: category.path } : {}),
-    kind: category?.kind ?? "spending",
+    kind: move ? "excluded" : (category?.kind ?? "spending"),
+    ...(account ? { account: `lunchmoney-${account}` } : {}),
+    ...(move ? { link: groupLink(move.id) } : {}),
   };
 }
 
@@ -246,7 +287,9 @@ export async function readLunchMoney(options: ReadOptions): Promise<ImportedData
         ...crypto.accounts,
       ].filter((account): account is ImportedAccount => account !== null);
       report({ accounts: found.filter(({ value }) => value > 0).length });
-      return { found, unpriced: crypto.unpriced };
+      // Closed and empty ones too: purchases are still in them.
+      const names = Object.fromEntries(found.map(({ id, label }) => [id, label]));
+      return { found, names, unpriced: crypto.unpriced };
     }),
     askLunchMoney("/categories?format=nested", options).then((body) => {
       const found = readCategories(listOf(body, "categories"));
@@ -256,7 +299,7 @@ export async function readLunchMoney(options: ReadOptions): Promise<ImportedData
   ]);
 
   // By id, because something added meanwhile can push a purchase onto two pages.
-  const transactions = new Map<string, ImportedTransaction>();
+  const transactions = new Map<unknown, Raw>();
   let oldest = until;
   for (let page = 0; ; page += 1) {
     if (page === MAX_PAGES) throw new LunchMoneyError("failed");
@@ -265,17 +308,22 @@ export async function readLunchMoney(options: ReadOptions): Promise<ImportedData
       end_date: until,
       limit: String(PAGE_SIZE),
       offset: String(page * PAGE_SIZE),
+      include_group_children: "true",
     });
     const body = await askLunchMoney(`/transactions?${query}`, options);
     for (const raw of listOf(body, "transactions")) {
-      const transaction = readTransaction(raw, categories);
-      if (!transaction) continue;
-      transactions.set(transaction.id, transaction);
-      if (transaction.date < oldest) oldest = transaction.date;
+      transactions.set(raw.id, raw);
+      if (!readTransaction(raw, categories)) continue;
+      const date = text(raw.date).slice(0, 10);
+      if (date < oldest) oldest = date;
     }
     report({ transactions: transactions.size, oldest });
     if (body.has_more !== true) break;
   }
+  const { list, moves } = unfoldTransfers(
+    [...transactions.values()],
+    ({ category_id }) => categories.get(Number(category_id))?.kind === "excluded",
+  );
   report({ isDone: true });
 
   return {
@@ -284,7 +332,8 @@ export async function readLunchMoney(options: ReadOptions): Promise<ImportedData
     currency: text(me.primary_currency).toUpperCase(),
     accounts: accounts.found,
     unpriced: accounts.unpriced,
-    transactions: [...transactions.values()],
+    transactions: list.flatMap((raw) => readTransaction(raw, categories, moves.get(raw.group_parent_id)) ?? []),
+    accountNames: accounts.names,
     since,
     until,
   };

@@ -164,8 +164,12 @@ export function getTotalForCategory(
     .reduce((sum, item) => sum + item.amount, 0);
 }
 
+/** Everything that leaves your hands or gets saved. Moves between your own accounts do neither. */
 export function getTotalBudgeted(plan: BudgetPlan): number {
-  return plan.budgetItems.reduce((sum, item) => sum + item.amount, 0);
+  const transferIds = getTransferCategoryIds(plan);
+  return plan.budgetItems
+    .filter((item) => item.fromPay || !transferIds.has(item.categoryId ?? ""))
+    .reduce((sum, item) => sum + item.amount, 0);
 }
 
 export function getTotalIncome(plan: BudgetPlan): number {
@@ -254,12 +258,35 @@ export function isSavingsCategory(
   plan: BudgetPlan,
   categoryId: BudgetCategoryId | null,
 ): boolean {
-  if (categoryId === null) return false;
+  if (categoryId === null || isTransferCategory(plan, categoryId)) return false;
   for (const category of getCategoryPath(plan, categoryId).reverse()) {
     if (category.kind) return category.kind === "save";
     if (isSavingsName(category.name)) return true;
   }
   return false;
+}
+
+/** Marked as moves between your own accounts, itself or by a category around it. Never guessed from a name. */
+export function isTransferCategory(plan: BudgetPlan, categoryId: BudgetCategoryId | null): boolean {
+  if (categoryId === null) return false;
+  return getCategoryPath(plan, categoryId).findLast(({ kind }) => kind)?.kind === "transfer";
+}
+
+function getTransferCategoryIds(plan: BudgetPlan): Set<BudgetCategoryId> {
+  if (!plan.categories.some(({ kind }) => kind === "transfer")) return new Set();
+  return new Set(plan.categories.filter(({ id }) => isTransferCategory(plan, id)).map(({ id }) => id));
+}
+
+/** The top-level categories that count: all but transfers. */
+export function getCountedCategories(plan: BudgetPlan): BudgetCategory[] {
+  return getTopLevelCategories(plan).filter(({ id }) => !isTransferCategory(plan, id));
+}
+
+/** A category's items and those further in, without any transfers inside it. A transfer category has its own. */
+export function getSubtreeItems(plan: BudgetPlan, categoryId: BudgetCategoryId): BudgetLineItem[] {
+  const subtree = new Set(getSubtreeCategoryIds(plan.categories, categoryId));
+  if (!isTransferCategory(plan, categoryId)) getTransferCategoryIds(plan).forEach((id) => subtree.delete(id));
+  return plan.budgetItems.filter((item) => item.categoryId !== null && subtree.has(item.categoryId));
 }
 
 export function getSavingsTotal(plan: BudgetPlan): number {
@@ -371,10 +398,7 @@ export function getSubtreeItemTotal(
   plan: BudgetPlan,
   categoryId: BudgetCategoryId,
 ): number {
-  const subtree = new Set(getSubtreeCategoryIds(plan.categories, categoryId));
-  return plan.budgetItems
-    .filter((item) => item.categoryId !== null && subtree.has(item.categoryId))
-    .reduce((sum, item) => sum + item.amount, 0);
+  return getSubtreeItems(plan, categoryId).reduce((sum, item) => sum + item.amount, 0);
 }
 
 /** Effective target: own targetPercentage plus every descendant's. */
