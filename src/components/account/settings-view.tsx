@@ -28,7 +28,7 @@ const BUTTON_CLASS = "pointer-coarse:h-11";
 export function SettingsView({ onOpen, onDownloadBackup, onSignOut }: SettingsViewProps) {
   const person = useOwner();
   const status = useSyncStatus();
-  const isSyncing = useLunchMoneySync().connection?.isSaved === true;
+  const { connection } = useLunchMoneySync();
   const { theme, setTheme } = useTheme();
   const { designLanguage, setDesignLanguage } = useDesignLanguage();
 
@@ -39,11 +39,24 @@ export function SettingsView({ onOpen, onDownloadBackup, onSignOut }: SettingsVi
 
       <div className="mt-10 divide-y divide-border border-y border-border sm:mt-14">
         {person && status !== "signed-out" && <Password />}
-        {isSyncing && (
+        {connection?.isSaved ? (
           <section aria-label="Lunch Money" className="grid gap-3 py-5">
             <h3 className="font-medium">Lunch Money</h3>
             <LunchMoneyConnection />
           </section>
+        ) : (
+          <Row
+            title="Lunch Money"
+            hint={
+              person
+                ? "Keeps balances, transactions and categories in sync"
+                : "Sign in to keep it in sync"
+            }
+          >
+            <Button variant="outline" className={BUTTON_CLASS} onClick={() => onOpen("lunch-money")}>
+              {person ? "Add API key…" : "Import…"}
+            </Button>
+          </Row>
         )}
         <Row title="Appearance" hint="On this device">
           <Segmented

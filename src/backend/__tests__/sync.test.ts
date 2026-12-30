@@ -128,6 +128,17 @@ describe("the saved key", () => {
     expect(await accountsOf(me)).toEqual(before);
   });
 
+  test("can be swapped for another that carries on from the same day", async () => {
+    const me = await person();
+    await connect(me, ["lunchmoney-manual:1"]);
+    money.key = "a-newer-key";
+    await saveKey(database, me, vault, { key: "a-newer-key", since: null, leftOut: [] });
+    const rows = await database.asUser(me, (db) => db.query<{ since: string; left_out: number }>(
+      "select reads_since as since, (select count(*)::int from source_records where account_id is null and kind = 'account') as left_out from connections"));
+    expect(rows).toEqual([{ since: SINCE, left_out: 1 }]);
+    expect(await sync(database, me, vault, TODAY, [])).toHaveProperty("counts");
+  });
+
   test("can't be opened with another secret, for another connection, or once changed", () => {
     const sealed = vault.seal("secret", "one");
     expect(vault.open(sealed, "one")).toBe("secret");
