@@ -9,6 +9,7 @@ import { FutureView } from "@/components/dashboard/future-view";
 import { LabView } from "@/components/dashboard/lab-view";
 import { LunchMoneyNotice } from "@/components/dashboard/lunch-money-notice";
 import { MobileNav } from "@/components/dashboard/mobile-nav";
+import { PlayYear } from "@/components/dashboard/play-year";
 import { PlanView } from "@/components/dashboard/plan-view";
 import { Toaster } from "@/components/dashboard/toaster";
 import { TransactionsView } from "@/components/dashboard/transactions-view";
@@ -238,7 +239,12 @@ export function Dashboard() {
               />
             )}
             {view === "flow" && <FlowView heroRef={heroRef} />}
-            {view === "future" && <FutureView heroRef={heroRef} />}
+            {view === "future" && (
+              <>
+                <FutureView heroRef={heroRef} />
+                <PlayYear />
+              </>
+            )}
             {view === "lab" && <LabView heroRef={heroRef} onShare={() => setDialog("share")} />}
           </motion.div>
         </AnimatePresence>

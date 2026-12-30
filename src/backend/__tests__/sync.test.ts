@@ -15,6 +15,7 @@ import { EMPTY_SPENDING, NOT_SPENDING } from "@/lib/spending";
 import { createDefaultPlan } from "@/lib/budget-plan";
 import { accountLabel, readLunchMoney } from "@/lib/lunch-money";
 import { describePurchases } from "@/lib/purchases";
+import { getWrapped } from "@/lib/wrapped/story";
 
 const TODAY = new Date().toISOString().slice(0, 10);
 const SINCE = new Date(Date.now() - 200 * 86_400_000).toISOString().slice(0, 10);
@@ -124,6 +125,17 @@ describe("the saved key", () => {
     expect(await getConnection(database, me, vault)).toEqual({ canSave: true, isSaved: false, lastSyncedAt: null, problem: null });
     expect(await sync(database, me, vault, TODAY, [])).toBeNull();
     expect(await accountsOf(me)).toEqual(before);
+  });
+
+  test("can be swapped for another that carries on from the same day", async () => {
+    const me = await person();
+    await connect(me, ["lunchmoney-manual:1"]);
+    money.key = "a-newer-key";
+    await saveKey(database, me, vault, { key: "a-newer-key", since: null, leftOut: [] });
+    const rows = await database.asUser(me, (db) => db.query<{ since: string; left_out: number }>(
+      "select reads_since as since, (select count(*)::int from source_records where account_id is null and kind = 'account') as left_out from connections"));
+    expect(rows).toEqual([{ since: SINCE, left_out: 1 }]);
+    expect(await sync(database, me, vault, TODAY, [])).toHaveProperty("counts");
   });
 
   test("can't be opened with another secret, for another connection, or once changed", () => {
@@ -319,4 +331,22 @@ describe("one to one with Lunch Money", () => {
 
 test("names here and there are the same", () => {
   expect(accountLabel(money.plaid[0])).toBe("Chequing");
+});
+
+test("your year is told from what a sync brought in, and grows with the next one", async () => {
+  const me = await person();
+  await importInApp(me);
+  await run(me);
+  const tell = async () => {
+    const { currentPlan, spending } = await read(me);
+    return getWrapped(describePurchases(currentPlan, spending)!)!;
+  };
+  const before = await tell();
+  expect(before.places.map(({ name }) => name).sort()).toEqual(["Loblaws", "Noodle House", "Pet Valu"]);
+  expect(before.kinds.map(({ label }) => label).sort()).toEqual(["Food", "Pets"]);
+  money.transactions.push(purchase(9001, 1, "Kite Shop", 45, null), purchase(9002, 1, "Acme Payroll", -210, 14, { plaid_account_id: 1 }));
+  await run(me);
+  const after = await tell();
+  expect(after.purchases).toHaveLength(before.purchases.length + 1);
+  expect(after.total).toBeCloseTo(before.total + 45, 2);
 });

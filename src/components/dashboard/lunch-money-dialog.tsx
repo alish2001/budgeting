@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import NumberFlow from "@number-flow/react";
 import { Check, ExternalLink, LoaderCircle } from "lucide-react";
 import { SelectField, SHEET_CLASS, TextField } from "@/components/dashboard/form-fields";
-import { LunchMoneyConnection } from "@/components/dashboard/lunch-money-connection";
+import { KEYS_PAGE, LunchMoneyConnection } from "@/components/dashboard/lunch-money-connection";
 import { Money } from "@/components/dashboard/money";
 import { Segmented } from "@/components/dashboard/segmented";
 import { Button } from "@/components/ui/button";
@@ -46,8 +46,6 @@ import {
 import { openTransactions, setDashboardView } from "@/lib/url-state";
 import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
 import type { BudgetPlan } from "@/types/budget";
-
-const KEYS_PAGE = "https://my.lunchmoney.app/developers";
 
 const PERIODS = [
   { months: 3, label: "Last 3 months" },
@@ -154,7 +152,7 @@ function LunchMoneyImport({ onClose }: { onClose: () => void }) {
           {stage.name === "review" && "Untick anything you’d rather leave out. Nothing changes until you import."}
         </DialogDescription>
       </DialogHeader>
-      {stage.name === "connected" && <LunchMoneyConnection onNewKey={() => setStage({ name: "key" })} />}
+      {stage.name === "connected" && <LunchMoneyConnection onImport={() => setStage({ name: "key" })} />}
       {stage.name === "key" && (
         <form onSubmit={start} noValidate className="grid grid-cols-[minmax(0,1fr)] gap-4">
           <TextField

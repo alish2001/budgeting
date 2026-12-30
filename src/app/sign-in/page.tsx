@@ -8,7 +8,7 @@ import { fetchPerson } from "@/lib/account";
 import { HAS_BACKEND } from "@/lib/has-backend";
 
 /** Pages a sign-in may lead to. Anything else in the address is ignored. */
-const PLACES = ["/", "/rewind"];
+const PLACES = ["/", "/rewind", "/wrapped"];
 
 const emptySubscribe = () => () => {};
 
