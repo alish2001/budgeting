@@ -12,45 +12,28 @@ export interface EyeState {
 
 const TURN = Math.PI * 2;
 /** Everything below is a share of the ball's radius. */
-const WELL = 0.73;
-const BLADES = 7;
-const SHUTTER = 0.335;
-/** Where the opal lets go, and how far each layer may slide without touching the next one out. */
-const SLIDE = { outer: 0.065, orbit: 0.115 };
-/** The middle grows as the ball shrinks, and under 44px it's only the plates and the pupil. */
-const LENS = { large: { slide: 0.225, grow: 1 }, small: { slide: 0.165, grow: 1.12 }, tiny: { slide: 0.11, grow: 1.42 } };
+const WELL = 0.68;
+/** Kept clear between the outer ring and the opal, however far it looks or opens. */
+const MARGIN = 0.03;
+const PUPIL = 0.26;
 
-const PLATES = {
-  outer: { from: 0.535, to: 0.655, parts: [0.36, 0.17, 0.27, 0.2] },
-  orbit: { from: 0.452, to: 0.492, parts: [0.46, 0.09, 0.45] },
-};
+/** The O's rings around the pupil: flat, cut off square, and always centred on it. */
+const RINGS = [
+  { radius: 0.482, width: 0.1, gaps: [0, 0.62], speed: 1, colors: ["#2cc4ff", "#6f7bff", "#c86bff", "#ff5f9f", "#2cc4ff"] },
+  { radius: 0.348, width: 0.056, gaps: [0.3], speed: -1.5, colors: ["#ff5f8f", "#ff9a45", "#ffd95a", "#ff9a45", "#ff5f8f"] },
+];
+const GAP = 0.05;
 
-interface Pose {
-  /** Radius of the opening. */
-  open: number;
-  /** 0 is all the way out, 1 pulled in close. */
-  zoom: number;
-  /** Space between plates, as a share of a turn. */
-  gap: number;
-  /** Seconds between two clicks of the plates, and how far each goes. */
-  beat: number;
-  step: number;
-  /** How fast the orbit tumbles, in turns a second. */
-  tumble: number;
-  /** How quickly data falls in. */
-  pull: number;
-}
-
-const POSES: Record<EyeMood, Pose> = {
-  resting: { open: 0.235, zoom: 0.12, gap: 0.016, beat: 3.4, step: 0.09, tumble: 0, pull: 0.16 },
-  listening: { open: 0.255, zoom: 0, gap: 0.02, beat: 2.6, step: 0.06, tumble: 0, pull: 0.25 },
-  thinking: { open: 0.2, zoom: 0.4, gap: 0.03, beat: 0.95, step: 0.17, tumble: 0.34, pull: 0.5 },
-  working: { open: 0.165, zoom: 1, gap: 0.038, beat: 0.5, step: 0.14, tumble: 0, pull: 0.95 },
-  asking: { open: 0.29, zoom: 0, gap: 0.024, beat: 2.2, step: 0.05, tumble: 0, pull: 0.12 },
+/** How far apart the rings stand, how big the pupil is, and how fast it all turns (in turns a second). */
+const POSES: Record<EyeMood, { zoom: number; pupil: number; speed: number }> = {
+  resting: { zoom: 1, pupil: 1, speed: 0.035 },
+  listening: { zoom: 1.06, pupil: 1.06, speed: 0.05 },
+  thinking: { zoom: 0.98, pupil: 0.94, speed: 0.2 },
+  working: { zoom: 0.86, pupil: 0.86, speed: 0.4 },
+  asking: { zoom: 1.12, pupil: 1.14, speed: 0.03 },
 };
 
 type Rgb = [number, number, number];
-const RAINBOW: Rgb[] = [[255, 84, 124], [255, 146, 66], [255, 214, 82], [72, 226, 158], [44, 200, 255], [98, 122, 255], [188, 98, 255], [255, 98, 196]];
 const SWIRLS: { x: number; y: number; reach: number; color: Rgb }[][] = [
   [
     { x: -0.58, y: -0.66, reach: 1.1, color: [255, 95, 168] },
@@ -64,13 +47,7 @@ const SWIRLS: { x: number; y: number; reach: number; color: Rgb }[][] = [
   ],
 ];
 
-const css = (color: Rgb, alpha = 1) => `rgb(${color.map(Math.round).join(" ")} / ${alpha})`;
-const lerp = (from: number, to: number, share: number) => from + (to - from) * share;
-const hue = (turn: number): Rgb => {
-  const at = (((turn % 1) + 1) % 1) * RAINBOW.length;
-  const next = RAINBOW[(Math.floor(at) + 1) % RAINBOW.length];
-  return RAINBOW[Math.floor(at)].map((channel, index) => lerp(channel, next[index], at % 1)) as Rgb;
-};
+const css = (color: Rgb, alpha = 1) => `rgb(${color.join(" ")} / ${alpha})`;
 
 /** A weight on a spring, so parts arrive with a little snap. */
 class Spring {
@@ -98,21 +75,15 @@ export function startEye(canvas: HTMLCanvasElement, isStill: boolean, initial: E
   let isVisible = true;
   let last = 0;
   let clock = 0;
+  let turn = 0;
+  let nextGlance = 0;
   let nextBlink = 2.4;
   let blinkAt = -1;
-  let nextClick = 0;
-  let nextGlance = 0;
-  let clicks = 0;
-  let fall = 0;
-  let tumble = 0;
 
-  const open = new Spring(0.02, 260, 21);
-  const gap = new Spring(POSES[state.mood].gap, 90, 17);
-  const pull = new Spring(POSES[state.mood].pull, 30, 11);
-  // Outer to inner, each a little later, like the barrel of a lens
-  const zooms = [new Spring(0.5, 190, 19), new Spring(0.7, 130, 16), new Spring(0.9, 90, 13)];
-  const turns = [new Spring(0, 120, 15), new Spring(0.3, 150, 15), new Spring(0, 90, 13)];
-  const gaze = [new Spring(0, 170, 21), new Spring(0, 170, 21)];
+  const zoom = new Spring(POSES[state.mood].zoom, 70, 14);
+  const pupil = new Spring(POSES[state.mood].pupil, 110, 15);
+  const speed = new Spring(POSES[state.mood].speed, 20, 9);
+  const gaze = [new Spring(0, 150, 22), new Spring(0, 150, 22)];
 
   const aim = () => {
     if (!state.look) return false;
@@ -128,53 +99,35 @@ export function startEye(canvas: HTMLCanvasElement, isStill: boolean, initial: E
 
   const plan = (seconds: number) => {
     const pose = POSES[state.mood];
-    const isThinking = state.mood === "thinking";
-    // Hunting for focus: past it, back, and closer
-    const hunt = isThinking ? Math.sin(clock * 3.1) * 0.6 + Math.sin(clock * 5.3) * 0.4 : 0;
-    open.goal = pose.open + hunt * 0.05 + (state.mood === "listening" ? state.level * 0.06 : Math.sin(clock * 1.1) * 0.006);
-    gap.goal = pose.gap;
-    pull.goal = pose.pull;
-    zooms.forEach((zoom, index) => (zoom.goal = Math.max(0, Math.min(1, pose.zoom + (isThinking ? Math.sin(clock * 3.1 - index * 0.8) * 0.4 : 0)))));
-
-    if (clock > nextClick) {
-      nextClick = clock + pose.beat * (0.75 + hash(clicks, 3) * 0.5);
-      clicks += 1;
-      // Never all at once: one layer clicks round, then another
-      const layer = clicks % 3;
-      turns[layer].goal += (layer === 1 ? -1 : 1) * pose.step * (0.6 + hash(clicks, 5) * 0.8);
-    }
-    const drift = seconds * (0.012 + pose.pull * 0.03);
-    turns[0].goal += drift;
-    turns[1].goal -= drift * 1.6;
-
-    // The orbit finishes its turn before it lies flat again
-    if (pose.tumble > 0) tumble += seconds * pose.tumble;
-    else tumble += Math.min((Math.ceil(tumble * 2 - 0.001) / 2 - tumble) * 6 * seconds, seconds * 0.8);
-    fall += seconds * pull.value;
+    // Hunting for focus: a slow pull in and out
+    zoom.goal = pose.zoom + (state.mood === "thinking" ? Math.sin(clock * 2.6) * 0.1 : 0);
+    pupil.goal = pose.pupil + (state.mood === "listening" ? state.level * 0.22 : 0);
+    speed.goal = pose.speed;
 
     if (!aim() && clock > nextGlance) {
       const pick = Math.floor(clock * 10);
-      const isBusy = state.mood === "working";
-      nextGlance = clock + (isBusy ? 0.45 : isThinking ? 1 : 1.6) * (0.7 + hash(pick, 1));
-      const angle = isThinking ? -0.25 - (hash(pick, 2) - 0.5) * 0.3 : hash(pick, 2);
-      const far = state.mood === "asking" || state.mood === "listening" ? 0.15 : isBusy ? 0.95 : isThinking ? 0.8 : hash(pick, 4) * 0.7;
+      const isWorking = state.mood === "working";
+      nextGlance = clock + (isWorking ? 0.7 : 1.7) * (0.7 + hash(pick, 1));
+      const angle = state.mood === "thinking" ? -0.25 + (hash(pick, 2) - 0.5) * 0.3 : hash(pick, 2);
+      const far = state.mood === "asking" || state.mood === "listening" ? 0.1 : isWorking || state.mood === "thinking" ? 0.8 : hash(pick, 4) * 0.7;
       gaze[0].goal = Math.cos(angle * TURN) * far;
       gaze[1].goal = Math.sin(angle * TURN) * far * 0.8;
     }
-
     if (clock > nextBlink) {
       blinkAt = clock;
-      nextBlink = clock + 2.8 + hash(Math.floor(clock * 7), 9) * 4;
+      nextBlink = clock + 3 + hash(Math.floor(clock * 7), 9) * 4;
     }
-    for (const spring of [open, gap, pull, ...zooms, ...turns, ...gaze]) {
-      const parts = Math.ceil(seconds / 0.009);
-      for (let part = 0; part < parts; part += 1) spring.move(seconds / parts);
+
+    const steps = Math.ceil(seconds / 0.009);
+    for (const spring of [zoom, pupil, speed, ...gaze]) {
+      for (let step = 0; step < steps; step += 1) spring.move(seconds / steps);
     }
+    turn += speed.value * seconds;
   };
 
   const disc = (x: number, y: number, radius: number) => {
     context.beginPath();
-    context.arc(x, y, Math.max(0, radius), 0, TURN);
+    context.arc(x, y, radius, 0, TURN);
   };
 
   const drawOpal = () => {
@@ -185,7 +138,7 @@ export function startEye(canvas: HTMLCanvasElement, isStill: boolean, initial: E
     context.fillRect(-1, -1, 2, 2);
     SWIRLS.forEach((swirl, layer) => {
       context.save();
-      context.rotate((layer ? -1 : 1) * (clock * 0.3 + fall * 0.9));
+      context.rotate((layer ? -1 : 1) * (turn * 0.35));
       for (const { x, y, reach, color } of swirl) {
         const glow = context.createRadialGradient(x, y, 0, x, y, reach);
         glow.addColorStop(0, css(color));
@@ -210,270 +163,95 @@ export function startEye(canvas: HTMLCanvasElement, isStill: boolean, initial: E
     context.restore();
   };
 
-  /** Lab's Blackwall, wrapped round: strands closing in on the pupil, light hanging from the rim. */
-  const drawWall = (x: number, y: number, pixel: number, isSmall: boolean) => {
-    const depth = context.createRadialGradient(x, y, 0.1, 0, 0, WELL);
-    depth.addColorStop(0, "#030308");
-    depth.addColorStop(0.6, "#070816");
-    depth.addColorStop(1, "#16226b");
-    context.fillStyle = depth;
-    context.fillRect(-1, -1, 2, 2);
-
-    const threads = isSmall ? 40 : 120;
-    context.lineWidth = Math.max(pixel, 0.004);
-    for (let index = 0; index < threads; index += 1) {
-      const long = hash(index, 21);
-      if (long < 0.3) continue;
-      const angle = (index / threads) * TURN;
-      const pulse = 0.6 + 0.4 * Math.sin(clock * (0.8 + long * 1.6) + index * 2.4);
-      const reach = WELL - (0.05 + 0.4 * long ** 3) * pulse;
-      const color = hue(0.6 + 0.12 * Math.sin(index * 0.35 + clock * 0.3));
-      context.strokeStyle = css(color, 0.3 + 0.35 * pulse);
-      context.beginPath();
-      context.moveTo(Math.cos(angle) * WELL, Math.sin(angle) * WELL);
-      context.lineTo(Math.cos(angle) * reach + x * 0.3, Math.sin(angle) * reach + y * 0.3);
-      context.stroke();
-    }
-
-    const strands = isSmall ? 4 : 15;
-    for (let index = 0; index < strands; index += 1) {
-      const share = (index / strands + fall * 0.22) % 1;
-      const radius = lerp(WELL, 0.2, share);
-      context.strokeStyle = css(hue(0.52 + share * 0.2 + 0.06 * Math.sin(clock * 0.4 + index)), Math.sin(share * Math.PI) * (isSmall ? 0.55 : 0.75));
-      context.lineWidth = Math.max(pixel, 0.0055);
-      context.beginPath();
-      context.ellipse(x * share, y * share, radius, radius * (0.94 + 0.05 * Math.sin(index * 1.7)), index * 0.5 + clock * 0.12, 0, TURN);
-      context.stroke();
-    }
-  };
-
-  /** Square flecks falling from the rim towards the pupil, each with a short tail. */
-  const drawFlecks = (x: number, y: number, unit: number, isSmall: boolean) => {
-    const cell = (isSmall ? 1.35 : Math.max(2, Math.min(CELL + 1, unit / 48))) / unit;
-    const count = isSmall ? 9 : 46;
+  /** A trace of Lab's Blackwall: a few faint squares sinking through the dark glass. */
+  const drawFlecks = (unit: number) => {
+    const isSmall = size < 110;
+    const cell = Math.max(isSmall ? 1.2 : 2, Math.min(CELL + 1, unit / 36)) / unit;
+    const count = isSmall ? 5 : 12;
     for (let index = 0; index < count; index += 1) {
-      const life = (clock * 0.12 + fall) * (0.6 + hash(index, 1) * 0.7) + hash(index, 2);
-      const turn = Math.floor(life);
-      const age = life - turn;
-      const angle = hash(index, turn + 7) * TURN;
-      const glow = Math.sin(age * Math.PI);
-      context.fillStyle = css(index % 3 === 0 ? [255, 255, 255] : hue(0.54 + 0.2 * hash(index, 6)).map((channel) => channel * 0.8 + 51) as Rgb);
-      for (let tail = 0; tail < (isSmall ? 2 : 4); tail += 1) {
-        const radius = lerp(WELL - 0.02, 0.28, age) + tail * cell * 1.15;
-        if (radius > WELL - cell) continue;
-        const left = Math.cos(angle) * radius + x * age;
-        const top = Math.sin(angle) * radius + y * age;
-        context.globalAlpha = glow * 0.55 ** tail;
-        context.fillRect(Math.round(left / cell) * cell, Math.round(top / cell) * cell, cell * 0.86, cell * 0.86);
+      const life = (clock * 0.1 + turn * 0.4) * (0.7 + hash(index, 1) * 0.6) + hash(index, 2);
+      const round = Math.floor(life);
+      const age = life - round;
+      const angle = ((index + hash(index, round + 7) * 0.8) / count) * TURN;
+      const x = Math.cos(angle) * (WELL - 0.05 - hash(index, 3) * 0.2);
+      const y = Math.sin(angle) * (WELL - 0.05 - hash(index, 3) * 0.2) + age * 0.12;
+      for (let tail = 0; tail < 3; tail += 1) {
+        context.fillStyle = `rgb(120 160 255 / ${Math.sin(age * Math.PI) * 0.8 * 0.45 ** tail})`;
+        context.fillRect(Math.round(x / cell) * cell, (Math.round(y / cell) - tail) * cell, cell * 0.85, cell * 0.85);
       }
-    }
-    context.globalAlpha = 1;
-  };
-
-  /** One ring of plates with square-cut ends, like the segments of the O. */
-  const drawPlates = (ring: { from: number; to: number; parts: number[] }, turn: number, space: number, shift: number, pixel: number, isSmall: boolean) => {
-    const wide = ring.to - ring.from;
-    const colors = context.createConicGradient(clock * 0.12, 0, 0);
-    for (let stop = 0; stop <= RAINBOW.length; stop += 1) colors.addColorStop(stop / RAINBOW.length, css(RAINBOW[(stop + shift) % RAINBOW.length]));
-    let at = turn;
-    for (const part of ring.parts) {
-      const from = (at + space / 2) * TURN;
-      const to = (at + part - space / 2) * TURN;
-      at += part;
-      const plate = () => {
-        context.beginPath();
-        context.arc(0, 0, ring.to, from, to);
-        context.arc(0, 0, ring.from, to, from, true);
-        context.closePath();
-      };
-      plate();
-      context.fillStyle = colors;
-      context.fill();
-      if (wide < 0.06) continue;
-      // Light hangs from the outer edge of each plate, as it does from Lab's line
-      const fade = context.createRadialGradient(0, 0, ring.from, 0, 0, ring.to);
-      fade.addColorStop(0, "rgb(5 6 20 / 0.72)");
-      fade.addColorStop(isSmall ? 0.5 : 0.8, "rgb(5 6 20 / 0.08)");
-      fade.addColorStop(1, "rgb(5 6 20 / 0)");
-      context.fillStyle = fade;
-      context.fill();
-      if (isSmall) continue;
-      context.lineWidth = Math.max(pixel, 0.004);
-      for (let line = 1; line < 6; line += 1) {
-        context.strokeStyle = `rgb(5 6 20 / ${0.5 - line * 0.06})`;
-        context.beginPath();
-        context.arc(0, 0, lerp(ring.from, ring.to, line / 6.5), from, to);
-        context.stroke();
-      }
-      const ticks = Math.round(part * 90);
-      for (let tick = 1; tick < ticks; tick += 1) {
-        const long = hash(tick, Math.round(part * 100));
-        if (long < 0.45) continue;
-        const angle = lerp(from, to, tick / ticks);
-        const end = ring.to - wide * long * (0.75 + 0.25 * Math.sin(clock * 2 + tick));
-        context.strokeStyle = `rgb(255 255 255 / ${0.55 * long})`;
-        context.beginPath();
-        context.moveTo(Math.cos(angle) * ring.to, Math.sin(angle) * ring.to);
-        context.lineTo(Math.cos(angle) * end, Math.sin(angle) * end);
-        context.stroke();
-      }
-      context.strokeStyle = "rgb(255 255 255 / 0.75)";
-      context.lineWidth = Math.max(pixel, 0.007);
-      context.beginPath();
-      context.arc(0, 0, ring.to - 0.004, from, to);
-      context.stroke();
     }
   };
 
-  /** Blades that slide over each other, as in a camera, leaving a round-ish hole. */
-  const drawShutter = (hole: number, turn: number, pixel: number, isSmall: boolean) => {
-    const spin = turn * TURN - (hole / SHUTTER) * 1.5;
-    const each = TURN / BLADES;
-    // Where the edge of a blade meets the rim, seen from the blade's own angle
-    const rim = Math.acos(Math.min(1, hole / SHUTTER));
-    const corner = hole / Math.cos(each / 2);
-    for (let blade = 0; blade < BLADES; blade += 1) {
-      const angle = spin + blade * each;
-      const next = angle + each;
+  const drawRing = ({ radius, width, gaps, speed: way, colors }: (typeof RINGS)[number]) => {
+    context.save();
+    context.rotate(turn * way * TURN);
+    const color = context.createConicGradient(0, 0, 0);
+    colors.forEach((stop, index) => color.addColorStop(index / (colors.length - 1), stop));
+    context.strokeStyle = color;
+    context.lineWidth = width;
+    context.lineCap = "butt";
+    // The same width of gap on every ring, so the inner one doesn't look closed
+    const gap = (GAP * RINGS[0].radius) / radius;
+    gaps.forEach((start, index) => {
+      const end = gaps[index + 1] ?? gaps[0] + 1;
       context.beginPath();
-      context.moveTo(Math.cos(angle + each / 2) * corner, Math.sin(angle + each / 2) * corner);
-      context.lineTo(Math.cos(angle + rim) * SHUTTER, Math.sin(angle + rim) * SHUTTER);
-      context.arc(0, 0, SHUTTER, angle + rim, next + rim);
-      context.lineTo(Math.cos(next + each / 2) * corner, Math.sin(next + each / 2) * corner);
-      context.closePath();
-      const color = hue(0.5 + 0.56 * (0.5 + 0.5 * Math.cos(blade * each + clock * 0.3)));
-      const light = 0.76 + 0.24 * Math.cos(angle + rim + 2.2);
-      const shade = context.createLinearGradient(Math.cos(angle) * hole, Math.sin(angle) * hole, Math.cos(angle + rim + each) * SHUTTER, Math.sin(angle + rim + each) * SHUTTER);
-      shade.addColorStop(0, css(color.map((channel) => channel * light) as Rgb));
-      shade.addColorStop(1, css(color.map((channel) => channel * light * 0.42) as Rgb));
-      context.fillStyle = shade;
-      context.fill();
-      context.strokeStyle = isSmall ? "rgb(5 6 20 / 0.8)" : "rgb(5 6 20 / 0.9)";
-      context.lineWidth = Math.max(pixel * 0.8, 0.007);
+      context.arc(0, 0, radius, (start + gap / 2) * TURN, (end - gap / 2) * TURN);
       context.stroke();
-      if (isSmall) continue;
-      context.beginPath();
-      context.moveTo(Math.cos(angle + each / 2) * corner, Math.sin(angle + each / 2) * corner);
-      context.lineTo(Math.cos(angle + rim) * SHUTTER, Math.sin(angle + rim) * SHUTTER);
-      context.strokeStyle = "rgb(255 255 255 / 0.5)";
-      context.lineWidth = Math.max(pixel, 0.005);
-      context.stroke();
-    }
+    });
+    context.restore();
   };
 
-  const drawPupil = (radius: number) => {
-    const ball = context.createRadialGradient(-0.08, -0.1, 0, 0, 0, SHUTTER);
-    ball.addColorStop(0, "#39335a");
-    ball.addColorStop(0.75, "#0c0a18");
-    ball.addColorStop(1, "#06050d");
-    disc(0, 0, radius);
+  const drawPupil = () => {
+    const radius = PUPIL * pupil.value;
+    const ball = context.createRadialGradient(-radius * 0.2, -radius * 0.35, 0, 0, 0, radius);
+    ball.addColorStop(0, "#3a3458");
+    ball.addColorStop(0.75, "#0f0c1c");
+    ball.addColorStop(1, "#0a0814");
     context.fillStyle = ball;
+    disc(0, 0, radius);
     context.fill();
-  };
-
-  const drawGlints = (hole: number) => {
     context.fillStyle = "#fff";
-    disc(-hole * 0.38, -hole * 0.4, hole * 0.27);
+    disc(-radius * 0.4, -radius * 0.42, radius * 0.29);
     context.fill();
-    context.globalAlpha = 0.8;
-    disc(hole * 0.42, hole * 0.42, hole * 0.12);
+    context.fillStyle = "rgb(255 255 255 / 0.75)";
+    disc(radius * 0.4, radius * 0.4, radius * 0.13);
     context.fill();
-    context.globalAlpha = 1;
   };
 
   const draw = () => {
     const unit = size / 2;
     const density = canvas.width / size;
-    const pixel = 1 / unit / Math.min(density, 1.5);
-    const isSmall = size < 110;
-    const isTiny = size < 44;
-    const lens = LENS[isTiny ? "tiny" : isSmall ? "small" : "large"];
     context.setTransform(unit * density, 0, 0, unit * density, unit * density, unit * density);
     context.clearRect(-1, -1, 2, 2);
     drawOpal();
 
-    const far = Math.max(1, Math.hypot(gaze[0].value, gaze[1].value));
-    const x = gaze[0].value / far;
-    const y = gaze[1].value / far;
-    const toward = Math.atan2(y, x);
-    const lean = Math.hypot(x, y);
-    /** Slides a layer towards what it looks at and turns its face that way. */
-    const layer = (slide: number, scale: number, paint: () => void) => {
-      context.save();
-      context.translate(x * slide, y * slide);
-      context.rotate(toward);
-      context.scale(scale * (1 - lean * slide * 0.35), scale);
-      context.rotate(-toward);
-      paint();
-      context.restore();
-    };
-
     context.save();
     disc(0, 0, WELL);
     context.clip();
-    const deepX = x * lens.slide;
-    const deepY = y * lens.slide;
-    drawWall(deepX, deepY, pixel, isSmall);
-
-    layer(SLIDE.outer, 1 - clamp(zooms[0].value) * 0.09, () => {
-      if (!isSmall) {
-        // Dotted, like the plan in Lab's chart
-        context.strokeStyle = "rgb(255 255 255 / 0.55)";
-        context.lineWidth = 0.007;
-        context.setLineDash([0.007, 0.028]);
-        disc(0, 0, 0.513);
-        context.stroke();
-        context.setLineDash([]);
-      }
-      drawPlates(PLATES.outer, turns[0].value, gap.value, 0, pixel, isSmall);
-    });
-
-    // Swings well over but never quite edge on, where it would be a scratch across the lens
-    const flat = 1 - 0.68 * Math.sin(tumble * TURN) ** 2;
-    const axis = 0.6 + clock * 0.25;
-    const isFlat = flat > 0.985;
-    /** The orbit leans over: far side behind the lens, near side in front. */
-    const orbit = (side: -1 | 1) =>
-      layer(SLIDE.orbit, 1 - clamp(zooms[1].value) * 0.17, () => {
-        context.rotate(axis);
-        context.beginPath();
-        context.rect(-1, side < 0 ? -1 : 0, 2, 1);
-        if (!isFlat) context.clip();
-        context.scale(1, flat);
-        context.rotate(-axis);
-        const ring = isSmall ? { ...PLATES.orbit, from: 0.435 } : PLATES.orbit;
-        drawPlates(ring, turns[1].value, gap.value * 1.5, 4, pixel, isSmall);
-      });
-    if (!isTiny) orbit(-1);
-
-    const since = clock - blinkAt;
-    const blink = blinkAt < 0 || since > 0.3 ? 1 : Math.abs(since / 0.15 - 1) ** 1.6;
-    const hole = Math.max(0.004, Math.min(SHUTTER * 0.93, open.value) * blink);
-    layer(lens.slide, lens.grow * (1 - clamp(zooms[2].value) * 0.12), () => {
-      drawPupil(SHUTTER * 0.98);
-      context.save();
-      disc(0, 0, SHUTTER);
-      context.clip();
-      drawGlints(hole);
-      drawShutter(hole, turns[2].value, pixel, isSmall);
-      context.restore();
-    });
-    if (!isFlat && !isTiny) orbit(1);
-    if (!isStill) drawFlecks(deepX, deepY, unit, isSmall);
-
-    // The glass over it all
-    const glass = context.createLinearGradient(-0.26, -0.7, -0.08, -0.24);
-    glass.addColorStop(0, "rgb(255 255 255 / 0.26)");
-    glass.addColorStop(1, "rgb(255 255 255 / 0)");
+    const glass = context.createRadialGradient(-0.16, -0.33, 0, 0, 0, WELL * 1.1);
+    glass.addColorStop(0, "#2c3150");
+    glass.addColorStop(0.55, "#10121f");
+    glass.addColorStop(1, "#06070c");
     context.fillStyle = glass;
-    context.beginPath();
-    context.ellipse(-0.14, -0.42, 0.42, 0.24, -0.32, 0, TURN);
-    context.fill();
+    context.fillRect(-1, -1, 2, 2);
+    if (!isStill) drawFlecks(unit);
+
+    // The rings and the pupil move as one, as far as the glass has room
+    const outer = (RINGS[0].radius + RINGS[0].width / 2) * zoom.value;
+    const room = Math.max(0, WELL - MARGIN - outer);
+    const far = Math.max(1, Math.hypot(gaze[0].value, gaze[1].value));
+    context.translate((gaze[0].value / far) * room, (gaze[1].value / far) * room);
+    const since = clock - blinkAt;
+    const lid = blinkAt < 0 || since > 0.24 ? 1 : Math.max(0.05, Math.abs(since / 0.12 - 1));
+    context.scale(zoom.value, zoom.value * lid);
+    RINGS.forEach(drawRing);
+    context.scale(1 / zoom.value, 1 / zoom.value);
+    drawPupil();
     context.restore();
 
     disc(0, 0, WELL);
-    context.strokeStyle = "rgb(255 255 255 / 0.7)";
-    context.lineWidth = Math.max(pixel, 0.014);
+    context.strokeStyle = "rgb(255 255 255 / 0.6)";
+    context.lineWidth = Math.max(1 / unit, 0.014);
     context.stroke();
   };
 
@@ -492,12 +270,9 @@ export function startEye(canvas: HTMLCanvasElement, isStill: boolean, initial: E
   const still = () => {
     const pose = POSES[state.mood];
     if (!aim()) gaze[0].goal = gaze[1].goal = 0;
-    open.goal = pose.open;
-    gap.goal = pose.gap;
-    zooms.forEach((zoom) => (zoom.goal = pose.zoom));
-    // At an angle that shows it's an orbit
-    tumble = pose.tumble > 0 ? 0.15 : 0;
-    for (const spring of [open, gap, ...zooms, ...gaze]) spring.settle();
+    zoom.goal = pose.zoom;
+    pupil.goal = pose.pupil;
+    for (const spring of [zoom, pupil, ...gaze]) spring.settle();
     draw();
   };
 
@@ -526,10 +301,7 @@ export function startEye(canvas: HTMLCanvasElement, isStill: boolean, initial: E
 
   return {
     set(next: EyeState) {
-      if (next.mood !== state.mood) {
-        nextClick = clock;
-        nextGlance = clock;
-      }
+      if (next.mood !== state.mood) nextGlance = clock;
       state = next;
       if (isStill && size > 0) still();
     },
@@ -540,5 +312,3 @@ export function startEye(canvas: HTMLCanvasElement, isStill: boolean, initial: E
     },
   };
 }
-
-const clamp = (value: number) => Math.min(1, Math.max(0, value));
