@@ -46,7 +46,8 @@ for (let index = 0; index < COUNT * 0.08; index += 1) add("plaid:card", day(Math
 for (let index = 0; index < COUNT * 0.08; index += 1) add("plaid:card", day(Math.floor(random() * DAYS)), -(20 + random() * 180), `LOBLAWS ${1000 + Math.floor(random() * 50)}`, "spending", ["Food", "Groceries"]);
 for (let index = 0; index < 400; index += 1) {
   const [amount, ago] = [100 + index * 3 + random(), 3 + Math.floor(random() * (DAYS - 10))];
-  add("plaid:bank", day(ago), -amount, "TFR-TO 5524"), add("plaid:card", day(ago - 1), amount, "PAYMENT RECEIVED THANK YOU");
+  add("plaid:bank", day(ago), -amount, "TFR-TO 5524");
+  add("plaid:card", day(ago - 1), amount, "PAYMENT RECEIVED THANK YOU");
 }
 while (transactions.length < COUNT) {
   const shop = pick(shops);

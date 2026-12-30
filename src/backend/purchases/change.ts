@@ -268,6 +268,8 @@ export interface ChangeRequest {
   loaded: Loaded;
 }
 
+const KEPT = 200;
+
 export async function carryOutChange(db: Db, spaceId: string, { id, revision, change, loaded }: ChangeRequest): Promise<Changed & Pick<Outcome, "counts" | "left">> {
   // One at a time for each person: a second try waits here and then finds the first one done
   const [plan] = await db.query<{ revision: number }>("select revision from plans where is_current for update");
@@ -280,7 +282,9 @@ export async function carryOutChange(db: Db, spaceId: string, { id, revision, ch
     };
   }
   if (plan?.revision !== revision) throw new RevisionConflict();
-  await db.query("delete from purchase_changes where expires_at < now()");
+  // The page remembers 100 steps back, so more than twice that is of no use to anyone
+  await db.query(`delete from purchase_changes where expires_at < now()
+    or id in (select id from purchase_changes order by made_at desc offset ${KEPT})`);
   // One half of a move says nothing, and nobody sees it. Without them, undoing is exact.
   await db.query(`update transactions t set event_id = null where t.event_id is not null and ${IS_ALONE}`);
   await nameMerchants(db, spaceId);
