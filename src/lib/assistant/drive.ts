@@ -1,14 +1,15 @@
 import type { AssetKind, BudgetLineItem, BudgetPlan, Scenario } from "@/types/budget";
 import { calculate } from "@/lib/assistant/calculate";
 import { flyTo, playInLab, pointAt, setBoard, showInExplore } from "@/lib/assistant/stage";
-import { answerQuery, describeMoves, describeScreen, getShopKeys, Refs, type Answer } from "@/lib/assistant/look";
+import { BooksProblem, type Books, type Change as PurchaseChange } from "@/lib/assistant/books";
+import { createLocalBooks } from "@/lib/assistant/local-books";
+import { describePlan, describeScreen, Refs, toBookQuery, toBriefMoves, withRefs, type Answer } from "@/lib/assistant/look";
 import type { ToolInput, ToolName, ToolResult } from "@/lib/assistant/tools";
 import { getNetWorth, getNetWorthOutlook, guessAssetKind } from "@/lib/assets";
 import { localToday } from "@/lib/bank-csv";
 import type { BudgetContextType } from "@/lib/budget-context";
 import { createId, getCategoryPath, getSubtreeCategoryIds, getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
-import { findUntidyMoves } from "@/lib/assistant/moves";
-import { getOwnAccounts, linkTransactions } from "@/lib/transfers";
+import { getOwnAccounts } from "@/lib/transfers";
 import { setCollapsed } from "@/lib/collapsed-sections";
 import { getInterestPlusExtra, suggestDebtCategory } from "@/lib/debt";
 import {
@@ -26,8 +27,7 @@ import {
 import { avoidTints, getStartTint, tintOf } from "@/lib/lab-colors";
 import { getLabBasis, getProjection } from "@/lib/lab-share";
 import { getMonthlyContribution, projectNetWorth } from "@/lib/projection";
-import { CATEGORY_SEPARATOR, createResolver, isTransferTarget, merchantKey, NOT_SPENDING, removeTransactions, sortTransaction, TRANSFER, transferWith, type SpendingLog, type Transaction } from "@/lib/spending";
-import { retag, type OwnTags, type ShopTags } from "@/lib/spending-tags";
+import { CATEGORY_SEPARATOR, isTransferTarget, NOT_SPENDING, removeTransactions, TRANSFER, transferWith } from "@/lib/spending";
 import { openTransactions, setDashboardView, type DashboardView } from "@/lib/url-state";
 import { formatMoney, formatWholeMoney } from "@/lib/utils";
 
@@ -41,6 +41,10 @@ export interface Question {
 export interface Host {
   /** As it is now, after everything that has been done so far. */
   budget: () => BudgetContextType;
+  /** All the purchases, when there can be more of them than the page has. */
+  books?: Books;
+  /** Whether Explore can open without reading years of purchases first. */
+  hasHistory?: () => boolean;
   /** Runs a change and has the page show it before going on. */
   apply: (change: () => void) => void;
   ask: (question: Question) => Promise<boolean>;
@@ -60,6 +64,8 @@ interface Job {
   alwaysAsks?: boolean;
   /** Where the O goes before anything changes. */
   first?: () => string | null;
+  /** All of it at once, somewhere else. The steps then only point at what came of it. */
+  commit?: () => Promise<void>;
   /** One at a time, so they can be watched. Each says what to point at. */
   steps: (() => string | null | void)[];
   did: string;
@@ -107,6 +113,7 @@ const VIEW_NAMES: Record<DashboardView, string> = {
 
 export function createDriver(host: Host) {
   const refs = new Refs();
+  const books = host.books ?? createLocalBooks(host.budget);
   const plan = () => host.budget().state;
   const log = () => host.budget().spending;
 
@@ -471,147 +478,81 @@ export function createDriver(host: Host) {
         did: `Removed ${nameSome(names, "things")}`,
       };
     },
-
-    organize({ groups = [], names = [], links = [], linkTransfers = false }: ToolInput<"organize_purchases">): Job {
-      const { transactions } = log();
-      const keysByShop = getShopKeys(log());
-      const unknown: string[] = [];
-      const findKeys = (said: string): string[] => {
-        const found = refs.find(said);
-        const keys = keysByShop.get(found?.kind === "h" ? found.id : said.trim().toLowerCase());
-        if (!keys) unknown.push(said);
-        return [...(keys ?? [])];
-      };
-      const byKey = new Map<string, Transaction[]>();
-      for (const transaction of transactions) {
-        const key = merchantKey(transaction.label);
-        byKey.set(key, [...(byKey.get(key) ?? []), transaction]);
-      }
-      const ready = groups.map(({ shops = [], purchases = [], to, account, kind, need, unsure = false }) => {
-        const own = purchases.flatMap((ref) => {
-          const found = refs.find(ref);
-          if (found?.kind !== "t") unknown.push(ref);
-          return found?.kind === "t" ? [found.id] : [];
-        });
-        return { keys: [...new Set(shops.flatMap(findKeys))], own, to, target: to ? findTarget(to, account) : undefined, kind, need, unsure };
-      });
-      const moves = linkTransfers ? findUntidyMoves(plan(), log()).sure.map((sides) => sides.map(({ id }) => id)) : [];
-      for (const sides of links) {
-        const ids = sides.flatMap((ref) => {
-          const found = refs.find(ref);
-          if (found?.kind !== "t") unknown.push(ref);
-          return found?.kind === "t" ? [found.id] : [];
-        });
-        if (ids.length > 1) moves.push(ids);
-      }
-      const tidy = names.flatMap(({ shop, name }) => findKeys(shop).map((key): [string, string] => [key, name]));
-      const tidyNames = new Map(tidy);
-      const isAnything = ready.some(({ keys, own, target, kind, need }) => (keys.length > 0 || own.length > 0) && (target || kind || need)) || tidy.length > 0 || moves.length > 0;
-      if (!isAnything) {
-        if (linkTransfers) throw new Problem("No two sides fit each other without a doubt, so there’s nothing to link.");
-        throw new Problem(unknown.length > 0
-          ? `There’s nothing called ${unknown.slice(0, 5).join(", ")}. Use references like h1 from query_purchases with group shop.`
-          : "Give each group its shops, and where they go (to) or what they are (kind).");
-      }
-
-      const sorting = ready.filter(({ target }) => target !== undefined);
-      const describing = ready.filter(({ kind, need }) => kind || need);
-      const countOf = ({ keys, own }: (typeof ready)[number]) => keys.reduce((sum, key) => sum + (byKey.get(key)?.length ?? 0), own.length);
-      const sorted = sorting.reduce((sum, group) => sum + countOf(group), 0);
-      const described = new Set(describing.flatMap(({ keys }) => keys)).size;
-      const did = [
-        sorted > 0 && `Sorted ${plural(sorted, "purchase")}${sorting.length === 1 ? ` into ${nameOfTarget(sorting[0].target!)}` : ` into ${sorting.length} places`}`,
-        described > 0 && `${sorted > 0 ? "described" : "Described"} ${plural(described, "shop")}`,
-        moves.length > 0 && `${sorted + described > 0 ? "linked" : "Linked"} ${plural(moves.length, "transfer")}`,
-        sorted + described + moves.length === 0 && `Tidied ${plural(tidy.length, "name")}`,
-      ].filter(Boolean).join(" and ");
-      const moved = new Set(moves.flat());
-      const places = new Set(sorting.flatMap(({ keys, own }) => [...keys.flatMap((key) => byKey.get(key)?.map(({ date }) => date) ?? []),
-        ...transactions.filter(({ id }) => own.includes(id)).map(({ date }) => date)]).concat(transactions.filter(({ id }) => moved.has(id)).map(({ date }) => date)));
-      const latest = [...places].sort().at(-1);
-
-      /** What an AI says about these shops, on top of what's known. */
-      const describe = (group: Pick<(typeof ready)[number], "keys" | "own" | "kind" | "need" | "unsure">, before: SpendingLog): SpendingLog => {
-        const said: Record<string, string> = group.need ? { need: group.need } : {};
-        const tagsOf = (path: string[]) => ({ path, tags: said, unsure: group.unsure });
-        const shops: [string, ShopTags][] = group.keys.map((key) => {
-          const known = before.tags?.shops[key];
-          const label = byKey.get(key)?.[0];
-          const path = group.kind ?? known?.path ?? label?.category?.split(CATEGORY_SEPARATOR) ?? ["Other"];
-          return [key, { ...tagsOf(path), tags: { ...known?.tags, ...said }, name: tidyNames.get(key) ?? known?.name ?? label?.label.trim() ?? key }];
-        });
-        const own = group.own.map((id): [string, OwnTags] => [id, group.kind ? tagsOf(group.kind) : { ...before.tags?.own[id], tags: { ...before.tags?.own[id]?.tags, ...said } }]);
-        const angles = group.need ? [{ id: "need", label: "Need or want" }] : [];
-        return { ...before, tags: retag(before.tags, { angles, shops: Object.fromEntries(shops), own: Object.fromEntries(own) }) };
-      };
-      const change = (run: (before: SpendingLog) => SpendingLog) => host.apply(() => host.budget().updateSpending(run(log()), did));
-
-      // Big groups go in slices, so there's something to watch
-      const slices = ready.flatMap((group) => {
-        const size = Math.max(1, Math.ceil(group.keys.length / 4));
-        return Array.from({ length: Math.max(1, Math.ceil(group.keys.length / size)) }, (_, index) => ({
-          ...group, keys: group.keys.slice(index * size, (index + 1) * size), own: index === 0 ? group.own : [],
-        }));
-      });
-      return {
-        page: sorted + moves.length > 0 && latest ? () => openTransactions(latest.slice(0, 7)) : goTo("explore"),
-        question: `${did.replace(/^Sorted/, "Sort").replace(/^Described/, "Describe").replace(/^Tidied/, "Tidy").replace(/^Linked/, "Link").replace(" and linked", " and link").replace(" and described", " and describe")}?`,
-        lines: [
-          ...ready.map((group) => [
-            `${plural(countOf(group), "purchase")}${group.keys.length > 0 ? ` from ${group.keys.length === 1 ? tidyNames.get(group.keys[0]) ?? byKey.get(group.keys[0])?.[0].label : `${group.keys.length} shops`}` : ""}`,
-            group.target && `to ${nameOfTarget(group.target)}`, group.kind?.join(CATEGORY_SEPARATOR), group.need,
-          ].filter(Boolean).join(", ")),
-          ...moves.slice(0, 12).map((ids) => {
-            const sides = transactions.filter(({ id }) => ids.includes(id));
-            return `${formatMoney(Math.abs(sides[0]?.amount ?? 0))}: ${sides.map(({ label, date }) => `${label.trim()}, ${date}`).join(" with ")}`;
-          }),
-          ...(moves.length > 12 ? [`and ${plural(moves.length - 12, "more transfer")}`] : []),
-          ...(tidy.length > 0 ? [`${plural(tidy.length, "name")} tidied up`] : []),
-        ],
-        steps: [
-          ...slices.map((group) => () => {
-            change((before) => {
-              let next = group.kind || group.need ? describe(group, before) : before;
-              if (group.target !== undefined) {
-                for (const key of group.keys) {
-                  const [any] = byKey.get(key) ?? [];
-                  if (any) next = sortTransaction(next, plan(), any.id, group.target, "merchant");
-                }
-                for (const id of group.own) next = sortTransaction(next, plan(), id, group.target, "one");
-              }
-              return next;
-            });
-            const seen = group.own[0] ?? byKey.get(group.keys[0] ?? "")?.find(({ date }) => date.startsWith(latest?.slice(0, 7) ?? ""))?.id;
-            return seen && sorted > 0 ? `[data-transaction="${seen}"]` : null;
-          }),
-          ...(moves.length > 0 ? [() => {
-            change((before) => moves.reduce((next, ids) => linkTransactions(next, ids), before));
-            const seen = transactions.find(({ id, date }) => moved.has(id) && date.startsWith(latest?.slice(0, 7) ?? ""))?.id;
-            return seen ? `[data-transaction="${seen}"]` : null;
-          }] : []),
-          ...(tidy.length > 0 ? [() => change((before) => {
-            const shops = tidy.flatMap(([key, name]): [string, ShopTags][] => {
-              const known = before.tags?.shops[key];
-              return known ? [[key, { ...known, name }]] : [];
-            });
-            return shops.length > 0 ? { ...before, tags: retag(before.tags, { angles: [], shops: Object.fromEntries(shops), own: {} }) } : before;
-          })] : []),
-        ],
-        did,
-        details: () => {
-          const resolve = createResolver(plan(), log());
-          const waiting = log().transactions.filter(({ target }) => resolve(target) === null);
-          return {
-            purchasesStillWaiting: waiting.length,
-            shopsStillWaiting: new Set(waiting.map(({ label }) => merchantKey(label))).size,
-            shopsWithoutAKind: new Set(log().transactions.filter(({ label, target }) => resolve(target) !== NOT_SPENDING && !log().tags?.shops[merchantKey(label)])
-              .map(({ label }) => merchantKey(label))).size,
-            ...(unknown.length > 0 && { notFound: unknown.slice(0, 20) }),
-          };
-        },
-      };
-    },
   };
+
+  async function organize({ groups = [], names = [], links = [], linkTransfers = false }: ToolInput<"organize_purchases">): Promise<Job> {
+    const unknown: string[] = [];
+    const purchasesOf = (said: string[]) => said.flatMap((ref) => {
+      const found = refs.find(ref);
+      if (found?.kind !== "t") unknown.push(ref);
+      return found?.kind === "t" ? [found.id] : [];
+    });
+    /** By name, with what was said for whichever isn't there. */
+    const saidAs = new Map<string, string>();
+    const shopOf = (said: string) => {
+      const found = refs.find(said);
+      const shop = found?.kind === "h" ? found.id : said.trim().toLowerCase();
+      saidAs.set(shop, said);
+      return shop;
+    };
+    const change: PurchaseChange = {
+      groups: groups.map(({ shops = [], purchases = [], to, account, kind, need, unsure = false, everything }) => ({
+        shops: shops.map(shopOf), purchases: purchasesOf(purchases), kind, need, unsure, everything, target: to ? findTarget(to, account) : undefined,
+      })),
+      links: links.map(purchasesOf).filter(({ length }) => length > 1),
+      linkTransfers,
+      names: names.map(({ shop, name }) => ({ shop: shopOf(shop), name })),
+    };
+    const found = await books.prepare(change);
+    unknown.push(...found.missing.map((shop) => saidAs.get(shop) ?? shop));
+    const ready = found.groups.map((group, index) => ({ ...group, ...change.groups[index], shops: group.shops, purchases: group.purchases }));
+    const { moves, tidied, described, month, kept } = found;
+    const sorting = ready.filter(({ target }) => target !== undefined);
+    const sorted = sorting.reduce((sum, { purchases }) => sum + purchases, 0);
+    const isAnything = ready.some(({ shops, purchases, target, kind, need }) => (shops > 0 || purchases > 0) && (target || kind || need)) || tidied > 0 || moves.count > 0;
+    if (!isAnything) {
+      if (linkTransfers) throw new Problem("No two sides fit each other without a doubt, so there’s nothing to link.");
+      throw new Problem(unknown.length > 0
+        ? `There’s nothing called ${unknown.slice(0, 5).join(", ")}. Use references like h1 from query_purchases with group shop.`
+        : "Give each group its shops, and where they go (to) or what they are (kind).");
+    }
+
+    const did = [
+      sorted > 0 && `Sorted ${plural(sorted, "purchase")}${sorting.length === 1 ? ` into ${nameOfTarget(sorting[0].target!)}` : ` into ${sorting.length} places`}`,
+      described > 0 && `${sorted > 0 ? "described" : "Described"} ${plural(described, "shop")}`,
+      moves.count > 0 && `${sorted + described > 0 ? "linked" : "Linked"} ${plural(moves.count, "transfer")}`,
+      sorted + described + moves.count === 0 && `Tidied ${plural(tidied, "name")}`,
+    ].filter(Boolean).join(" and ");
+    const tidyNames = new Map(change.names.map(({ shop, name }) => [shop, name]));
+    const isOnList = sorted + moves.count > 0 && month !== undefined;
+    const point = (id: string | undefined) => () => (id && isOnList ? `[data-transaction="${id}"]` : null);
+    let left: Awaited<ReturnType<Books["carryOut"]>> | undefined;
+    return {
+      page: isOnList ? () => openTransactions(month) : host.hasHistory?.() ?? true ? goTo("explore") : undefined,
+      question: `${did.replace(/^Sorted/, "Sort").replace(/^Described/, "Describe").replace(/^Tidied/, "Tidy").replace(/^Linked/, "Link").replace(" and linked", " and link").replace(" and described", " and describe")}?`,
+      lines: [
+        ...ready.map((group, index) => [
+          `${plural(group.purchases, "purchase")}${group.shops > 0 ? ` from ${group.shops === 1 ? tidyNames.get(change.groups[index].shops[0]) ?? group.shop : `${group.shops} shops`}` : ""}`,
+          group.target && `to ${nameOfTarget(group.target)}`, group.kind?.join(CATEGORY_SEPARATOR), group.need,
+        ].filter(Boolean).join(", ")),
+        ...moves.examples.map((sides) =>
+          `${formatMoney(Math.abs(sides[0]?.amount ?? 0))}: ${sides.map(({ label, date }) => `${label.trim()}, ${date}`).join(" with ")}`),
+        ...(moves.count > moves.examples.length ? [`and ${plural(moves.count - moves.examples.length, "more transfer")}`] : []),
+        ...(tidied > 0 ? [`${plural(tidied, "name")} tidied up`] : []),
+      ],
+      commit: async () => {
+        if (isOnList) await books.openMonth(month);
+        left = await books.carryOut(change, did);
+      },
+      steps: [...ready.map(({ sample }) => point(sample)), ...(moves.count > 0 ? [point(moves.sample)] : [])],
+      did,
+      details: () => ({
+        purchasesStillWaiting: left?.purchases, shopsStillWaiting: left?.shops, shopsWithoutAKind: left?.withoutKind,
+        ...(kept > 0 && { leftWhereSomebodyPutThem: kept }),
+        ...(unknown.length > 0 && { notFound: unknown.slice(0, 20) }),
+      }),
+    };
+  }
 
   /** Everything in one go, whatever it touches, with one question and one Undo. */
   function changePlan({ changes }: ToolInput<"change_plan">): Job {
@@ -695,9 +636,14 @@ export function createDriver(host: Host) {
     // First there, then the change. A list is one trip: from then on only the outline moves
     const first = job.first?.();
     if (first) await flyTo(first);
+    if (job.commit) {
+      if (host.isStopped()) return { did: "Stopped", problem: "The person stopped it before anything changed." };
+      await job.commit();
+    }
     const pace = paceOf(steps.length);
     for (const step of steps) {
       // What has been done stays, and one Undo takes it back
+      if (host.isStopped() && job.commit) break;
       if (host.isStopped()) return { did: "Stopped partway", problem: "The person stopped it before everything was done." };
       pointAt(step() ?? null);
       await host.wait(pace);
@@ -786,31 +732,42 @@ export function createDriver(host: Host) {
   }
 
   async function ask({ queries = [], transfers }: ToolInput<"query_purchases">): Promise<ToolResult> {
-    if (log().transactions.length === 0) throw new Problem("There are no purchases yet. They come from Lunch Money or a bank file: Transactions has both.");
     if (queries.length === 0 && !transfers) throw new Problem("Give at least one question, or transfers.");
-    const answers = queries.map((query) => answerQuery(plan(), log(), query, refs, localToday()));
-    const problem = answers.find((answer) => "problem" in answer);
-    if (problem && "problem" in problem) throw new Problem(problem.problem);
-    const ready = answers as Answer[];
+    const { total, answers, moves } = await books.look({ queries: queries.map((query) => toBookQuery(plan(), query, refs)), transfers, today: localToday() });
+    if (total === 0) throw new Problem("There are no purchases yet. They come from Lunch Money or a bank file: Transactions has both.");
+    const ready = answers.map((answer) => {
+      if ("problem" in answer) throw new Problem(answer.problem);
+      return withRefs(answer, refs);
+    });
     const shown = ready.find(({ title }) => title);
     if (shown) {
       await visit(goTo("plan"));
       host.apply(() => setBoard({ id: createId(), answer: shown, about: queries[ready.indexOf(shown)].text }));
       await flyTo("[data-assistant-board]");
     }
-    return { did: `Looked through ${plural(log().transactions.length, "purchase")}`, answers: ready, ...(transfers && { transfers: describeMoves(plan(), log(), refs) }) };
+    return { did: `Looked through ${plural(total, "purchase")}`, answers: ready satisfies Answer[], ...(moves && { transfers: toBriefMoves(moves, refs) }) };
+  }
+
+  /** Purchases to remove can be from any month, and removing works on what the page has. */
+  async function bringPurchases({ changes }: ToolInput<"change_plan">): Promise<void> {
+    const ids = changes.flatMap(({ do: action, ref }) => {
+      const found = action === "remove" && ref ? refs.find(ref) : null;
+      return found?.kind === "t" && !log().transactions.some(({ id }) => id === found.id) ? [found.id] : [];
+    });
+    if (ids.length > 0) await books.bring(ids);
   }
 
   async function carryOutTool(name: ToolName, input: unknown): Promise<ToolResult> {
     switch (name) {
       case "change_plan":
         try {
+          await bringPurchases(input as ToolInput<"change_plan">);
           return await carryOut(changePlan(input as ToolInput<"change_plan">));
         } finally {
           coming = new Set();
         }
       case "organize_purchases":
-        return carryOut(jobs.organize(input as ToolInput<"organize_purchases">));
+        return carryOut(await organize(input as ToolInput<"organize_purchases">));
       case "query_purchases":
         return ask(input as ToolInput<"query_purchases">);
       case "calculate": {
@@ -852,6 +809,7 @@ export function createDriver(host: Host) {
         const { canUndo, undo } = host.budget();
         if (!canUndo) return { did: "Nothing to undo", problem: "There’s nothing to undo." };
         host.apply(undo);
+        await books.finish();
         return { did: "Undid the last change" };
       }
       default:
@@ -865,12 +823,16 @@ export function createDriver(host: Host) {
       try {
         return await carryOutTool(name, input);
       } catch (error) {
-        if (error instanceof Problem) return { did: "That didn’t work", problem: error.message };
+        if (error instanceof Problem || error instanceof BooksProblem) return { did: "That didn’t work", problem: error.message };
         console.error("Assistant:", error);
         return { did: "That didn’t work", problem: "Something went wrong on the page." };
       }
     },
-    describeScreen: () => describeScreen(plan(), log(), refs, VIEW_NAMES[host.page()], localToday()),
+    /** With books elsewhere, whoever keeps those says what's in them. */
+    describeScreen: () => {
+      const page = VIEW_NAMES[host.page()];
+      return host.books ? describePlan(plan(), refs, page, localToday()) : describeScreen(plan(), log(), refs, page, localToday());
+    },
   };
 }
 

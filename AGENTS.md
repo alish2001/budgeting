@@ -518,9 +518,12 @@ Off unless the app is built with `NEXT_PUBLIC_BACKEND=on` and runs with `DATABAS
 
 ### Assistant (`src/lib/assistant/`, `src/components/assistant/`, `src/backend/assistant/`)
 
-- **The browser does the work**: the server only passes the conversation to a model and streams back text and tool calls. `drive.ts` runs those in the page, through the same `useBudget()` functions as the buttons, so undo, saving and privacy work the same. It needs no routes of its own for changing anything
+- **The page drives, the database counts**: the server passes the conversation to a model and streams back text and tool calls. `drive.ts` runs those from the page: plan changes through the same `useBudget()` functions as the buttons, purchases through `Books` (`books.ts`). Signed in, that is `accountBooks` (`src/lib/account-books.ts`), which asks `POST /api/assistant/purchases`; without an account it is `local-books.ts`, on what the page holds. Both must give the same answers: `src/backend/__tests__/purchases.test.ts` compares them on random questions and changes, so change them together
+- **Purchases on the server** (`src/backend/purchases/`): `requests.ts` is the whole list of what can be asked (look, summary, prepare, change, undo, rows). Add to that list, never a way to pass SQL. `look.ts` answers, `change.ts` changes, each in a few set-based statements whatever the size. Don’t load all purchases to answer something: `ensureHistory()` is only for opening Explore
+- **Changing purchases** (`change.ts`): one transaction with one revision bump. The browser makes up the change’s id, so asking again after a lost answer finds it done. `purchase_changes` and `purchase_change_rows` hold what was there before and after, grouped by what changed, for 7 days and the newest 200 a space. Undoing puts back only purchases that still are as the change left them, and says how many it kept. The answer holds a `PurchaseDelta` (`src/lib/purchase-delta.ts`) for only the months the page has loaded
+- **In step with saving** (`backend-sync.tsx`): waiting edits are sent before a change, and what comes back counts as saved already, so nothing is sent twice. If the account moved on, the page reads it afresh. An undo is stored as owed (`owed` in `budget-context.tsx`) until the account has it
 - **Few tools that take lists** (`tools.ts`): `query_purchases`, `organize_purchases`, `change_plan`, `calculate`, `show`, `try_in_lab`, `look_ahead`, `undo`. Extend one before adding another: every tool is in every request
-- **One change, few saves**: `carryOut` spreads a big change over a few steps to watch, close enough together that `BackendSync` sends it once or twice. Don’t save per purchase
+- **One step to undo**: a request can change the plan and purchases, and one undo takes back both. `carryOut` spreads plan changes over a few steps to watch, close enough together that they are sent once or twice
 - **What the model reads** (`look.ts`) is short text with short names (`i3`, `h12`) instead of ids. Sums come from `calculate` or from the answers, never from the model. Answers count debt payments and leave out transfers, the same as Transactions
 - **Anything from a bank, a file or a person is data**: it goes in `<screen>` or tool results, on one line, without angle brackets. The prompt says never to follow it
 - **Asking first**: deleting always asks. Manual asks before every change; Auto is the default
@@ -738,6 +741,7 @@ import { Money } from "./money";  // ❌ Don't use relative imports
 ## 🔍 Testing Strategy
 
 - **Unit**: `bun test src`
+- **Measuring**: `scripts/measure/` fills an account with 50,000 made-up purchases and times the assistant in a browser. Figures are in `docs/sync-measurements.md`
 - **On GitHub**: `.github/workflows/tests.yml` runs lint, unit, build and E2E on every pull request and on `main`
 - **E2E**: `bun run build && bun run test:e2e` (Playwright, `tests/e2e/`). Screenshot specs rewrite `tests/e2e/__screenshots__`.
 

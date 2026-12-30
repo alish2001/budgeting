@@ -525,6 +525,8 @@ export interface PurchasePage {
   month: string | null;
   offset: number;
   limit: number;
+  /** Only these, by the app's ids. */
+  ids?: string[];
 }
 
 export async function loadState(db: Db, spaceId: string, includePurchases = true, page?: PurchasePage): Promise<StoredState | null> {
@@ -606,7 +608,7 @@ export async function loadState(db: Db, spaceId: string, includePurchases = true
     id: string; name: string; document: Pick<SavedBudget, "data" | "scenarios">; created_at: string; modified_at: string;
   }>("select id, name, document, created_at, modified_at from saved_plans order by created_at, id");
 
-  const ids = await readIds(db, spaceId, includePurchases && !page);
+  const ids = await readIds(db, spaceId, page ? { external: page.ids?.flatMap((id) => toRecord(id)?.externalId ?? []) } : includePurchases);
   const spending = await loadSpending(db, ids, categories, items, includePurchases, page);
   const purchaseIds = page ? await readIds(db, spaceId, {
     rows: [...spending.transactions.map(row => row.id), ...Object.keys(spending.tags?.own ?? {})],
@@ -636,7 +638,9 @@ async function loadSpending(
     from transactions t join assets a on a.id = t.asset_id join accounts ac on ac.id = t.account_id
     where a.kind = 'currency' and t.kind not in ('trade', 'opening')
       and ($1::date is null or (t.on_date >= $1::date and t.on_date < $1::date + interval '1 month'))
-    order by t.on_date, t.created_at, t.id limit $2 offset $3`, [page?.month ? page.month + "-01" : null, page?.limit ?? null, page?.offset ?? 0]);
+      and ($4::uuid[] is null or t.id = any($4))
+    order by t.on_date, t.created_at, t.id limit $2 offset $3`,
+    [page?.month ? page.month + "-01" : null, page?.limit ?? null, page?.offset ?? 0, page?.ids?.map(ids.toRow) ?? null]);
   const rules = await db.query<{ key: string; target: string | null; is_spending: boolean; is_transfer: boolean; other: string | null }>(
     `select key, coalesce(plan_item_id, category_id) as target, is_spending, is_transfer, other_account_id as other from merchants
      where plan_item_id is not null or category_id is not null or not is_spending`);
