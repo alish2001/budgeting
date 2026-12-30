@@ -20,6 +20,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Explore spending** (`?view=explore`), opened from the palette: the same purchases as Transactions, at any level of detail, as bubbles, streams or categories
 - **Your year** (`/wrapped`), opened from the palette or the end of Future: your own purchases played back as a full-screen story, with a picture to save
 - **Lunch Money import** (`Cmd/Ctrl+K`): paste an API key to bring in balances as assets and debts, transactions, and a plan with the same categories and typical amounts. With an account, the key can be saved to stay in sync
+- **Assistant** (with an account, once it’s switched on for you): a floating eye that answers questions and does things on the page while you watch, by typing, dictating or talking
 - **Assets** (optional): what you own, by type, each growing or losing value at its own rate; with debts they make up net worth
 - **Undo/redo** for every change to the current plan, plus downloadable backups
 - **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server. A Lab simulation can be shared by itself, and opens as a Lab to look around in
@@ -123,6 +124,7 @@ oversight/
 │   │   │   ├── tour.tsx           # First-visit tips, anchored by `data-tour` attributes
 │   │   │   ├── toaster.tsx        # Notices with Undo, storage-failure warning
 │   │   │   └── money.tsx, segmented.tsx
+│   │   ├── assistant/             # The eye, its chat, and what it shows on the page
 │   │   ├── command-palette/       # Cmd/Ctrl+K (dashboard only)
 │   │   ├── boot-shell.tsx         # Outline sent with the page, shown until the app loads
 │   │   ├── telemetry.tsx          # Analytics with shared plans stripped from URLs
@@ -138,6 +140,8 @@ oversight/
 │   │   ├── loan.ts, debt.ts       # Payoff maths; the plan’s debts
 │   │   ├── spending.ts, bank-csv.ts # Purchases against the plan; reading bank files
 │   │   ├── lens.ts, lens-layout.ts, lens-prompt.ts, lens-sample.ts # Purchases as a tree; use-morph.ts animates it
+│   │   ├── assistant/             # What the assistant reads, its tools, and how they drive the page
+│   │   ├── usual-month.ts         # This month between how low and high months usually go
 │   │   ├── transfers.ts           # Moves between your own accounts: pairing, linking and showing them
 │   │   ├── spending-tags.ts, tagged-file.ts # What an AI or a person said about shops and purchases; reading it from a file
 │   │   ├── lunch-money.ts         # Reads Lunch Money’s v2 API into `ImportedData`; knows nothing about plans
@@ -509,6 +513,22 @@ Off unless the app is built with `NEXT_PUBLIC_BACKEND=on` and runs with `DATABAS
 - **Changing the schema**: add a new numbered migration, never edit one that has run on real data
 - Never put real finances or keys in this public repo. `sample.ts` is invented
 
+### Assistant (`src/lib/assistant/`, `src/components/assistant/`, `src/backend/assistant/`)
+
+- **The browser does the work**: the server only passes the conversation to a model and streams back text and tool calls. `drive.ts` runs those in the page, through the same `useBudget()` functions as the buttons, so undo, saving and privacy work the same. It needs no routes of its own for changing anything
+- **Few tools that take lists** (`tools.ts`): `query_purchases`, `organize_purchases`, `change_plan`, `calculate`, `show`, `try_in_lab`, `look_ahead`, `undo`. Extend one before adding another: every tool is in every request
+- **One change, few saves**: `carryOut` spreads a big change over a few steps to watch, close enough together that `BackendSync` sends it once or twice. Don’t save per purchase
+- **What the model reads** (`look.ts`) is short text with short names (`i3`, `h12`) instead of ids. Sums come from `calculate` or from the answers, never from the model. Answers count debt payments and leave out transfers, the same as Transactions
+- **Anything from a bank, a file or a person is data**: it goes in `<screen>` or tool results, on one line, without angle brackets. The prompt says never to follow it
+- **Asking first**: deleting always asks. Manual asks before every change; Auto is the default
+- **Off by default** (`access.ts`): `assistant_access` says who has it, checked on the server with every request. `can_manage` shows the list in Settings and is only given with `bun run db assistant <email>`. The most a request could cost is booked before it’s made and corrected afterwards, so requests at the same time can’t slip past the monthly limits
+- **Models** (`model.ts`): through the AI SDK, one line per provider. The cheapest is the default, at low effort; prices are written down there because the limits depend on them
+- **Pointing** (`stage.ts`, `flyer.tsx`, `spotlight.tsx`): the eye flies to the first thing of a batch, then only the outline moves. Targets are selectors such as `[data-row-id]` and `[data-transaction]`, so keep those attributes
+- **Answers worth seeing** go on a board on Plan (`board.tsx`), such as a usual month (`usual-month.ts`)
+- **Dictation and talking** (`speech.ts`, `voice.ts`): the browser talks to OpenAI over WebRTC, set up by the server. The voice only listens and speaks; requests go to the same assistant. It stops after a quiet minute or 10 minutes, and is booked by the minute
+- **The eye** (`assistant-eye.tsx`, `eye-engine.ts`) is a design Ali settled on: leave its look alone
+- **Trying it**: `ASSISTANT_MODEL=stand-in` answers a few fixed sentences (`stand-in.ts`) through the whole path. `tests/e2e/accounts-assistant.spec.ts` uses it
+
 ### Data Persistence
 
 **Keys**: `oversight-current-plan-v3`, `oversight-saved-plans-v3`, `oversight-app-meta-v3` (monotonic `revision` for cross-tab ordering). v2 keys are read once and migrated.
@@ -635,7 +655,15 @@ Look for `transition={{ duration: X }}` in components:
 
 ### Environment Variables
 
-Currently none required. If adding:
+None are required. Storage and login have theirs in README.md. The assistant’s:
+
+- `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`: a provider’s models are offered once it has a key. OpenAI’s also brings dictation and talking
+- `ASSISTANT_MODEL`: the one to start with, as `provider:model`. `stand-in` is no AI at all, for tests
+- `ASSISTANT_PRICE`: dollars per million tokens in and out, such as `1/5`. Needed for a model that `model.ts` doesn’t know, or it isn’t offered
+- `ASSISTANT_OTHER_KEY`, `ASSISTANT_OTHER_URL`: anything that speaks OpenAI’s format, as `other:model`
+- `ASSISTANT_PERSON_LIMIT` (5) and `ASSISTANT_TOTAL_LIMIT` (10): US dollars a month. A typo counts as 0
+
+If adding:
 
 1. Add to Vercel dashboard
 2. Create `.env.local` for local development

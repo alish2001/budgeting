@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useTheme } from "next-themes";
 import { Loader2 } from "lucide-react";
 import { Avatar } from "@/components/account/avatar";
+import { PeopleSection } from "@/components/assistant/people-section";
 import { TextField } from "@/components/dashboard/form-fields";
 import { LunchMoneyConnection } from "@/components/dashboard/lunch-money-connection";
 import { Reveal } from "@/components/dashboard/reveal";
@@ -58,6 +59,7 @@ export function SettingsView({ onOpen, onDownloadBackup, onSignOut }: SettingsVi
             </Button>
           </Row>
         )}
+        {person && status !== "signed-out" && <PeopleSection key={person.id} />}
         <Row title="Appearance" hint="On this device">
           <Segmented
             label="Appearance"

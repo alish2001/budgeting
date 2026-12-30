@@ -166,7 +166,7 @@ export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, 
           rows={1}
           name="assistant"
           aria-label="Ask the assistant"
-          placeholder={isHearing ? "Listening… press Enter when you’re done" : dictation.state === "writing" ? "Writing it down…" : "Ask, or tell me what to change…"}
+          placeholder={isHearing ? "Listening… press Enter when you’re done" : dictation.state === "writing" ? "Writing it down…" : isBrief ? "What next?" : "Ask, or tell me what to change…"}
           value={text}
           maxLength={8_000}
           enterKeyHint="send"
