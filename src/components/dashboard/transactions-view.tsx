@@ -607,8 +607,10 @@ function LineList({ lines, onSort }: { lines: Line[]; onSort: SortHandler }) {
 
 const LINK_PREFIX = "link:";
 
-function TransactionEditor({ transaction, onSort }: { transaction: Transaction; onSort: SortHandler }) {
+function TransactionEditor({ transaction: shown, onSort }: { transaction: Transaction; onSort: SortHandler }) {
   const { state, spending, updateSpending } = useBudget();
+  // A debt payment can be listed with only the part of it that counts.
+  const transaction = useMemo(() => spending.transactions.find(({ id }) => id === shown.id) ?? shown, [spending, shown]);
   const [scope, setScope] = useState<SortScope>("merchant");
   const { label, category, link, target } = transaction;
   const place = createResolver(state, spending)(target);
@@ -734,7 +736,7 @@ function Transfers({ moves, onSort }: { moves: Move[]; onSort: SortHandler }) {
       label="Transfers"
       count={moves.length}
       total={sum(moves)}
-      about="Money moving between your own accounts, such as card payments. Never counted as spending."
+      about="Money moving between your own accounts, such as card payments. Not counted as spending. Payments to a debt in your plan are up there with it."
     >
       {kinds.map(([kind, list]) => (
         <div key={kind}>

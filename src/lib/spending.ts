@@ -10,7 +10,7 @@ import {
   isTransferCategory,
 } from "@/lib/budget-plan";
 import { isRecord } from "@/lib/budget-normalize";
-import { dropLoneLinks, linkNewTransfers } from "@/lib/transfers";
+import { dropLoneLinks, getDebtPayments, linkNewTransfers } from "@/lib/transfers";
 import { mergeTags, normalizeTags, type SpendingTags } from "@/lib/spending-tags";
 
 /**
@@ -258,7 +258,8 @@ function placeOf(plan: BudgetPlan, target: string): Place | null {
 
 /**
  * Looks targets up in the plan that's open now, by id and then by name. This alone decides
- * what counts: NOT_SPENDING covers transfers too, by target or by a transfer category.
+ * what counts: NOT_SPENDING covers transfers too, by target or by a transfer category. The
+ * one exception is a transfer that `getDebtPayments` finds a planned payment for.
  */
 export function createResolver(plan: BudgetPlan, log: SpendingLog) {
   const known = new Map<string, Place | null | typeof NOT_SPENDING>();
@@ -589,7 +590,7 @@ export interface MonthSummary {
     total: number;
     transactions: Transaction[];
   }[];
-  /** Moves between the person's own accounts, both sides included. */
+  /** Moves between the person's own accounts, both sides included, but not payments the plan has a debt for. */
   transfers: Transaction[];
   /** Pay and whatever else isn't spending. */
   notSpending: Transaction[];
@@ -639,6 +640,7 @@ export function summarizeMonth(plan: BudgetPlan, log: SpendingLog, month: string
   }
 
   const unsorted = new Map<string, MonthSummary["unsorted"][number]>();
+  const payments = getDebtPayments(plan, log);
   const transfers: Transaction[] = [];
   const notSpending: Transaction[] = [];
   let spent = 0;
@@ -647,8 +649,9 @@ export function summarizeMonth(plan: BudgetPlan, log: SpendingLog, month: string
     .sort((a, b) => b.date.localeCompare(a.date));
 
   for (const transaction of inMonth) {
-    const cents = toCents(transaction.amount);
-    const place = resolve(transaction.target);
+    const payment = payments.get(transaction.id);
+    const cents = toCents(payment?.amount ?? transaction.amount);
+    const place = payment ?? resolve(transaction.target);
     if (place === NOT_SPENDING) {
       (transaction.target === NOT_SPENDING ? notSpending : transfers).push(transaction);
       continue;
@@ -669,7 +672,7 @@ export function summarizeMonth(plan: BudgetPlan, log: SpendingLog, month: string
     } else {
       const group = groupFor(place.categoryId);
       group.actual += cents;
-      group.transactions.push(transaction);
+      group.transactions.push(payment ? { ...transaction, amount: payment.amount } : transaction);
       const line = place.itemId ? lines.get(place.itemId) : undefined;
       if (line) line.actual += cents;
       if (isSavingsCategory(plan, place.categoryId)) continue;
