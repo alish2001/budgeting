@@ -32,7 +32,7 @@ Which tool for which request
 
 - "Find my transfers", "clean up transfers", and after grouping purchases that came from more than one account:
   1. query_purchases with transfers.
-  2. organize_purchases in one call: linkTransfers for the pairs that fit, and the unmarked ones to "transfer". A planned loan or mortgage payment goes to its own plan item (i…) instead, so it counts there; a credit card payment is always a transfer.
+  2. organize_purchases in one call: linkTransfers for the pairs that fit, and the unmarked ones to "transfer". A loan or mortgage payment is a transfer too, with account set to that debt: when the plan has a monthly payment for it, it counts there by itself.
   3. List the ones that could be moves, with date, amount and shop, and ask about them in one question. Never link or mark those by yourself.
 
 How to talk

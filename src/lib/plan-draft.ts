@@ -3,6 +3,7 @@ import type { ImportedData } from "@/lib/account-import";
 import {
   createCategory,
   createId,
+  getCategoryPath,
   getTopLevelCategories,
   isSavingsName,
   nextIncomeSortOrder,
@@ -22,16 +23,31 @@ export interface DraftRow {
   amount: number;
 }
 
+/** A category the plan covers already, with the amount planned for it. */
+export interface PlannedRow extends DraftRow {
+  /** Two categories can share one item, which then counts once. */
+  itemId: string;
+  /** What it's called in the plan. */
+  plannedAs: string;
+  /** The top-level category it's under there, if any. */
+  under: string | null;
+}
+
 export interface PlanDraft {
   /** Only what the plan doesn't have yet, largest first. */
   rows: DraftRow[];
+  /** What it does have, which an import leaves alone. Largest first. */
+  planned: PlannedRow[];
   /** Full months behind the averages. */
   months: number;
-  /** How many categories the plan covers already. */
-  planned: number;
-  /** Monthly spending without a category, which has no place in the plan. */
-  uncategorized: number;
+  /** Full months there are. */
+  monthsAvailable: number;
+  /** Spending without a category, which has no place in the plan: in a month, and so far in this one. */
+  uncategorized: { monthly: number; thisMonth: number };
 }
+
+/** Long enough for yearly bills, short enough to be about how someone lives now. */
+export const USUAL_MONTHS = 12;
 
 const nextMonth = (month: string) => {
   const [year, number] = month.split("-").map(Number);
@@ -54,11 +70,14 @@ function getFullMonths({ transactions, since, until }: ImportedData): Set<string
  * What a normal month looks like, by category. Averages, not medians, so yearly
  * bills count and the total matches what really leaves the account.
  */
-export function draftPlan(plan: BudgetPlan, data: ImportedData): PlanDraft {
-  const fullMonths = getFullMonths(data);
+export function draftPlan(plan: BudgetPlan, data: ImportedData, over = USUAL_MONTHS): PlanDraft {
+  const available = getFullMonths(data);
+  const fullMonths = new Set([...available].slice(-over));
   const months = Math.max(1, fullMonths.size);
+  const thisMonth = data.until.slice(0, 7);
   const totals = new Map<string, { path: string[]; isIncome: boolean; cents: number }>();
   let uncategorized = 0;
+  let uncategorizedNow = 0;
   for (const { date, label, amount, category, kind } of data.transactions) {
     // The purchases on the card count already.
     if (kind === "excluded" || (!category && isCardPayment(label))) continue;
@@ -68,6 +87,7 @@ export function draftPlan(plan: BudgetPlan, data: ImportedData): PlanDraft {
     const cents = counts ? Math.round(amount * 100) : 0;
     if (!category) {
       uncategorized += Math.max(0, cents);
+      if (date.startsWith(thisMonth)) uncategorizedNow += Math.max(0, amount);
       continue;
     }
     const key = category.join("\n");
@@ -76,22 +96,29 @@ export function draftPlan(plan: BudgetPlan, data: ImportedData): PlanDraft {
     totals.set(key, total);
   }
 
-  const itemIds = new Set(plan.budgetItems.map(({ id }) => id));
-  const incomeNames = new Set(plan.incomeItems.map(({ label }) => plainName(label)));
+  const items = new Map(plan.budgetItems.map((item) => [item.id, item]));
+  const incomes = new Map(plan.incomeItems.map((item) => [plainName(item.label), item]));
   const rows: DraftRow[] = [];
-  let planned = 0;
+  const planned: PlannedRow[] = [];
   for (const [key, { path, isIncome, cents }] of totals) {
     const amount = Math.max(0, Math.round((isIncome ? -cents : cents) / 100 / months));
-    if (isIncome && amount === 0) continue;
     const label = path[path.length - 1];
-    const isPlanned = isIncome
-      ? incomeNames.has(plainName(label))
-      : itemIds.has(matchCategory(plan, path) ?? "");
-    if (isPlanned) planned += 1;
-    else rows.push({ key, path, label, isIncome, amount });
+    const row = { key, path, label, isIncome, amount };
+    const item = isIncome ? undefined : items.get(matchCategory(plan, path) ?? "");
+    const known = isIncome ? incomes.get(plainName(label)) : item;
+    if (known) {
+      const under = getCategoryPath(plan, item?.categoryId ?? "")[0]?.name ?? null;
+      planned.push({ ...row, itemId: known.id, amount: known.amount, plannedAs: known.label, under });
+    } else if (!isIncome || amount > 0) rows.push(row);
   }
-  rows.sort((a, b) => b.amount - a.amount);
-  return { rows, months, planned, uncategorized: Math.round(uncategorized / 100 / months) };
+  const largestFirst = (a: DraftRow, b: DraftRow) => b.amount - a.amount;
+  return {
+    rows: rows.sort(largestFirst),
+    planned: planned.sort(largestFirst),
+    months,
+    monthsAvailable: available.size,
+    uncategorized: { monthly: Math.round(uncategorized / 100 / months), thisMonth: Math.round(uncategorizedNow) },
+  };
 }
 
 /** Under the starter categories, or under the groups they came in. */
@@ -99,6 +126,8 @@ export type Arrangement = "starters" | "groups";
 
 export const INCOME_HEADING = "Income";
 const NO_GROUP = "Other";
+
+const STARTERS = ["Needs", "Wants", "Savings"];
 
 /** Things people can't easily go without. A first guess, since rows can be dragged elsewhere. */
 const NEEDS =
@@ -109,6 +138,9 @@ const WANTS =
 export function headingFor({ path, isIncome }: DraftRow, arrangement: Arrangement): string {
   if (isIncome) return INCOME_HEADING;
   if (arrangement === "groups") return path.length > 1 ? path[0] : NO_GROUP;
+  // Someone who keeps such a group has decided already.
+  const group = STARTERS.find((name) => new RegExp(`^${name.slice(0, -1)}s?$`, "i").test(plainName(path[0])));
+  if (group && path.length > 1) return group;
   // Its own name says more than its group's.
   for (const name of [...path].reverse()) {
     if (isSavingsName(name)) return "Savings";
@@ -119,8 +151,8 @@ export function headingFor({ path, isIncome }: DraftRow, arrangement: Arrangemen
 }
 
 /** The same categories they had there, when they had grouped them. */
-export function getUsualArrangement({ rows }: PlanDraft): Arrangement {
-  return rows.some(({ path, isIncome }) => !isIncome && path.length > 1) ? "groups" : "starters";
+export function getUsualArrangement({ rows, planned }: PlanDraft): Arrangement {
+  return [...rows, ...planned].some(({ path, isIncome }) => !isIncome && path.length > 1) ? "groups" : "starters";
 }
 
 /** Adds the rows to the plan, and points their purchases at the new items. */

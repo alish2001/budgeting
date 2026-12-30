@@ -1,5 +1,5 @@
 import type { BudgetPlan } from "@/types/budget";
-import { createId } from "@/lib/budget-plan";
+import { createId, isTransferCategory } from "@/lib/budget-plan";
 import {
   CATEGORY_SEPARATOR,
   createResolver,
@@ -175,6 +175,59 @@ export function getOwnAccounts(plan: BudgetPlan): NamedAccount[] {
     ...plan.budgetItems.filter(({ debt }) => debt),
     ...(plan.settings.assets ?? []).filter(({ kind }) => kind === "cash" || kind === "invested" || kind === "retirement"),
   ].map(({ id, label }) => ({ id, name: label }));
+}
+
+/** A transfer that counts, because the plan has a payment for the debt it went to. */
+export interface DebtPayment {
+  itemId: string;
+  categoryId: string | null;
+  /** What's left of it after paying for charges that count by themselves. */
+  amount: number;
+}
+
+/**
+ * Transfers that pay down a debt with a planned payment, by the id of the line the money
+ * left on. What was charged to that debt in the meantime counts already, so a payment
+ * covers that first and only the rest counts: nothing is ever counted twice.
+ */
+export function getDebtPayments(plan: BudgetPlan, log: SpendingLog): Map<string, DebtPayment> {
+  const payments = new Map<string, DebtPayment>();
+  // A card cleared every statement plans for its purchases, not for paying it.
+  const debts = plan.budgetItems.filter(
+    ({ debt, amount, categoryId }) =>
+      debt && amount > 0 && debt.repayment?.kind !== "statement" && !isTransferCategory(plan, categoryId),
+  );
+  if (debts.length === 0) return payments;
+
+  const byId = new Map(debts.map((debt) => [debt.id, debt]));
+  const byName = new Map(debts.map((debt) => [debt.label.trim().toLowerCase(), debt]));
+  // Opening a saved plan gives its debts new ids, so the name counts too.
+  const debtOf = (account: string | undefined) =>
+    account ? (byId.get(account) ?? byName.get(log.accounts?.[account]?.trim().toLowerCase() ?? "")) : undefined;
+  const resolve = createResolver(plan, log);
+  const arrivals = new Map(log.transactions.flatMap(({ link, amount, account }) => (link && amount < 0 && account ? [[link, account] as const] : [])));
+
+  const charged = new Map<string, number>();
+  // On the same day, charges come before the payment.
+  const isOnDebt = ({ account }: Transaction) => (debtOf(account) ? 1 : 0);
+  const inOrder = [...log.transactions].sort((a, b) => a.date.localeCompare(b.date) || isOnDebt(b) - isOnDebt(a));
+  for (const { id, target, account, link, amount } of inOrder) {
+    const isLeftOut = target === NOT_SPENDING;
+    const isMove = !isLeftOut && resolve(target) === NOT_SPENDING;
+    const to = getTransferAccount(target) ?? (link && arrivals.get(link));
+    const own = debtOf(account);
+    // Money drawn from it counts where it's spent, so paying it back doesn't.
+    if (own && !isLeftOut && (!isMove || (amount > 0 && to))) {
+      charged.set(own.id, Math.max(0, (charged.get(own.id) ?? 0) + toCents(amount)));
+    }
+    const debt = isMove && amount > 0 ? debtOf(to) : undefined;
+    if (!debt || debt === own) continue;
+    const covered = Math.min(charged.get(debt.id) ?? 0, toCents(amount));
+    charged.set(debt.id, (charged.get(debt.id) ?? 0) - covered);
+    const rest = toCents(amount) - covered;
+    if (rest > 0) payments.set(id, { itemId: debt.id, categoryId: debt.categoryId, amount: rest / 100 });
+  }
+  return payments;
 }
 
 /** One move, however many lines it left. */

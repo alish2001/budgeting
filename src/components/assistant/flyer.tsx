@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Eye } from "@/components/assistant/eye";
+import { AssistantEye } from "@/components/assistant/assistant-eye";
+import { useLook } from "@/components/assistant/use-look";
 import { readStage, useStage } from "@/lib/assistant/stage";
 import { cn } from "@/lib/utils";
 
@@ -18,6 +19,7 @@ const easeInOut = (share: number) => (share < 0.5 ? 4 * share ** 3 : 1 - (2 - 2 
  */
 export function Flyer({ layer }: { layer: string }) {
   const flight = useStage("flight");
+  const look = useLook();
   const ref = useRef<HTMLDivElement>(null);
   const at = useRef<{ x: number; y: number; scale: number } | null>(null);
 
@@ -97,7 +99,7 @@ export function Flyer({ layer }: { layer: string }) {
 
   return (
     <div ref={ref} aria-hidden="true" className={cn("pointer-events-none fixed left-0 top-0 opacity-0 will-change-transform", layer)}>
-      <Eye mood="working" style={{ fontSize: SIZE }} />
+      <AssistantEye mood="working" look={look} size={SIZE} />
     </div>
   );
 }

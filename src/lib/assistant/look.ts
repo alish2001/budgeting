@@ -14,7 +14,7 @@ import {
 import { getDebts } from "@/lib/debt";
 import { CATEGORY_SEPARATOR, createResolver, merchantKey, NOT_SPENDING, type Place, type SpendingLog, type Transaction } from "@/lib/spending";
 import { findUntidyMoves } from "@/lib/assistant/moves";
-import { getOwnAccounts } from "@/lib/transfers";
+import { getDebtPayments, getOwnAccounts } from "@/lib/transfers";
 import type { ToolInput } from "@/lib/assistant/tools";
 import { getUsualMonth, type UsualMonth } from "@/lib/usual-month";
 
@@ -190,7 +190,13 @@ const NEED_WORDS: [RegExp, string][] = [
 /** Everything a question can ask of one purchase. */
 function createReader(plan: BudgetPlan, log: SpendingLog) {
   const resolve = createResolver(plan, log);
-  const placeOf = (transaction: Transaction) => resolve(transaction.target);
+  const payments = getDebtPayments(plan, log);
+  /** A payment to a planned debt counts on its item, like everywhere else, though it stays a transfer. */
+  const asCounted = (line: Transaction): Transaction => {
+    const payment = payments.get(line.id);
+    return payment ? { ...line, amount: payment.amount } : line;
+  };
+  const placeOf = (transaction: Transaction) => payments.get(transaction.id) ?? resolve(transaction.target);
   const kindOf = (transaction: Transaction): string[] => {
     const described = log.tags?.own[transaction.id]?.path ?? log.tags?.shops[merchantKey(transaction.label)]?.path;
     if (described) return described;
@@ -211,7 +217,7 @@ function createReader(plan: BudgetPlan, log: SpendingLog) {
   };
   const isDescribed = (transaction: Transaction) =>
     Boolean(log.tags?.own[transaction.id]?.path ?? log.tags?.shops[merchantKey(transaction.label)]);
-  return { placeOf, kindOf, needOf, isDescribed };
+  return { asCounted, placeOf, kindOf, needOf, isDescribed };
 }
 
 const toPlain = (text: string) => text.toLowerCase().replace(/['’]/g, "");
@@ -222,7 +228,7 @@ export function answerQuery(
   plan: BudgetPlan, log: SpendingLog, query: Query, refs: Refs, today: string,
 ): Answer | { problem: string } {
   const { group = "none", show = group === "none" ? 20 : 40 } = query;
-  const { placeOf, kindOf, needOf, isDescribed } = createReader(plan, log);
+  const { asCounted, placeOf, kindOf, needOf, isDescribed } = createReader(plan, log);
   let text = query.text ?? "";
   let inside: ((place: Place) => boolean) | null = null;
   if (query.in) {
@@ -240,7 +246,8 @@ export function answerQuery(
   /** Shops nobody has said anything about yet, which a question about kinds can miss. */
   const unclear = new Set<string>();
   let leftOut = 0;
-  for (const transaction of log.transactions) {
+  for (const line of log.transactions) {
+    const transaction = asCounted(line);
     const { date, amount } = transaction;
     if ((query.from && date < query.from) || (query.to && date > query.to)) continue;
     if ((query.least !== undefined && amount < query.least) || (query.most !== undefined && amount > query.most)) continue;

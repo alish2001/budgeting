@@ -2,8 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useReducedMotion } from "framer-motion";
-import { CELL, css, toRgbFromCss } from "@/components/dashboard/simulation-field";
-import { hash } from "@/lib/hash";
+import { CELL, css, hash, toRgbFromCss } from "@/components/dashboard/simulation-field";
 import { formatCompactMoney } from "@/lib/utils";
 
 /** Months between two points of a path. */

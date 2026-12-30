@@ -2,8 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useReducedMotion } from "framer-motion";
-import { CELL, toRgbFromCss } from "@/components/dashboard/simulation-field";
-import { hash } from "@/lib/hash";
+import { CELL, hash, toRgbFromCss } from "@/components/dashboard/simulation-field";
 import type { Arc, Rgb } from "@/lib/ring-shapes";
 
 const MORPH = 720;

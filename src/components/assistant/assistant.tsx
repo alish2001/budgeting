@@ -5,13 +5,15 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ChevronDown, ChevronsUpDown, Maximize2, Minimize2, Minus, SquarePen } from "lucide-react";
 import { Composer, type ModelOption } from "@/components/assistant/composer";
 import { Conversation } from "@/components/assistant/conversation";
-import { Eye, type Mood } from "@/components/assistant/eye";
+import { AssistantEye, type EyeMood } from "@/components/assistant/assistant-eye";
 import { Flyer } from "@/components/assistant/flyer";
 import { Spotlight } from "@/components/assistant/spotlight";
+import { useLook } from "@/components/assistant/use-look";
 import { Talking } from "@/components/assistant/talking";
 import { changeSettings, useAssistantSettings } from "@/lib/assistant/settings";
 import { setCovered, useStage } from "@/lib/assistant/stage";
 import { useAssistant } from "@/lib/assistant/use-assistant";
+import { useLoudness } from "@/lib/assistant/hearing";
 import { useVoice } from "@/lib/assistant/use-voice";
 import { useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
@@ -137,7 +139,9 @@ export function Assistant({ models, canHear, canTalk }: { models: ModelOption[];
 
   const voice = useVoice(assistant, transactions.length > 0 ? VOICE_GREETING : VOICE_GREETING_EMPTY);
   const { talk } = voice;
-  const mood: Mood = asked ? "asking" : isWorking ? "working" : isBusy ? "thinking" : talk || isListening ? "listening" : "idle";
+  const look = useLook();
+  const level = useLoudness();
+  const mood: EyeMood = asked ? "asking" : isWorking ? "working" : isBusy ? "thinking" : talk || isListening ? "listening" : "resting";
   // While something happens on the page, just a note in the corner
   const isBrief = assistant.isFolded && !isLarge;
 
@@ -273,7 +277,7 @@ export function Assistant({ models, canHear, canTalk }: { models: ModelOption[];
               className="relative flex touch-none items-center justify-center rounded-full shadow-[0_8px_26px_-8px_rgb(0_0_0/0.5)] outline-none before:absolute before:-inset-2 before:rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               style={{ width: oSize, height: oSize }}
             >
-              <Eye mood={mood} style={{ fontSize: oSize }} />
+              <AssistantEye mood={mood} look={look} level={level} size={oSize} />
               {asked && <span className="absolute right-0 top-0 size-3 rounded-full border-2 border-card bg-negative" />}
             </motion.button>
             <AnimatePresence>
@@ -323,7 +327,7 @@ export function Assistant({ models, canHear, canTalk }: { models: ModelOption[];
                 onPointerDown={isPhone || isLarge || isBrief ? undefined : (event) => move(event)}
                 className={cn("flex shrink-0 select-none items-center gap-2.5 py-2 pl-3.5 pr-2", !isPhone && !isLarge && !isBrief && "cursor-grab touch-none active:cursor-grabbing")}
               >
-                <span data-assistant-home className="shrink-0"><Eye mood={mood} style={{ fontSize: 34 }} /></span>
+                <span data-assistant-home className="shrink-0"><AssistantEye mood={mood} look={look} level={level} size={34} /></span>
                 <h2 className="delight-serif-display min-w-0 flex-1 truncate text-base font-semibold tracking-tight">
                   {asked ? "Is this right?" : isWorking ? "On it" : isBusy ? "Thinking" : "Assistant"}
                 </h2>

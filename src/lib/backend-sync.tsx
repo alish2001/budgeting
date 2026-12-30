@@ -24,7 +24,7 @@ import { getLunchMoneySync, setLunchMoneySync, useLunchMoneySync } from "@/lib/l
 import { isSyncDue, type LunchMoneyConnection } from "@/lib/lunch-money-connection";
 import { rebase, type Rebased } from "@/lib/rebase";
 import { isUntouchedSample } from "@/lib/sample-plan";
-import { mergeSpending } from "@/lib/spending";
+import { mergeSpending, type SpendingLog } from "@/lib/spending";
 import { NO_TAGS } from "@/lib/spending-tags";
 import { setSaver, setSyncStatus as setStatus, useSyncStatus } from "@/lib/sync-status";
 import { markTourSeen } from "@/lib/tour-storage";
@@ -69,6 +69,9 @@ export function bringAssets(account: BudgetPlan, device: BudgetPlan): BudgetPlan
   if (added.length === 0 && currentNetWorth === account.settings.currentNetWorth) return account;
   return { ...account, settings: { ...account.settings, currentNetWorth, assets: [...listed, ...added] } };
 }
+/** Once this device has synced, an imported purchase that only it still has was deleted elsewhere. */
+export const dropImported = (log: SpendingLog): SpendingLog => ({ ...log, transactions: log.transactions.filter(({ id }) => !id.includes(":")) });
+
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -129,6 +132,12 @@ export function BackendSync() {
     if (response.status === 401) return setStatus("signed-out");
     if (!response.ok) return setStatus("offline");
     const stored = (await response.json()) as StoredState | null;
+    const synced = readSynced();
+    if (stored?.freshFrom && synced && synced.revision < stored.freshFrom) {
+      // They started over on another device, so what's here is what they wiped
+      forgetDevice();
+      return window.location.reload();
+    }
     const storedPlan = stored && normalizePlan(stored.currentPlan);
     if (!stored || !storedPlan) {
       // A new account starts with whatever is on this device.
@@ -142,7 +151,7 @@ export function BackendSync() {
     if (agreed.current?.plan && stored.revision === revision.current) return setStatus("saving");
     const theirs: Rebased = { plan: storedPlan, savedBudgets: stored.savedBudgets, spending: stored.spending };
     const base = agreed.current?.plan ? (agreed.current as Rebased) : opened.current;
-    if (!base && readSynced()?.revision === stored.revision) {
+    if (!base && synced?.revision === stored.revision) {
       // Same version as last time, plus anything changed here while offline.
       agreed.current = {};
       revision.current = stored.revision;
@@ -163,9 +172,9 @@ export function BackendSync() {
     const known = new Set(stored.savedBudgets.map(({ id }) => id));
     open({
       // Only on signing in: later on, an asset missing from the account was removed on another device
-      plan: readSynced() ? storedPlan : bringAssets(storedPlan, here.plan),
+      plan: synced ? storedPlan : bringAssets(storedPlan, here.plan),
       savedBudgets: [...kept, ...stored.savedBudgets, ...here.savedBudgets.filter(({ id }) => !known.has(id))],
-      spending: mergeSpending(stored.spending, here.spending),
+      spending: mergeSpending(stored.spending, synced ? dropImported(here.spending) : here.spending),
     }, isWorthKeeping ? "This browser’s plan is in Saved plans" : undefined);
   }, [agree, openStored, saveCurrentBudget]);
 

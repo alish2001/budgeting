@@ -38,6 +38,8 @@ export interface ImportedAccount {
   value: number;
   /** A credit card, taken to be paid in full every statement until someone says otherwise. */
   isCard?: boolean;
+  /** The source's own word for a debt, such as "mortgage" or "loan". */
+  owedAs?: string;
 }
 
 export interface ImportedTransaction {
@@ -79,6 +81,13 @@ export function getImportBase(plan: BudgetPlan): BudgetPlan {
   return isSamplePlan(plan) && hasPlanData(plan) ? createDefaultPlan() : plan;
 }
 
+/** A debt that costs interest nobody has filled in. A card paid in full doesn't. */
+export function needsRate(plan: BudgetPlan, account: ImportedAccount): boolean {
+  if (account.side !== "owe" || account.value === 0 || account.isCard) return false;
+  const debt = findDebt(plan, account)?.debt;
+  return !debt || (debt.annualRate === 0 && debt.repayment?.kind !== "statement");
+}
+
 /** Already in the plan, on either side: an overdrawn account moves from one to the other. */
 export function isInPlan(plan: BudgetPlan, account: ImportedAccount): boolean {
   return Boolean(findAsset(plan, account) ?? findDebt(plan, account)?.debt);
@@ -89,6 +98,8 @@ export interface ImportChoices {
   withTransactions: boolean;
   /** The accounts are what a net worth typed in earlier was made of. */
   replacesUnlisted: boolean;
+  /** Yearly interest by account id, for debts the plan has no rate for. */
+  rates?: Readonly<Record<string, number>>;
   /** What to add to the plan, from `draftPlan`. */
   draft?: { rows: DraftRow[]; arrangement: Arrangement; designLanguage?: DesignLanguage };
 }
@@ -97,14 +108,14 @@ export function applyImport(
   current: BudgetPlan,
   log: SpendingLog,
   data: ImportedData,
-  { accountIds, withTransactions, replacesUnlisted, draft }: ImportChoices,
+  { accountIds, withTransactions, replacesUnlisted, rates = {}, draft }: ImportChoices,
 ): { plan: BudgetPlan; log: SpendingLog } {
   let plan = getImportBase(current);
   let added = 0;
   for (const account of data.accounts) {
     if (!accountIds.has(account.id)) continue;
     if (!isInPlan(plan, account)) added += account.side === "own" ? account.value : -account.value;
-    plan = setAccount(plan, account);
+    plan = setAccount(plan, account, rates[account.id]);
   }
   if (replacesUnlisted && getUnlisted(plan) > 0) {
     const currentNetWorth = Math.max(0, getUnlisted(plan) - Math.max(0, added));
@@ -118,7 +129,7 @@ export function applyImport(
   return { plan, log: withTransactions ? syncTransactions(nextLog, plan, data) : nextLog };
 }
 
-function setAccount(plan: BudgetPlan, account: ImportedAccount): BudgetPlan {
+function setAccount(plan: BudgetPlan, account: ImportedAccount, rate = 0): BudgetPlan {
   const { id, label, value, kind } = account;
   const isOwned = account.side === "own" && value > 0;
   const isOwed = account.side === "owe" && value > 0;
@@ -144,7 +155,7 @@ function setAccount(plan: BudgetPlan, account: ImportedAccount): BudgetPlan {
       if (item !== debt) return [item];
       if (isOwed) {
         // Only the balance follows. Everything else about the debt was filled in here.
-        const debt = { annualRate: 0, ...item.debt, balance: value };
+        const debt = { ...item.debt, annualRate: item.debt?.annualRate || rate, balance: value };
         const isUndecided = needsRepayment({ amount: item.amount, debt });
         return [{ ...item, debt: isUndecided ? { ...debt, ...assumed } : debt }];
       }
@@ -159,7 +170,7 @@ function setAccount(plan: BudgetPlan, account: ImportedAccount): BudgetPlan {
         label,
         // Neither is known. Until there's a payment, only the balance counts.
         amount: 0,
-        debt: { balance: value, annualRate: 0, ...assumed },
+        debt: { balance: value, annualRate: rate, ...assumed },
         categoryId: null,
         sortOrder: nextItemSortOrder(plan, null),
       },

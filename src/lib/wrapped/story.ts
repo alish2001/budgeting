@@ -1,4 +1,4 @@
-import type { Lens } from "@/lib/lens";
+import { UNSORTED, type Lens } from "@/lib/lens";
 
 /**
  * A year of tagged purchases as a short story. Every figure is worked out here from
@@ -137,7 +137,7 @@ export function getWrapped(lens: Lens): WrappedStory | null {
 
   const merchants = new Map(lens.merchants.map((merchant) => [merchant.name, merchant]));
   const kindOf = (purchase: Lens["purchases"][number]) =>
-    (purchase.own?.path ?? merchants.get(purchase.merchant)?.path ?? ["Not sorted yet"])[0];
+    (purchase.own?.path ?? merchants.get(purchase.merchant)?.path ?? [UNSORTED])[0];
 
   const group = <Key,>(keyOf: (purchase: Lens["purchases"][number]) => Key) => {
     const groups = new Map<Key, Lens["purchases"]>();

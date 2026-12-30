@@ -56,3 +56,51 @@ test("add, replace and remove a Lunch Money key in settings", async ({ page }) =
   await page.reload();
   await expect(section.getByRole("button", { name: "Add API key…" })).toBeVisible();
 });
+
+test("start over, keep the key, and import again with it", async ({ page, browser }) => {
+  await openSettings(page);
+  const settings = page.getByRole("region", { name: "Lunch Money" });
+  const dialog = page.getByRole("dialog");
+  const openSettingsAgain = async () => {
+    await page.getByRole("button", { name: /, account$/ }).click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
+  };
+  const finishImport = async () => {
+    await dialog.getByRole("button", { name: "Next: your plan" }).click();
+    await dialog.getByRole("button", { name: "Import", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+  };
+  await settings.getByRole("button", { name: "Add API key…" }).click();
+  await dialog.getByLabel("API key").fill("made-up-key");
+  await dialog.getByRole("button", { name: "Connect" }).click();
+  await finishImport();
+  await openSettingsAgain();
+  await expect(settings.getByText("Just now")).toBeVisible({ timeout: 15_000 });
+
+  // Another device, which has all of it, and isn't open meanwhile.
+  const other = await browser.newContext({ storageState: await page.context().storageState() });
+
+  await page.getByRole("button", { name: "Start over…" }).click();
+  await expect(dialog.getByRole("list", { name: "What goes" })).toContainText("360 transactions");
+  await expect(dialog.getByLabel(/Keep my Lunch Money key/)).toBeChecked();
+  await dialog.getByRole("button", { name: "Erase everything" }).click();
+  await expect(page.getByRole("button", { name: "Try a sample plan" })).toBeVisible({ timeout: 15_000 });
+
+  const away = await other.newPage();
+  await away.goto("/");
+  await expect(away.getByRole("button", { name: "Try a sample plan" })).toBeVisible({ timeout: 15_000 });
+  await away.waitForTimeout(2500);
+  await other.close();
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Try a sample plan" })).toBeVisible();
+  await openSettingsAgain();
+  await expect(settings).toContainText("nothing syncs until you import again");
+  await settings.getByRole("button", { name: "Import…" }).click();
+  await expect(dialog).toContainText("Using your saved key");
+  await dialog.getByRole("button", { name: "Connect" }).click();
+  await finishImport();
+  await expect(page.getByRole("button", { name: /^Edit Groceries/ })).toBeVisible();
+  await openSettingsAgain();
+  await expect(settings.getByText("Just now")).toBeVisible({ timeout: 15_000 });
+});

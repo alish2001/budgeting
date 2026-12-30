@@ -1,4 +1,4 @@
-import { hearing } from "@/lib/assistant/hearing";
+import { setLoudness } from "@/lib/assistant/hearing";
 
 /** Two soft notes, up when it starts to listen and down when it stops. */
 export function chime(isStart: boolean): void {
@@ -44,16 +44,18 @@ export function followLoudness(stream: MediaStream): () => void {
   context.createMediaStreamSource(stream).connect(analyser);
   const samples = new Float32Array(analyser.fftSize);
   let frame = 0;
+  let level = 0;
   const read = () => {
     analyser.getFloatTimeDomainData(samples);
     const loud = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
-    hearing.level += (Math.min(1, loud * 7) - hearing.level) * 0.3;
+    level += (Math.min(1, loud * 7) - level) * 0.3;
+    setLoudness(level);
     frame = requestAnimationFrame(read);
   };
   read();
   return () => {
     cancelAnimationFrame(frame);
-    hearing.level = 0;
+    setLoudness(0);
     void context.close();
   };
 }

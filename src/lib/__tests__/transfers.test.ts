@@ -122,3 +122,48 @@ describe("what it does to figures", () => {
     expect(describePurchases(moves, log)).toBeNull();
   });
 });
+
+describe("payments to a planned debt", () => {
+  const withDebt = (rest: Partial<BudgetPlan["budgetItems"][number]> = {}): BudgetPlan => ({
+    ...plan,
+    budgetItems: [plan.budgetItems[0], { id: "b", label: "Mortgage", amount: 500, categoryId: needs.id, sortOrder: 1, debt: { balance: 90_000, annualRate: 4 }, ...rest }],
+  });
+  const pay = (id: string, date: string, amount = 500) => line(id, amount, { date, account: "a", target: transferWith("b") });
+  const charge = (id: string, date: string, amount: number, target = "food") => line(id, amount, { date, account: "b", target });
+  const read = (log: SpendingLog, its = withDebt(), month = "2026-12") => {
+    const { spent, planned, groups, transfers } = summarizeMonth(its, log, month);
+    return { spent, planned, transfers: transfers.length, moves: getMoves(its, log, transfers).length, line: groups.flatMap(({ lines }) => lines).find(({ id }) => id === "b")?.actual };
+  };
+
+  test("count once on the plan's item, linked or named", () => {
+    const linked = { ...logOf(), transactions: linkAll(out(), into()) };
+    expect(read(linked)).toEqual({ spent: 500, planned: 1000, transfers: 1, moves: 0, line: 500 });
+    expect(read(logOf(pay("one", "2026-12-01"), pay("two", "2026-12-15")))).toMatchObject({ spent: 1000, transfers: 0, line: 1000 });
+    expect(describePurchases(withDebt(), linked)!.purchases.map(({ amount }) => amount)).toEqual([500]);
+    // Known by its name once a saved plan gave it a new id.
+    expect(read(linked, withDebt({ id: "new", label: "card" })).spent).toBe(500);
+  });
+
+  test("not without a planned payment, on a card cleared every statement, or when left out", () => {
+    const log = logOf(pay("one", "2026-12-01"));
+    expect(read(log, withDebt({ amount: 0 })).spent).toBe(0);
+    expect(read(log, withDebt({ debt: { balance: 1, annualRate: 0, repayment: { kind: "statement" } } })).spent).toBe(0);
+    expect(read(logOf(out({ target: NOT_SPENDING }))).spent).toBe(0);
+    // Only the side that arrived is here: the other may be sorted as spending already.
+    expect(read(logOf(into({ target: TRANSFER }))).spent).toBe(0);
+  });
+
+  test("cover what was charged to it first, across months", () => {
+    const log = logOf(charge("dinner", "2026-11-20", 300), pay("nov", "2026-11-25", 100), pay("dec", "2026-12-10"));
+    expect(read(log, withDebt(), "2026-11")).toMatchObject({ spent: 300, line: 0 });
+    expect(read(log)).toMatchObject({ spent: 300, line: 300 });
+    expect(read(logOf(charge("same day", "2026-12-10", 50), pay("dec", "2026-12-10")))).toMatchObject({ spent: 500, line: 450 });
+    // Interest that was left out isn't counted anywhere, so paying it is.
+    expect(read(logOf(charge("interest", "2026-12-01", 50, NOT_SPENDING), pay("dec", "2026-12-10"))).spent).toBe(500);
+  });
+
+  test("money drawn from it and paid back isn't spending by itself", () => {
+    const draw = [line("draw", 200, { date: "2026-12-01", account: "b", target: transferWith("a") })];
+    expect(read(logOf(...draw, pay("back", "2026-12-20", 200)))).toMatchObject({ spent: 0, line: 0, transfers: 2 });
+  });
+});

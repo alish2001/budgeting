@@ -229,3 +229,87 @@ for (const [name, width, height] of [["narrow phone", 360, 740], ["small tablet"
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   });
 }
+
+test("shows the whole tree, what’s in the plan already, and what has no category", async ({ page }) => {
+  await serveLunchMoney(page);
+  await page.route(/api\.lunchmoney\.dev\/v2\/(transactions|categories)/, (route) => {
+    const headers = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization" };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    if (route.request().url().includes("categories")) {
+      const children = [{ id: 21, name: "Shopping" }, { id: 22, name: "Food" }, { id: 23, name: "Tech" }];
+      return route.fulfill({ headers, json: { categories: [{ id: 20, name: "🎉 Wants", children }] } });
+    }
+    const row = (id: number, date: string, payee: string, to_base: number, category_id: number | null) =>
+      ({ id, date, payee, to_base, amount: String(to_base), currency: "cad", is_pending: false, status: "reviewed", category_id });
+    // Three quiet years, then a busier one.
+    const transactions = Array.from({ length: 36 }, (_, index) => {
+      const date = `${2023 + Math.floor((index + 11) / 12)}-${String(((index + 11) % 12) + 1).padStart(2, "0")}-05`;
+      return [21, 22, 23].map((category, part) => row(index * 3 + part + 1, date, `Shop ${category}`, index < 24 ? 10 : 100, category));
+    }).flat();
+    return route.fulfill({ headers, json: { transactions: [...transactions, row(900, "2026-12-10", "Loblaws", 340, null)], has_more: false } });
+  });
+  await openOwnPlan(page);
+  const dialog = page.getByRole("dialog");
+  const start = async () => {
+    await openImport(page);
+    await dialog.getByLabel("API key").fill(KEY);
+    await dialog.getByLabel("Transactions from").selectOption("36");
+    await dialog.getByRole("button", { name: "Connect" }).click();
+  };
+  await start();
+  const rate = dialog.getByLabel("Condo mortgage interest a year, in percent");
+  await expect(rate).toHaveValue("4.7");
+  await expect(dialog.getByLabel(/Amex Cobalt interest/)).toHaveCount(0);
+  await rate.fill("lots");
+  await expect(dialog.getByRole("button", { name: "Next: your plan" })).toBeDisabled();
+  await rate.fill("3.9%");
+  await dialog.getByRole("button", { name: "Next: your plan" }).click();
+
+  // The last year unless asked, and everything on request.
+  const wants = dialog.getByRole("region", { name: "🎉 Wants" });
+  await expect(dialog.getByLabel("Shopping a month")).toHaveValue("100");
+  await dialog.getByLabel("Averages over").selectOption({ label: "all 36 months" });
+  await expect(dialog.getByLabel("Shopping a month")).toHaveValue("40");
+  await dialog.getByLabel("Averages over").selectOption({ label: "the last 12 months" });
+  await expect(dialog.getByRole("region", { name: "Uncategorized" })).toContainText("$340 so far this month");
+  await wants.getByRole("checkbox", { name: "Tech" }).uncheck();
+  await wants.getByRole("checkbox", { name: "Food" }).uncheck();
+  await dialog.getByRole("button", { name: "Import" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Debts" })).toContainText("3.9%");
+  const spent = page.getByRole("button", { name: /Actually spent in December/ });
+  await expect(spent).toContainText("$340 uncategorized");
+
+  await start();
+  await dialog.getByRole("button", { name: "Next: your plan" }).click();
+  await expect(wants).toContainText(/Shopping.*Already in your plan/);
+  await expect(wants.getByRole("checkbox")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+
+  await spent.click();
+  await expect(page.getByRole("region", { name: "Planned and actual" })).toContainText("Uncategorized");
+  await expect(page.getByRole("region", { name: "To sort" })).toContainText("Loblaws");
+});
+
+test("start over without an account clears this browser", async ({ page }) => {
+  await serveLunchMoney(page);
+  await openOwnPlan(page);
+  await openImport(page);
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("API key").fill(KEY);
+  await page.keyboard.press("Enter");
+  await dialog.getByRole("button", { name: "Next: your plan" }).click();
+  await dialog.getByRole("button", { name: "Import" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.goto("/?view=settings");
+  await page.getByRole("button", { name: "Start over…" }).click();
+  await expect(dialog.getByRole("list", { name: "What goes" })).toContainText("1,200 transactions");
+  const download = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Download a backup" }).click();
+  expect((await download).suggestedFilename()).toContain("oversight-backup");
+  await dialog.getByRole("button", { name: "Erase everything" }).click();
+  await expect(page.getByRole("button", { name: "Try a sample plan" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Try a sample plan" })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("oversight-spending-v1") ?? "")).not.toContain("Loblaws");
+});
