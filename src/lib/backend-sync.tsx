@@ -237,7 +237,7 @@ export function BackendSync() {
   // Signing out waits for this
   useEffect(() => {
     setSaver(async () => {
-      if (status === "offline") return false;
+      if (status === "offline" && (failure?.status !== undefined || !navigator.onLine)) return false;
       const isSaved = () => agreed.current !== null && isSame(agreed.current, latest.current);
       for (let tries = 0; tries < SAVE_TRIES && !isSaved(); tries++) {
         if (isBusy.current) await pause(SAVE_WAIT_MS);
@@ -256,7 +256,7 @@ export function BackendSync() {
       return isSaved();
     });
     return () => setSaver(null);
-  }, [push, pull, status]);
+  }, [push, pull, status, failure]);
 
   // Also runs when a save ends, for whatever changed while it was on its way.
   useEffect(() => {
