@@ -43,8 +43,8 @@ async function find(database: Database, userId: string): Promise<Row | null> {
 
 export interface SaveKey {
   key: string;
-  /** The first day to keep up with. */
-  since: string;
+  /** The first day to keep up with. Null keeps the one from before. */
+  since: string | null;
   /** App ids of accounts the person chose not to bring in. */
   leftOut: string[];
 }
@@ -56,7 +56,7 @@ export async function saveKey(database: Database, userId: string, vault: Vault, 
   const id = await database.asUser(userId, async (db, spaceId) => {
     const [connection] = await db.query<{ id: string }>(
       `insert into connections (space_id, source, reads_since) values ($1, $2, $3)
-       on conflict (space_id, source, external_id) do update set reads_since = excluded.reads_since, problem = null, last_synced_at = null
+       on conflict (space_id, source, external_id) do update set reads_since = coalesce(excluded.reads_since, connections.reads_since), problem = null, last_synced_at = null
        returning id`, [spaceId, LUNCH_MONEY, since]);
     // Pointing at nothing is how an account that isn't wanted is remembered.
     await saveRecords(db, spaceId, connection.id, "account",
