@@ -11,6 +11,10 @@ function toDb(client: PoolClient): Db {
 
 /** A Postgres server, wherever it runs: the address is the only thing that changes. */
 export function createPostgres(pool: Pool): Database {
+  // A database that goes to sleep drops its idle connections. The pool opens new ones,
+  // but unless someone listens the dropped ones take the whole server down.
+  pool.on("error", (error) => console.warn("Lost an idle database connection:", error.message));
+
   async function transact<Result>(work: (db: Db) => Promise<Result>): Promise<Result> {
     const client = await pool.connect();
     try {
