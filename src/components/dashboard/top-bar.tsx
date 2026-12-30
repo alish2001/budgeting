@@ -138,7 +138,7 @@ export function TopBar({
       )}
     >
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:px-6 md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-        <div className="relative flex h-full min-w-0 flex-1 items-center">
+        <div className="@container relative flex h-full min-w-0 flex-1 items-center">
           <button
             type="button"
             aria-label="Oversight menu"
@@ -158,11 +158,12 @@ export function TopBar({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 14 }}
                 transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="flex items-baseline gap-4 whitespace-nowrap"
+                // What doesn't fit wraps out of sight, so it never runs into the buttons
+                className="flex h-7 min-w-0 flex-wrap items-baseline gap-x-4 overflow-hidden whitespace-nowrap"
               >
                 <span className="flex items-baseline gap-1.5">
                   <Money whole value={planned} className="text-lg font-semibold tracking-tight tabular-nums" />
-                  <span className="text-xs text-muted-foreground">spent</span>
+                  <span className="text-xs text-muted-foreground @max-[16rem]:sr-only">spent</span>
                 </span>
                 <span className="flex items-baseline gap-1.5">
                   <Money
@@ -173,7 +174,7 @@ export function TopBar({
                       leftover < 0 ? "text-negative" : "text-positive",
                     )}
                   />
-                  <span className="text-xs text-muted-foreground">{leftover < 0 ? "over" : "left"}</span>
+                  <span className="text-xs text-muted-foreground @max-[16rem]:sr-only">{leftover < 0 ? "over" : "left"}</span>
                 </span>
               </motion.div>
             ) : (
