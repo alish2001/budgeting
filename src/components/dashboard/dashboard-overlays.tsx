@@ -7,6 +7,7 @@ import { BankDialog } from "@/components/dashboard/bank-dialog";
 import { DebtDialog } from "@/components/dashboard/debt-dialog";
 import { ImportDialog } from "@/components/dashboard/import-dialog";
 import { LunchMoneyDialog } from "@/components/dashboard/lunch-money-dialog";
+import { OldTaggedFile } from "@/components/dashboard/old-tagged-file";
 import { PayDialog } from "@/components/dashboard/pay-dialog";
 import { PlansDialog } from "@/components/dashboard/plans-dialog";
 import { ShareDialog } from "@/components/dashboard/share-dialog";
@@ -42,6 +43,7 @@ export function DashboardOverlays({
 
   return (
     <>
+      <OldTaggedFile />
       <CommandPalette onOpen={onDialogChange} onStartTour={onStartTour} />
       <AddDialog {...dialogProps("add")} />
       <PayDialog {...dialogProps("pay")} incomeId={detailId} />
