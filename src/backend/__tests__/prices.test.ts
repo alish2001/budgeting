@@ -8,7 +8,7 @@ import { migrate } from "@/backend/migrations";
 import { addPerson } from "@/backend/people";
 import { coinMarketCap } from "@/backend/prices/coin-market-cap";
 import { refreshMarketPrices } from "@/backend/prices/market";
-import { getHoldings, getWorthHistory } from "@/backend/queries";
+import { getHoldings, getPriceGaps, getWorthHistory } from "@/backend/queries";
 
 const TODAY = new Date().toISOString().slice(0, 10);
 const daysAgo = (days: number) => new Date(Date.parse(TODAY) - days * 86_400_000).toISOString().slice(0, 10);
@@ -87,6 +87,10 @@ describe("coin prices", () => {
     expect(rows).toMatchObject([{ units: 2, price: 900, market: "coinmarketcap", isEstimate: false }]);
     const history = await database.asUser(first, (db) => getWorthHistory(db, daysAgo(300), TODAY, 100));
     expect(history.map(({ groups }) => groups.crypto! > 0)).toEqual([true, true, true, true]);
+    // Held for longer than there are prices: left out, and said so, instead of worth nothing.
+    const gaps = await database.asUser(first, (db) => getPriceGaps(db));
+    expect(gaps).toEqual([{ asset: "BTC", pricedFrom: daysAgo(364) }]);
+    expect((await database.asUser(first, (db) => getHoldings(db, daysAgo(450))))[0]).toMatchObject({ units: 2, price: null });
 
     const second = await holder(coin("BTC", "bitcoin"));
     expect(await refresh(second)).toEqual({ added: 0, failed: [] });

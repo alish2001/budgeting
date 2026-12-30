@@ -82,6 +82,30 @@ export function getMoments(db: Db): Promise<Moment[]> {
      order by 1`);
 }
 
+export interface PriceGap {
+  asset: string;
+  /** The first day it counts from. Null when there is no price at all. */
+  pricedFrom: string | null;
+}
+
+/** What was held before any price for it is known, so net worth leaves it out until then. */
+export function getPriceGaps(db: Db): Promise<PriceGap[]> {
+  return db.query<PriceGap>(
+    `select a.name as asset, p.first as "pricedFrom"
+     from (
+       select asset_id, min(least(on_date, ac.opened_on)) as first
+       from (select account_id, asset_id, on_date from balances where units <> 0
+             union all select account_id, asset_id, on_date from transactions where units <> 0) held
+       join accounts ac on ac.id = held.account_id
+       where ac.kind <> 'untracked' group by asset_id
+     ) h
+     join assets a on a.id = h.asset_id and a.kind <> 'currency'
+     left join lateral (select min(on_date) as first from prices where asset_id = a.id) p on true
+     -- A few days without one isn't worth mentioning.
+     where p.first is null or p.first > h.first + 7
+     order by a.name`);
+}
+
 export interface AccountFacts {
   accountId: string;
   rate: number | null;
