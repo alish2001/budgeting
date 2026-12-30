@@ -3,6 +3,7 @@
  * It uses DATABASE_URL, so the same commands work on this computer or on any host.
  */
 import { Pool } from "pg";
+import { setAccess } from "@/backend/assistant/access";
 import type { Database } from "@/backend/db";
 import { fetchLunchMoney } from "@/backend/imports/lunch-money";
 import { syncLunchMoney } from "@/backend/imports/sync";
@@ -79,6 +80,12 @@ const COMMANDS: Record<string, () => Promise<unknown>> = {
       wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     });
     return syncLunchMoney(database, person, data, today);
+  },
+
+  /** `bun run db assistant you@example.com`: gives them the assistant, and the say over who else has it, in Settings. */
+  async assistant() {
+    await setAccess(database, await findPerson(database), { isOn: true, canManage: true });
+    return "on, and they can switch it on for others in Settings";
   },
 };
 

@@ -24,8 +24,8 @@ const toCents = (amount: number) => Math.round(amount * 100);
 
 const MOVE = /\b(?:transfer|tfr|trsf|xfer|virement)\b/i;
 /** These go to other people as often as not. */
-const E_TRANSFER = /\be[\s-]?(?:transfer|tfr|trsf)|etransfer|interac/i;
-const looksLikeMove = (label: string) => isCardPayment(label) || (MOVE.test(label) && !E_TRANSFER.test(label));
+export const E_TRANSFER = /\be[\s-]?(?:transfer|tfr|trsf)|etransfer|interac/i;
+export const looksLikeMove = (label: string) => isCardPayment(label) || (MOVE.test(label) && !E_TRANSFER.test(label));
 
 /** One line, as far as finding its other side goes. */
 export interface Side {

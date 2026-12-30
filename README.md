@@ -64,7 +64,11 @@ To try syncing with made-up money, run `bun src/backend/__tests__/fake-lunch-mon
 bun run db migrate               # create or update the tables
 bun run db prices                # fetch exchange rates and work out loans and values again
 LUNCH_MONEY_KEY=... bun run db lunch-money you@example.com   # the key is used once and never saved
+bun run db assistant you@example.com                         # the assistant, and the say over who else has it
 ```
+
+The assistant needs `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (talking and dictation need the second), and is off for everyone until
+someone switches it on for them. It stops at $5 a person and $10 in all each month, unless `ASSISTANT_PERSON_LIMIT` and `ASSISTANT_TOTAL_LIMIT` say otherwise. To try it without a key or a bill, set `ASSISTANT_MODEL=stand-in`.
 
 `/rewind` on a site without a database runs the same Postgres tables inside the page, on made-up money.
 

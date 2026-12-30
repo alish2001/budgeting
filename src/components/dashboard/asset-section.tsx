@@ -61,6 +61,7 @@ export function AssetSection() {
               <button
                 type="button"
                 data-row=""
+                data-asset={row.id}
                 onClick={() => openAsset(row.id)}
                 aria-label={`Edit asset ${row.label}: ${formatWholeMoney(row.value)}. ${row.detail}`}
                 className={cn(

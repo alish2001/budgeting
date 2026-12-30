@@ -32,6 +32,7 @@ export function DebtSection() {
                 <button
                   type="button"
                   data-row=""
+                  data-debt={item.id}
                   onClick={() => openDebt(item.id)}
                   aria-label={`Edit debt ${item.label}: ${formatWholeMoney(item.debt.balance)} owed. ${outlook}`}
                   className={cn(

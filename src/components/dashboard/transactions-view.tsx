@@ -572,7 +572,7 @@ function LineList({ lines, onSort }: { lines: Line[]; onSort: SortHandler }) {
   return (
     <ul className="mt-2 border-t border-dashed border-border pt-2">
       {shown.map(({ transaction, title, amount }) => (
-        <li key={transaction.id}>
+        <li key={transaction.id} data-transaction={transaction.id}>
           <button
             type="button"
             aria-expanded={openId === transaction.id}

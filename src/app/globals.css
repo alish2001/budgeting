@@ -386,6 +386,19 @@ html.dark[data-design-language="delight"] {
     transition: rotate 0.7s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
+  :root {
+    --assistant: oklch(0.56 0.2 262);
+  }
+
+  .dark {
+    --assistant: oklch(0.7 0.16 255);
+  }
+
+  /* The O is out on the page */
+  [data-assistant-out] [data-assistant-home] {
+    visibility: hidden;
+  }
+
   /* Grown into the menu, the logo and its name aren't also in the bar. */
   [data-ring-menu] :is([data-logo] > .logo-mark, [data-wordmark]) {
     visibility: hidden;

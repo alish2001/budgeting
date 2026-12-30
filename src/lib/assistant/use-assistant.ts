@@ -1,0 +1,180 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { useChat } from "@ai-sdk/react";
+import { DefaultChatTransport, lastAssistantMessageIsCompleteWithToolCalls } from "ai";
+import { createDriver, type Driver, type Question } from "@/lib/assistant/drive";
+import { readSettings } from "@/lib/assistant/settings";
+import { flyHome, pointAt, setBoard } from "@/lib/assistant/stage";
+import type { AssistantMessage, ToolName } from "@/lib/assistant/tools";
+import { forgetToken, getToken } from "@/lib/api";
+import { useBudget } from "@/lib/budget-context";
+import { useDashboardView } from "@/lib/url-state";
+
+/** Sent back to the AI. Earlier ones are forgotten, which also keeps each question cheap. */
+const MOST_REMEMBERED = 30;
+
+/** From a question of the person's on, without what the site looked like back then. */
+export function trimConversation(messages: AssistantMessage[]): AssistantMessage[] {
+  let recent = messages.slice(-MOST_REMEMBERED);
+  const first = recent.findIndex(({ role }) => role === "user");
+  recent = recent.slice(Math.max(0, first));
+  const latest = recent.findLastIndex(({ role }) => role === "user");
+  return recent.map((message, index) =>
+    index === latest ? { ...message, metadata: { screen: message.metadata?.screen } } : { ...message, metadata: undefined });
+}
+
+async function send(url: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const attempt = async () => {
+    const token = await getToken();
+    const headers = new Headers(init?.headers);
+    if (token) headers.set("authorization", `Bearer ${token}`);
+    return fetch(url, { ...init, headers });
+  };
+  const response = await attempt();
+  if (response.status !== 401) return response;
+  forgetToken();
+  return attempt();
+}
+
+/** The server's own words when it has any. */
+export function readProblem(error: Error): string {
+  try {
+    const { error: said } = JSON.parse(error.message) as { error?: unknown };
+    if (typeof said === "string") return said;
+  } catch {
+    // Not from the server
+  }
+  return /fetch|network|load failed/i.test(error.message) ? "Couldn’t reach the server. Try again." : error.message;
+}
+
+/** For when the answer is read out, and "yes, that one" is about something the voice said. */
+const describeTalk = (spoken: string) =>
+  `\nThey are talking out loud, and your answer is read to them: one or two short sentences, no lists. What they said may be misheard; take the likely meaning.${spoken ? ` The voice said just before: "${spoken.replace(/["<>\n]+/g, " ").slice(-600)}"` : ""}`;
+
+export type Asked = Question & { answer: (isAllowed: boolean) => void };
+
+/** The conversation, and the driver that carries out what comes back. */
+export function useAssistant() {
+  const budget = useBudget();
+  const view = useDashboardView();
+  const latest = useRef({ budget, view });
+  useLayoutEffect(() => {
+    latest.current = { budget, view };
+  });
+  const [asked, setAsked] = useState<Asked | null>(null);
+  const [working, setWorking] = useState(0);
+  /** The page is what matters now, so the chat makes room. */
+  const [isFolded, setIsFolded] = useState(false);
+  const [isStopped, setIsStopped] = useState(false);
+  const stopped = useRef(false);
+
+  const driver = useRef<Driver | null>(null);
+  const getDriver = useCallback((): Driver => {
+    driver.current ??= createDriver({
+      budget: () => latest.current.budget,
+      page: () => latest.current.view,
+      apply: (change) => flushSync(change),
+      isManual: () => readSettings().isManual,
+      isStopped: () => stopped.current,
+      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      ask: (question) =>
+        new Promise((resolve) =>
+          setAsked({
+            ...question,
+            answer: (isAllowed) => {
+              setAsked(null);
+              resolve(isAllowed);
+            },
+          })),
+    });
+    return driver.current;
+  }, []);
+
+  const transport = useMemo(
+    () =>
+      new DefaultChatTransport<AssistantMessage>({
+        api: "/api/assistant",
+        fetch: send as typeof fetch,
+        prepareSendMessagesRequest: ({ messages }) => {
+          // The same all through a request, whatever is picked meanwhile
+          const { model, effort } = messages.findLast(({ role }) => role === "user")?.metadata ?? {};
+          return { body: { messages: trimConversation(messages), model, effort } };
+        },
+      }),
+    [],
+  );
+
+  // One after the other, in the order they were asked for
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const chat = useChat<AssistantMessage>({
+    transport,
+    sendAutomaticallyWhen: ({ messages }) => !stopped.current && lastAssistantMessageIsCompleteWithToolCalls({ messages }),
+    onToolCall: ({ toolCall }) => {
+      if (toolCall.dynamic) return;
+      const { toolName, toolCallId, input } = toolCall;
+      setWorking((count) => count + 1);
+      if (toolName !== "query_purchases" && toolName !== "calculate" || JSON.stringify(input).includes('"present"')) setIsFolded(true);
+      queue.current = queue.current.then(async () => {
+        const output = await getDriver().run(toolName as ToolName, input);
+        setWorking((count) => count - 1);
+        void chat.addToolOutput({ tool: toolName, toolCallId, output });
+      });
+    },
+  });
+
+  const { messages, status, error, sendMessage, stop, setMessages, clearError } = chat;
+  const isAnswering = status === "submitted" || status === "streaming";
+  const isGoingOn = !isStopped && !error && lastAssistantMessageIsCompleteWithToolCalls({ messages });
+  const isBusy = isAnswering || working > 0 || isGoingOn;
+
+  const { beginRun, endRun } = budget;
+  useEffect(() => {
+    if (isBusy) return;
+    endRun();
+    // The outline stays a moment on the last thing that changed
+    const timer = window.setTimeout(() => {
+      pointAt(null);
+      flyHome();
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [isBusy, endRun]);
+
+  /** `aloud` when it's talked over instead of typed, with what the voice said meanwhile. */
+  const say = (text: string, aloud?: { spoken: string }) => {
+    const said = text.trim();
+    if (!said || isBusy) return;
+    stopped.current = false;
+    setIsStopped(false);
+    clearError();
+    const { model, effort } = readSettings();
+    const run = crypto.randomUUID();
+    beginRun(run, said.length > 40 ? `${said.slice(0, 39).trimEnd()}…` : said);
+    void sendMessage({ text: said, metadata: { screen: getDriver().describeScreen() + (aloud ? describeTalk(aloud.spoken) : ""), run, model, effort } });
+  };
+
+  const halt = () => {
+    stopped.current = true;
+    setIsStopped(true);
+    asked?.answer(false);
+    void stop();
+  };
+
+  const startOver = () => {
+    halt();
+    setIsStopped(false);
+    setIsFolded(false);
+    setMessages([]);
+    setBoard(null);
+    clearError();
+  };
+
+  return {
+    messages, isBusy, isWorking: working > 0, asked, say, startOver,
+    stop: halt,
+    isFolded, unfold: () => setIsFolded(false),
+    isStopped,
+    problem: error ? readProblem(error) : null,
+  };
+}
+
+export type AssistantState = ReturnType<typeof useAssistant>;
