@@ -25,6 +25,7 @@ const PAGE_SIZE = 1000;
 const MAX_PAGES = 200;
 
 interface FetchOptions {
+  lastSync?: Date | string | null;
   key: string;
   since: string;
   until: string;
@@ -37,7 +38,7 @@ export const askWhoseKey = (options: Pick<FetchOptions, "key" | "signal" | "wait
   askLunchMoney("/me", { ...options, api: process.env.LUNCH_MONEY_API });
 
 /** Reads everything, and only reads. The key goes in the request's header and nowhere else. */
-export async function fetchLunchMoney({ since, until, ...options }: FetchOptions): Promise<LunchMoneyData> {
+export async function fetchLunchMoney({ since, until, lastSync, ...options }: FetchOptions): Promise<LunchMoneyData> {
   const ask = (path: string) => askLunchMoney(path, { ...options, api: process.env.LUNCH_MONEY_API });
   // On its own first, so a refused key fails once.
   const me = await askWhoseKey(options);
@@ -47,19 +48,33 @@ export async function fetchLunchMoney({ since, until, ...options }: FetchOptions
   ]);
   // By id, because something added meanwhile can push a purchase onto two pages.
   const transactions = new Map<unknown, Json>();
-  for (let page = 0; ; page += 1) {
-    if (page === MAX_PAGES) throw new LunchMoneyError("failed");
-    const body = await ask(`/transactions?${new URLSearchParams({
-      start_date: since, end_date: until, include_group_children: "true", limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE),
-    })}`);
-    listOf(body, "transactions").forEach((raw) => transactions.set(raw.id, raw));
-    if (body.has_more !== true) break;
+  // Only a complete date range can prove deletion. Older corrections arrive
+  // separately, including changes to purchases dated years before this sync.
+  const previous = lastSync ? new Date(lastSync).getTime() : null;
+  const boundary = previous ? new Date(previous - 30 * 86400000).toISOString().slice(0, 10) : since;
+  const recent = boundary > since && boundary <= until ? boundary : since;
+  async function pages(start: string, end: string, updated?: string) {
+    for (let page = 0; ; page++) {
+      if (page === MAX_PAGES) throw new LunchMoneyError("failed");
+      const body = await ask(`/transactions?${new URLSearchParams({
+        start_date: start, end_date: end, include_group_children: "true", limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE),
+        ...(updated ? { updated_since: updated } : {}),
+      })}`);
+      if (!Array.isArray(body.transactions) || typeof body.has_more !== "boolean") throw new LunchMoneyError("failed");
+      listOf(body, "transactions").forEach((raw) => transactions.set(raw.id, raw));
+      if (!body.has_more) break;
+    }
   }
+  if (previous && recent > since) {
+    const yesterday = new Date(Date.parse(recent) - 86400000).toISOString().slice(0, 10);
+    await pages(since, yesterday, new Date(previous - 5 * 60000).toISOString());
+  }
+  await pages(recent, until);
   return {
     me, manualAccounts: listOf(manual, "manual_accounts"), plaidAccounts: listOf(plaid, "plaid_accounts"),
     cryptoManual: listOf(cryptoManual, "crypto_manual"), cryptoSynced: listOf(cryptoSynced, "crypto_synced"),
     categories: listOf(categories, "categories"), balanceHistory: listOf(history, "balance_history"),
-    transactions: [...transactions.values()], complete: { since, until },
+    transactions: [...transactions.values()], complete: { since: recent, until },
   };
 }
 
