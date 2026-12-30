@@ -1,4 +1,5 @@
 import type { MarketSource, Wanted } from "@/backend/prices/market";
+import type { StockMarket } from "@/backend/prices/stocks";
 
 /**
  * Coin prices in US dollars, by CoinMarketCap's own ids. The free plan goes back a year, so
@@ -35,15 +36,18 @@ interface Options {
   api?: string;
 }
 
-export function coinMarketCap({ key, read = fetch, api = "https://pro-api.coinmarketcap.com" }: Options): MarketSource {
-  async function ask(path: string, query: Record<string, string>): Promise<unknown> {
+function connect({ key, read = fetch, api = "https://pro-api.coinmarketcap.com" }: Options) {
+  return async (path: string, query: Record<string, string>): Promise<unknown> => {
     const response = await read(`${api}${path}?${new URLSearchParams(query)}`, {
       headers: { "X-CMC_PRO_API_KEY": key, accept: "application/json" },
     });
     if (!response.ok) throw new Error(`answered ${response.status}`);
     return ((await response.json()) as { data?: unknown }).data;
-  }
+  };
+}
 
+export function coinMarketCap(options: Options): MarketSource {
+  const ask = connect(options);
   return {
     name: NAME,
     covers: "crypto",
@@ -85,4 +89,55 @@ function choose({ symbol, name, id, price }: Wanted, listed: Listed[]): string |
     .filter((coin) => coin.id !== undefined && (price ? Math.abs(priceOf(coin) / price - 1) <= TOLERANCE : isNamed(coin)))
     .sort((a, b) => Number(isNamed(b)) - Number(isNamed(a)) || (a.cmc_rank ?? UNRANKED) - (b.cmc_rank ?? UNRANKED));
   return best ? String(best.id) : null;
+}
+
+interface TokenizedStock {
+  rwa_id?: number;
+  name?: string;
+  symbol?: string;
+  asset_type?: string;
+  primary_exchange?: string | null;
+  tokens?: { price?: number | null }[];
+}
+
+const US_EXCHANGE = /nasdaq|nyse|new york|amex|arca|cboe|bats/i;
+/** Tokens of one share stay about this close. Further apart, one of them isn't a share. */
+const SPREAD = 0.03;
+
+/**
+ * US stocks and funds, by what tokens that stand for one share trade at. That is the free,
+ * licensed way to a share price, and it's near rather than exact: some tokens keep their
+ * dividends, and they trade while the exchange is closed. No TSX, and nothing without tokens.
+ */
+export function tokenizedStocks(options: Options): StockMarket {
+  const ask = connect(options);
+  const list = async (path: string, query: Record<string, string>) =>
+    ((await ask(`/v5/real-world-assets/${path}`, { ...query, skip_invalid: "true" })) as { rwa_assets?: TokenizedStock[] } | undefined)?.rwa_assets ?? [];
+  return {
+    name: "coinmarketcap-stocks",
+    credit: { name: "CoinMarketCap", url: "https://coinmarketcap.com" },
+    async quote(ticker, known) {
+      let id = known;
+      if (!id) {
+        // Private companies have tokens too, but those are bets, not shares.
+        const listed = (await list("info", { symbol: ticker })).filter(({ rwa_id, symbol, asset_type, primary_exchange }) =>
+          rwa_id !== undefined && symbol?.toUpperCase() === ticker
+          && (primary_exchange ? US_EXCHANGE.test(primary_exchange) && (asset_type === "stock" || asset_type === "etf") : asset_type === "etf"));
+        if (listed.length !== 1) return null;
+        id = String(listed[0].rwa_id);
+      }
+      const asset = (await list("quotes/latest", { rwa_id: id })).find(({ rwa_id }) => String(rwa_id) === id);
+      const price = agree((asset?.tokens ?? []).flatMap(({ price }) => (price ? [price] : [])));
+      return asset && price ? { id, name: asset.name ?? ticker, isFund: asset.asset_type === "etf", price } : null;
+    },
+  };
+}
+
+/** The middle price, if most are close to it. */
+function agree(prices: number[]): number | null {
+  const sorted = prices.filter((price) => price > 0).sort((a, b) => a - b);
+  const middle = sorted[Math.floor((sorted.length - 1) / 2)];
+  if (!middle) return null;
+  const near = sorted.filter((price) => Math.abs(price / middle - 1) <= SPREAD);
+  return near.length * 2 > sorted.length ? Math.round(middle * 100) / 100 : null;
 }
