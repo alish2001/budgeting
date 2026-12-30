@@ -95,6 +95,9 @@ export function LunchMoneyConnection({ onImport }: { onImport?: () => void }) {
           </Button>
         )}
       </div>
+      <Button variant="ghost" disabled={isRunning} onClick={() => requestSync(null, true)}>
+        Check all dates for older deletions
+      </Button>
       {problem && !isRunning && (
         <p role="alert" className="-mt-2 text-sm text-negative">
           {problem}

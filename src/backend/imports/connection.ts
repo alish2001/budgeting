@@ -122,13 +122,13 @@ export async function readWithSavedKey(database: Database, userId: string, vault
 }
 
 /** Null when there is no key saved, or it's paused. A sync that fails changes nothing but `problem`. */
-export async function sync(database: Database, userId: string, vault: Vault, today: string, prices = [centralBank]): Promise<SyncResult> {
+export async function sync(database: Database, userId: string, vault: Vault, today: string, prices = [centralBank], full = false): Promise<SyncResult> {
   const row = await find(database, userId);
   if (!row?.sealed || row.is_paused) return null;
   try {
     const key = open(vault, row.sealed, row.id);
     const [data] = await Promise.all([
-      fetchLunchMoney({ key, since: row.reads_since ?? `${Number(today.slice(0, 4)) - 1}${today.slice(4, 7)}-01`, until: today, signal: AbortSignal.timeout(TIME_LIMIT_MS), wait }),
+      fetchLunchMoney({ key, lastSync: full ? null : row.last_synced_at, since: row.reads_since ?? `${Number(today.slice(0, 4)) - 1}${today.slice(4, 7)}-01`, until: today, signal: AbortSignal.timeout(TIME_LIMIT_MS), wait }),
       // Never a reason to fail: the last rate still stands.
       refreshMarketPrices(database, prices, today).catch(() => null),
     ]);

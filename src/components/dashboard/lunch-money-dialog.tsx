@@ -205,7 +205,7 @@ function LunchMoneyImport({ onClose }: { onClose: () => void }) {
                 isChecked={isKept}
                 onChange={() => setIsKept(!isKept)}
                 label="Keep in sync"
-                detail="Catches up when you open Oversight"
+                detail="Sync from Settings whenever you want"
               />
             </div>
           )}

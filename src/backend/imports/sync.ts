@@ -62,10 +62,11 @@ export async function syncLunchMoney(database: Database, userId: string, data: L
 
 /** An empty answer is more likely a fault than someone deleting years of purchases. */
 async function refuseToLoseEverything(db: Db, connectionId: string, batch: ImportBatch) {
-  if (batch.transactions.length > 0 || !batch.complete) return;
+  const range = batch.complete;
+  if (!range || batch.transactions.some(({ on }) => on >= range.since && on <= range.until)) return;
   const [{ count }] = await db.query<{ count: number }>(
     `select count(*)::int as count from source_records r join transactions t on t.id = r.transaction_id
-     where r.connection_id = $1 and t.on_date between $2 and $3`, [connectionId, batch.complete.since, batch.complete.until]);
+     where r.connection_id = $1 and t.on_date between $2 and $3`, [connectionId, range.since, range.until]);
   if (count >= TOO_MANY_TO_LOSE) throw new Error("Lunch Money returned no purchases at all");
 }
 

@@ -18,6 +18,7 @@ export interface LunchMoneySync {
   isSyncing: boolean;
   /** Someone asked for a sync; it starts as soon as everything here is saved. */
   isWanted: boolean;
+  full?: boolean;
   keyToSave: KeyToSave | null;
   /** The last try never got an answer. */
   isUnreachable: boolean;
@@ -45,8 +46,8 @@ export function useLunchMoneySync(): LunchMoneySync {
 }
 
 /** Asks for a sync now, saving a new key first if there is one. */
-export function requestSync(keyToSave: KeyToSave | null = null) {
-  setLunchMoneySync({ isWanted: true, isUnreachable: false, ...(keyToSave ? { keyToSave } : {}) });
+export function requestSync(keyToSave: KeyToSave | null = null, full = false) {
+  setLunchMoneySync({ full, isWanted: true, isUnreachable: false, ...(keyToSave ? { keyToSave } : {}) });
 }
 
 /** Swaps the saved key for another. Gives back what went wrong, or null; then the old one is still there. */

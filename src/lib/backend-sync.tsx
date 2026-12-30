@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CloudOff } from "lucide-react";
 import type { AppChanges, StoredState } from "@/backend/plan-store";
@@ -21,24 +21,24 @@ import {
   watchOwner,
 } from "@/lib/device";
 import { getLunchMoneySync, setLunchMoneySync, useLunchMoneySync } from "@/lib/lunch-money-sync";
-import { isSyncDue, type LunchMoneyConnection } from "@/lib/lunch-money-connection";
+import type { LunchMoneyConnection } from "@/lib/lunch-money-connection";
 import { rebase, type Rebased } from "@/lib/rebase";
 import { isUntouchedSample } from "@/lib/sample-plan";
 import { mergeSpending, type SpendingLog } from "@/lib/spending";
 import { NO_TAGS } from "@/lib/spending-tags";
 import { setSaver, setSyncStatus as setStatus, useSyncStatus } from "@/lib/sync-status";
+import { retryDelay } from "@/lib/save-retry";
 import { markTourSeen } from "@/lib/tour-storage";
 import { cn } from "@/lib/utils";
 import type { Asset, BudgetPlan } from "@/types/budget";
 
 const SAVE_AFTER_MS = 900;
-const TRY_AGAIN_MS = 15_000;
+
 const SAVE_TRIES = 12;
 const SAVE_WAIT_MS = 200;
 const NOTE_CLASS =
   "fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] left-4 z-40 inline-flex h-9 items-center gap-2 rounded-full border border-border bg-popover px-3 text-xs text-muted-foreground md:bottom-4";
-/** One failed sync doesn't call for another right away. */
-const SYNC_AGAIN_MS = 15 * 60_000;
+
 
 interface Synced {
   revision: number;
@@ -93,7 +93,14 @@ export function BackendSync() {
   const hasOpened = useRef(false);
   const revision = useRef(0);
   const isBusy = useRef(false);
-  const lastTried = useRef(0);
+  const attempts = useRef(0);
+  const [failure, setFailure] = useState<{ at: number | null; status?: number } | null>(null);
+  const fail = useCallback((response?: Response) => {
+    const delay = retryDelay(attempts.current++, response);
+    setFailure({ at: delay === null ? null : Date.now() + delay, status: response?.status });
+    setStatus("offline");
+  }, []);
+
 
   useEffect(() => watchOwner(), []);
 
@@ -110,6 +117,8 @@ export function BackendSync() {
   }, [plan, savedBudgets, spending, isHydrated]);
 
   const agree = useCallback((next: number, state: Rebased) => {
+    attempts.current = 0;
+    setFailure(null);
     revision.current = next;
     agreed.current = state;
     window.localStorage.setItem(SYNCED_KEY, JSON.stringify({ revision: next, seen: seenIn(state.plan) } satisfies Synced));
@@ -118,7 +127,7 @@ export function BackendSync() {
   const pull = useCallback(async () => {
     if (isDeviceForgotten()) return;
     const person = await fetchPerson().catch(() => undefined);
-    if (person === undefined) return setStatus("offline");
+    if (person === undefined) return fail();
     if (person === null) return setStatus("signed-out");
     const owner = readOwner();
     if (owner && owner.id !== person.id) {
@@ -128,9 +137,9 @@ export function BackendSync() {
     }
     setOwner(person);
     const response = await callApi("/api/state").catch(() => null);
-    if (!response) return setStatus("offline");
+    if (!response) return fail();
     if (response.status === 401) return setStatus("signed-out");
-    if (!response.ok) return setStatus("offline");
+    if (!response.ok) return fail(response);
     const stored = (await response.json()) as StoredState | null;
     const synced = readSynced();
     if (stored?.freshFrom && synced && synced.revision < stored.freshFrom) {
@@ -176,7 +185,7 @@ export function BackendSync() {
       savedBudgets: [...kept, ...stored.savedBudgets, ...here.savedBudgets.filter(({ id }) => !known.has(id))],
       spending: mergeSpending(stored.spending, synced ? dropImported(here.spending) : here.spending),
     }, isWorthKeeping ? "This browser’s plan is in Saved plans" : undefined);
-  }, [agree, openStored, saveCurrentBudget]);
+  }, [agree, fail, openStored, saveCurrentBudget]);
 
   useEffect(() => {
     if (!isHydrated) return;
@@ -207,7 +216,7 @@ export function BackendSync() {
       const response = await callApi("/api/state", { method: "PUT", body: { ...changes, revision: revision.current, seen } });
       if (response.status === 409) await pull();
       else if (response.status === 401) setStatus("signed-out");
-      else if (!response.ok) setStatus("offline");
+      else if (!response.ok) fail(response);
       else {
         const saved = (await response.json()) as { revision: number; state?: StoredState };
         const joined = saved.state && normalizePlan(saved.state.currentPlan);
@@ -219,19 +228,23 @@ export function BackendSync() {
         setStatus(isLatest ? "saved" : "saving");
       }
     } catch {
-      setStatus("offline");
+      fail();
     } finally {
       isBusy.current = false;
     }
-  }, [agree, openStored, pull]);
+  }, [agree, fail, openStored, pull]);
 
   // Signing out waits for this
   useEffect(() => {
     setSaver(async () => {
+      if (status === "offline") return false;
       const isSaved = () => agreed.current !== null && isSame(agreed.current, latest.current);
       for (let tries = 0; tries < SAVE_TRIES && !isSaved(); tries++) {
         if (isBusy.current) await pause(SAVE_WAIT_MS);
-        else if (agreed.current) await push(true);
+        else if (agreed.current) {
+          await push(true);
+          if (attempts.current) return false;
+        }
         else {
           await pull();
           // Offline, or the session ran out
@@ -243,7 +256,7 @@ export function BackendSync() {
       return isSaved();
     });
     return () => setSaver(null);
-  }, [push, pull]);
+  }, [push, pull, status]);
 
   // Also runs when a save ends, for whatever changed while it was on its way.
   useEffect(() => {
@@ -264,8 +277,7 @@ export function BackendSync() {
   }, [pull]);
 
   const syncLunchMoney = useCallback(async () => {
-    const { keyToSave } = getLunchMoneySync();
-    lastTried.current = Date.now();
+    const { keyToSave, full } = getLunchMoneySync();
     setLunchMoneySync({ isSyncing: true, isWanted: false, isUnreachable: false });
     try {
       if (keyToSave) {
@@ -278,7 +290,7 @@ export function BackendSync() {
         if (!response.ok) throw new Error(`Saving the key: ${response.status}`);
         setLunchMoneySync({ keyToSave: null, connection: answer });
       }
-      const response = await callApi("/api/lunch-money/sync", { method: "POST" });
+      const response = await callApi(full ? "/api/lunch-money/sync?full=1" : "/api/lunch-money/sync", { method: "POST" });
       if (!response.ok) throw new Error(`Syncing: ${response.status}`);
       const connection = (await response.json()) as LunchMoneyConnection;
       if (!connection.problem) await catchUp();
@@ -295,8 +307,7 @@ export function BackendSync() {
     if (status !== "saved" || lunchMoney.isSyncing || !lunchMoney.connection) return;
     // Something that changed a moment ago still has to be sent. This runs again once it is.
     if (!agreed.current || !isSame(agreed.current, latest.current)) return;
-    const isTime = isSyncDue(lunchMoney.connection) && Date.now() - lastTried.current > SYNC_AGAIN_MS;
-    if (lunchMoney.isWanted || isTime) void syncLunchMoney();
+    if (lunchMoney.isWanted) void syncLunchMoney();
   }, [status, lunchMoney, syncLunchMoney]);
 
   // On opening the page, and on coming back to it.
@@ -319,30 +330,35 @@ export function BackendSync() {
     return () => document.removeEventListener("visibilitychange", look);
   }, [isSignedIn, catchUp]);
 
+  const retry = useCallback(async () => {
+    if (isBusy.current || isDeviceForgotten()) return;
+    if (agreed.current) await push(true);
+    else await pull();
+  }, [push, pull]);
+
   useEffect(() => {
-    if (status !== "offline") return;
-    let isTrying = false;
-    const retry = async () => {
-      if (isTrying) return;
-      isTrying = true;
-      // Nothing agreed on yet means the app opened offline
-      await (agreed.current ? push(true) : pull());
-      isTrying = false;
-    };
-    const timer = window.setInterval(() => void retry(), TRY_AGAIN_MS);
-    window.addEventListener("online", retry);
+    if (status !== "offline" || !failure || failure.at === null) return;
+    const timer = window.setTimeout(() => {
+      if (navigator.onLine) void retry();
+      else window.addEventListener("online", retry, { once: true });
+    }, Math.max(0, failure.at - Date.now()));
     return () => {
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       window.removeEventListener("online", retry);
     };
-  }, [status, push, pull]);
+  }, [status, failure, retry]);
 
   // Saving is quiet when it works
   return (
     <div role="status">
       {status === "offline" && (
         <p className={NOTE_CLASS}>
-          <CloudOff className="size-3.5" aria-hidden /> Not saved to your account yet
+          <CloudOff className="size-3.5" aria-hidden />
+          {failure?.status === 413 ? "Too much data to save at once" : "Not saved to your account yet"}
+          {failure?.at === null && <button className="underline" onClick={() => {
+            attempts.current = 0;
+            void retry();
+          }}>Try again</button>}
         </p>
       )}
       {/* The session ran out. Someone who never signed in has the button at the top. */}

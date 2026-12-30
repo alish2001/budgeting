@@ -489,3 +489,20 @@ test("your year is told from what a sync brought in, and grows with the next one
   expect(after.purchases).toHaveLength(before.purchases.length + 1);
   expect(after.total).toBeCloseTo(before.total + 45, 2);
 });
+
+test("manual sync reads old corrections, keeps absent history until full reconciliation", async () => {
+  const me = await person();
+  await importInApp(me);
+  await run(me);
+  money.transactions = money.transactions.filter(({ id }) => id !== 360);
+  money.transactions[358] = { ...money.transactions[358], updated_at: new Date().toISOString(), amount: "40.0000", to_base: 40 };
+  const delta = await fetchLunchMoney({
+    key: FAKE_KEY, since: SINCE, until: TODAY, signal: AbortSignal.timeout(5000), lastSync: new Date(),
+  });
+  expect(delta.transactions.length).toBeLessThan(150);
+  expect(delta.transactions.some(({ id }) => id === 359)).toBe(true);
+  expect(await run(me)).toMatchObject({ updated: 1, removed: 0 });
+  expect(find(await read(me), 360)).toBeDefined();
+  expect(await sync(database, me, vault, TODAY, [], true)).toMatchObject({ counts: { removed: 1 } });
+  expect(find(await read(me), 360)).toBeUndefined();
+});
