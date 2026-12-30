@@ -26,6 +26,8 @@ const securityHeaders = [
     key: "Strict-Transport-Security",
     value: "max-age=63072000; includeSubDomains; preload",
   },
+  // Lets Chrome and Edge show the page's tools to agents while WebMCP is a trial. Public by design
+  ...(process.env.WEBMCP_TRIAL_TOKEN ? [{ key: "Origin-Trial", value: process.env.WEBMCP_TRIAL_TOKEN }] : []),
 ];
 
 const nextConfig: NextConfig = {

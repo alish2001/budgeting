@@ -21,6 +21,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Your year** (`/wrapped`), opened from the palette or the end of Future: your own purchases played back as a full-screen story, with a picture to save
 - **Lunch Money import** (`Cmd/Ctrl+K`): paste an API key to bring in balances as assets and debts, transactions, and a plan with the same categories and typical amounts. With an account, the key can be saved to stay in sync
 - **Assistant** (with an account, once it’s switched on for you): a floating eye that answers questions and does things on the page while you watch, by typing, dictating or talking
+- **Your own agent** (off until switched on in Settings): offers the page’s tools to ChatGPT, Claude or another agent through WebMCP, and asks before every change
 - **Assets** (optional): what you own, by type, each growing or losing value at its own rate; with debts they make up net worth
 - **Undo/redo** for every change to the current plan, plus downloadable backups
 - **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server. A Lab simulation can be shared by itself, and opens as a Lab to look around in
@@ -529,6 +530,15 @@ Off unless the app is built with `NEXT_PUBLIC_BACKEND=on` and runs with `DATABAS
 - **The eye** (`assistant-eye.tsx`, `eye-engine.ts`) is a design Ali settled on: leave its look alone
 - **Trying it**: `ASSISTANT_MODEL=stand-in` answers a few fixed sentences (`stand-in.ts`) through the whole path. `tests/e2e/accounts-assistant.spec.ts` uses it
 
+### Your Own Agent (`src/lib/agent/`, `src/components/agent/`)
+
+- **WebMCP**: the page registers tools and the browser’s agent calls them. No server, key or account involved. The standard is a draft that keeps moving, so only `web-mcp.ts` knows its names: `document.modelContext` (Chrome, ChatGPT’s desktop app) and its successor `window.toolManager`. The W3C polyfill is loaded only when it’s switched on and the browser has neither, so that Claude in Chrome can call the tools from a script
+- **The tools are the assistant’s** (`tools.ts`), run by the same driver, so both always do the same thing. `undo` stays out: it could take back the person’s own change
+- **Off, Look, Change** (`access.ts`): per device, off by default, gone after signing out. Look can’t change the plan, and Change asks on the page before every change, whatever our own assistant is set to. No answer in two minutes, or an agent that gives up, is a no
+- **What this doesn’t stop**: an agent that can click or run scripts could press Yes itself. The question catches mistakes and tricked agents that go through the tools; it isn’t a wall
+- **Trial token**: Chrome and Edge only hand the tools to agents with `WEBMCP_TRIAL_TOKEN` set (an origin trial, sent as a header)
+- **Trying it**: `tests/e2e/agent.spec.ts` goes through the polyfill. For the browser’s own version, start Chrome with `--enable-features=WebMCP`
+
 ### Data Persistence
 
 **Keys**: `oversight-current-plan-v3`, `oversight-saved-plans-v3`, `oversight-app-meta-v3` (monotonic `revision` for cross-tab ordering). v2 keys are read once and migrated.
@@ -662,6 +672,8 @@ None are required. Storage and login have theirs in README.md. The assistant’s
 - `ASSISTANT_PRICE`: dollars per million tokens in and out, such as `1/5`. Needed for a model that `model.ts` doesn’t know, or it isn’t offered
 - `ASSISTANT_OTHER_KEY`, `ASSISTANT_OTHER_URL`: anything that speaks OpenAI’s format, as `other:model`
 - `ASSISTANT_PERSON_LIMIT` (5) and `ASSISTANT_TOTAL_LIMIT` (10): US dollars a month. A typo counts as 0
+
+`WEBMCP_TRIAL_TOKEN`: from Chrome’s origin trial, for one address. Read at build time, and public.
 
 If adding:
 
