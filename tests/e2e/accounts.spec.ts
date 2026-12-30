@@ -286,3 +286,22 @@ test("an existing session discards stale browser finances after loading the acco
   expect(await stored(page)).not.toContain("oversight-synced");
   expect(writes).toEqual([]);
 });
+
+test("three open tabs that change something at once settle", async ({ page, context }) => {
+  await signUp(page, newEmail());
+  await addItem(page, "Pottery 85");
+  await expect.poll(() => stored(page)).not.toContain("oversight-unsaved");
+  const tabs = [page, await context.newPage(), await context.newPage()];
+  for (const tab of tabs.slice(1)) {
+    await tab.goto("/");
+    await expect(tab.getByText("Pottery").first()).toBeVisible();
+  }
+  let calls = 0;
+  context.on("request", (request) => { if (request.url().includes("/api/state")) calls += 1; });
+  await Promise.all(tabs.map((tab, index) => addItem(tab, `Thing${index} 1${index}`)));
+  await page.waitForTimeout(8000);
+  expect(calls).toBeGreaterThan(2);
+  const settled = calls;
+  await page.waitForTimeout(4000);
+  expect(calls).toBe(settled);
+});
