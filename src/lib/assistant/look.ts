@@ -1,4 +1,6 @@
 import type { BudgetPlan, Scenario } from "@/types/budget";
+import { isPurchase } from "@/lib/lab";
+import { describeForAssistant } from "@/lib/lab-request";
 import { getAssets, getNetWorth } from "@/lib/assets";
 import {
   getCategoriesInTreeOrder,
@@ -13,6 +15,7 @@ import {
 } from "@/lib/budget-plan";
 import { getDebts } from "@/lib/debt";
 import { CATEGORY_SEPARATOR, createResolver, merchantKey, NOT_SPENDING, type Place, type SpendingLog, type Transaction } from "@/lib/spending";
+import { describeGrant } from "@/lib/stock";
 import type { BookQuery, FoundMoves, MoveLine } from "@/lib/assistant/books";
 import { findUntidyMoves } from "@/lib/assistant/moves";
 import { getDebtPayments, getOwnAccounts } from "@/lib/transfers";
@@ -21,8 +24,8 @@ import { getUsualMonth, type UsualMonth } from "@/lib/usual-month";
 
 /** What the assistant gets to read, always as short text or plain rows. */
 
-/** Income, plan item, category, asset, scenario, purchase and shop. */
-export type RefKind = "n" | "i" | "c" | "a" | "s" | "t" | "h";
+/** Income, stock grant, plan item, category, asset, scenario, purchase and shop. */
+export type RefKind = "n" | "g" | "i" | "c" | "a" | "s" | "t" | "h";
 
 /** Short names for long ids, the same all through a conversation. */
 export class Refs {
@@ -53,6 +56,7 @@ const quote = (text: string) => `"${text.replace(/["\n\r<>]+/g, " ").trim().slic
 
 function describeScenario(scenario: Scenario): string {
   if (scenario.kind === "cash") return `${round(scenario.amount)} ${scenario.repeats === "monthly" ? "a month" : "once"}`;
+  if (!isPurchase(scenario)) return describeForAssistant(scenario);
   return `price ${round(scenario.price)}${scenario.loan ? `, ${scenario.loan.downPayment} down, ${scenario.loan.annualRate}% over ${scenario.loan.months} months` : ""}`;
 }
 
@@ -67,6 +71,9 @@ export function describePlan(plan: BudgetPlan, refs: Refs, page: string, today: 
   const income = getSortedIncomeItems(plan);
   for (const item of income) {
     lines.push(`  ${refs.of("n", item.id)} ${quote(item.label)} ${round(item.amount)}${item.pay ? " (worked out from a salary)" : ""}`);
+    for (const grant of item.pay?.grants ?? []) {
+      lines.push(`    ${refs.of("g", grant.id)} ${quote(grant.name)} stock that vests, not in the amount: ${describeGrant(grant)}, began ${grant.start}${grant.isPrivate ? ", private company" : ""}`);
+    }
   }
   if (income.length === 0) lines.push("  none yet");
 

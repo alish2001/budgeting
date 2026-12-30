@@ -48,6 +48,14 @@ const QUEBEC_WORKERS = { rate: 0.06, max: 1_495 };
 export const RRSP_LIMIT = 35_390;
 export const RRSP_SHARE_OF_INCOME = 0.18;
 
+/** Half of a capital gain is taxed (CRA, line 12700). */
+export const TAXED_SHARE_OF_GAIN = 0.5;
+/**
+ * What's taxed of a gain on employee stock options, after the deduction that most
+ * qualify for (CRA: 110(1)(d) and (d.1); Revenu Québec: line 297, generally 25%).
+ */
+export const TAXED_SHARE_OF_OPTIONS = { federal: 0.5, regional: 0.5, quebec: 0.75 };
+
 export const REGIONS = {
   AB: { name: "Alberta", basic: 23_225, brackets: [[0, 0.08], [62_424, 0.1], [157_344, 0.12], [188_813, 0.13], [251_750, 0.14], [377_625, 0.15]] },
   BC: { name: "British Columbia", basic: 13_216, brackets: [[0, 0.056], [50_363, 0.077], [100_728, 0.105], [115_648, 0.1229], [140_430, 0.147], [190_405, 0.168], [265_545, 0.205]] },
@@ -100,6 +108,8 @@ export interface SalaryInput {
   ownRrsp?: number;
   /** Yearly RRSP contributions the employer adds on top. */
   employerRrsp?: number;
+  /** Taxable income besides pay, such as half of a capital gain. No CPP or EI on it. */
+  otherTaxable?: { federal: number; regional: number };
 }
 
 export interface SalaryBreakdown {
@@ -109,7 +119,7 @@ export interface SalaryBreakdown {
   pension: number;
   /** EI, plus QPIP in Quebec. */
   insurance: number;
-  /** What reaches a bank account over the year. */
+  /** What reaches a bank account over the year. Tax on `otherTaxable` comes off too. */
   takeHome: number;
 }
 
@@ -118,6 +128,7 @@ export function calculateSalary({
   region,
   ownRrsp = 0,
   employerRrsp = 0,
+  otherTaxable = { federal: 0, regional: 0 },
 }: SalaryInput): SalaryBreakdown {
   const isQuebec = region === "QC";
   // An employer's RRSP money is pay as far as CPP, EI and tax are concerned;
@@ -132,7 +143,8 @@ export function calculateSalary({
   const ei = Math.min(earnings, EI.ceiling) * (isQuebec ? EI.quebecRate : EI.rate);
   const qpip = isQuebec ? Math.min(earnings, QPIP.ceiling) * QPIP.rate : 0;
 
-  const taxable = Math.max(0, earnings - ownRrsp - employerRrsp - enhancedPension);
+  const taxablePay = Math.max(0, earnings - ownRrsp - employerRrsp - enhancedPension);
+  const taxable = taxablePay + otherTaxable.federal;
   const contributions = basePension + ei + qpip;
   const employmentAmount = Math.min(earnings, FEDERAL.employmentAmount);
 
@@ -150,7 +162,7 @@ export function calculateSalary({
     (isQuebec ? 1 - FEDERAL.quebecAbatement : 1);
 
   const regionalTax = calculateRegionalTax(region, {
-    taxable,
+    taxable: taxablePay + otherTaxable.regional,
     earnings,
     contributions,
     employmentAmount,

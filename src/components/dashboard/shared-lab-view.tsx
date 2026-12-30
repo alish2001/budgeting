@@ -117,7 +117,7 @@ export function SharedLabView({ code }: { code: string }) {
               <>
                 An estimate, not advice. Amounts are in today’s dollars, with{" "}
                 {basis.worth.projection.annualReturn}% returns, {basis.worth.projection.annualInflation}%
-                inflation a year and no tax.
+                inflation a year and no tax on them.
               </>
             ) : (
               "An estimate, not advice. They kept their net worth private, so this shows costs and what’s left each month."
