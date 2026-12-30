@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Minus, Undo2, X } from "lucide-react";
+import { AnswerPicture } from "@/components/assistant/answer";
 import { toBlocks, type Step } from "@/components/assistant/steps";
 import { Words } from "@/components/assistant/words";
 import { Button } from "@/components/ui/button";
@@ -110,8 +111,10 @@ export function Conversation({ assistant, ideas, isBrief }: ConversationProps) {
           const blocks = toBlocks(message, isLast && isBusy);
           return (
             <div key={message.id} className="flex flex-col gap-2 break-words">
-              {(isBrief ? blocks.slice(-2) : blocks).map((block) =>
-                block.kind === "words" ? <Words key={block.id} text={block.text} /> : (
+              {(isBrief ? blocks.filter(({ kind }) => kind !== "answer").slice(-2) : blocks).map((block) =>
+                block.kind === "words" ? <Words key={block.id} text={block.text} /> : block.kind === "answer" ? (
+                  <motion.div key={block.id} {...RISE} className="my-1"><AnswerPicture answer={block.answer} /></motion.div>
+                ) : (
                   <ul key={block.id} className="space-y-1">
                     {(isBrief ? block.steps.slice(-1) : block.steps).map((step) => <StepLine key={step.id} {...step} />)}
                   </ul>

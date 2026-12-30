@@ -3,9 +3,10 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ChevronDown, ChevronsUpDown, Maximize2, Minimize2, Minus, SquarePen } from "lucide-react";
-import { Composer } from "@/components/assistant/composer";
+import { Composer, type ModelOption } from "@/components/assistant/composer";
 import { Conversation } from "@/components/assistant/conversation";
 import { Eye, type Mood } from "@/components/assistant/eye";
+import { Flyer } from "@/components/assistant/flyer";
 import { Spotlight } from "@/components/assistant/spotlight";
 import { changeSettings, useAssistantSettings } from "@/lib/assistant/settings";
 import { setCovered, useStage } from "@/lib/assistant/stage";
@@ -15,11 +16,17 @@ import { hasPlanData } from "@/lib/budget-plan";
 import { useVisibleArea } from "@/lib/use-visible-area";
 import { cn } from "@/lib/utils";
 
-const O_SIZE = 52;
+/** The round button. Bigger for a thumb. */
+const O_SIZE = 56;
+const PHONE_O_SIZE = 64;
 const MARGIN = 12;
 const SMALLEST = { width: 320, height: 320 };
 /** Narrower than this, the chat is a sheet along the bottom. */
 const PHONE = 640;
+/** Narrower than this, the navigation is along the bottom, and the O sits just above it. */
+const HAS_NAV = 768;
+/** The navigation and the gap above it, without the safe area. */
+const NAV_HEIGHT = 80;
 
 export const OPEN_ASSISTANT = "oversight:assistant";
 
@@ -77,7 +84,7 @@ function IconButton({ label, className, ...props }: React.ComponentProps<"button
 }
 
 /** The floating O, and the chat it opens into. */
-export function Assistant({ models }: { models: { id: string; name: string }[] }) {
+export function Assistant({ models }: { models: ModelOption[] }) {
   const assistant = useAssistant();
   const { messages, isBusy, isWorking, asked, startOver } = assistant;
   const { state, spending } = useBudget();
@@ -95,11 +102,16 @@ export function Assistant({ models }: { models: { id: string; name: string }[] }
   const panelRef = useRef<HTMLElement>(null);
 
   const isPhone = size.width < PHONE;
+  const hasNav = size.width < HAS_NAV;
+  const oSize = hasNav ? PHONE_O_SIZE : O_SIZE;
   const placed = { ...settings, ...draft };
   // Kept on screen, whatever window it was put in
-  const right = clamp(placed.right, MARGIN, size.width - O_SIZE - MARGIN);
-  const top = clamp(placed.top, MARGIN, size.height - O_SIZE - MARGIN);
-  const left = size.width - right - O_SIZE;
+  const mostRight = size.width - oSize - MARGIN;
+  const mostUp = Math.max(0, size.height - NAV_HEIGHT - oSize - 72);
+  const up = clamp(placed.phoneUp, 0, mostUp);
+  const right = clamp(hasNav ? placed.phoneRight : placed.right, MARGIN, mostRight);
+  const top = hasNav ? size.height - NAV_HEIGHT - up - oSize : clamp(placed.top, MARGIN, size.height - oSize - MARGIN);
+  const left = size.width - right - oSize;
 
   // The chat opens towards the middle of the window, and stays on that side while it's dragged
   const [corner, setCorner] = useState({ isRight: true, isTop: true });
@@ -108,8 +120,8 @@ export function Assistant({ models }: { models: { id: string; name: string }[] }
   const panel = isLarge
     ? { x: MARGIN, y: MARGIN, width: size.width - MARGIN * 2, height: size.height - MARGIN * 2 }
     : {
-        x: clamp(corner.isRight ? left + O_SIZE - width : left, MARGIN, size.width - width - MARGIN),
-        y: clamp(corner.isTop ? top : top + O_SIZE - height, MARGIN, size.height - height - MARGIN),
+        x: clamp(corner.isRight ? left + oSize - width : left, MARGIN, size.width - width - MARGIN),
+        y: clamp(corner.isTop ? top : top + oSize - height, MARGIN, size.height - height - MARGIN),
         width,
         height,
       };
@@ -119,7 +131,7 @@ export function Assistant({ models }: { models: { id: string; name: string }[] }
   const isBrief = assistant.isFolded && !isLarge;
 
   const open = () => {
-    setCorner({ isRight: left + O_SIZE / 2 > size.width / 2, isTop: top + O_SIZE / 2 < size.height / 2 });
+    setCorner({ isRight: left + oSize / 2 > size.width / 2, isTop: top + oSize / 2 < size.height / 2 });
     setIsOpen(true);
   };
   const close = () => {
@@ -161,11 +173,12 @@ export function Assistant({ models }: { models: { id: string; name: string }[] }
   const move = (event: React.PointerEvent, onEnd?: (hasMoved: boolean) => void) =>
     startDrag(
       event,
-      (x, y) => setDraft({
-        right: clamp(right - x, MARGIN, size.width - O_SIZE - MARGIN),
-        top: clamp(top + y, MARGIN, size.height - O_SIZE - MARGIN),
-      }),
+      (x, y) => setDraft(hasNav
+        ? { phoneRight: clamp(right - x, MARGIN, mostRight), phoneUp: clamp(up - y, 0, mostUp) }
+        : { right: clamp(right - x, MARGIN, mostRight), top: clamp(top + y, MARGIN, size.height - oSize - MARGIN) }),
       (hasMoved) => {
+        // Let go in the middle of a small screen, it slides to the nearest side
+        if (hasNav) setDraft((moved) => moved && { ...moved, phoneRight: (moved.phoneRight ?? right) > mostRight / 2 ? mostRight : MARGIN });
         finishMove();
         onEnd?.(hasMoved);
       },
@@ -188,21 +201,28 @@ export function Assistant({ models }: { models: { id: string; name: string }[] }
     const waiting = transactions.some(({ target }) => target === undefined);
     return [
       hasPlan ? "Can I buy a kayak for $2,400?" : "I make $5,200 a month and pay $1,800 rent",
-      ...(waiting ? ["Sort the purchases that are waiting"] : []),
-      transactions.length > 0 ? "How much did I spend on coffee?" : "Add condo 520k, TFSA 34k and car 18k to my assets",
+      ...(waiting ? ["Group my purchases into categories that make sense"] : []),
+      ...(transactions.length > 0 ? ["Is this a normal month?"] : []),
+      transactions.length > 0 ? "Show me what I spend a month" : "Add condo 520k, TFSA 34k and car 18k to my assets",
       ...(hasPlan ? ["Where will I be in 10 years?"] : []),
     ].slice(0, 4);
   }, [hasPlan, transactions]);
 
+  const phoneOrigin = `${right < size.width / 2 ? "88%" : "12%"} 100%`;
   const layer = isInLab ? "z-[80]" : "z-[45]";
   const pop = reduceMotion ? { duration: 0.12 } : ({ type: "spring", stiffness: 420, damping: 34 } as const);
 
   return (
     <>
       <Spotlight />
+      <Flyer layer={isInLab ? "z-[85]" : "z-[50]"} />
       <AnimatePresence>
         {!isOpen && (
-          <div key="o" className={cn("fixed left-0 top-0", layer)} style={{ transform: `translate(${left}px, ${top}px)` }}>
+          <div
+            key="o"
+            className={cn("fixed", hasNav ? "bottom-[calc(max(1rem,env(safe-area-inset-bottom))+4rem)] right-0" : "left-0 top-0", layer, !draft && "transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none")}
+            style={{ transform: hasNav ? `translate(${-right}px, ${-up}px)` : `translate(${left}px, ${top}px)` }}
+          >
             <motion.button
               ref={buttonRef}
               type="button"
@@ -221,10 +241,11 @@ export function Assistant({ models }: { models: { id: string; name: string }[] }
                 });
               }}
               onClick={() => !hasDragged.current && open()}
-              className="relative flex touch-none items-center justify-center rounded-full bg-card shadow-[0_6px_24px_-6px_rgb(0_0_0/0.35),0_0_0_1px_var(--border)] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-              style={{ width: O_SIZE, height: O_SIZE }}
+              data-assistant-home
+              className="relative flex touch-none items-center justify-center rounded-full shadow-[0_8px_26px_-8px_rgb(0_0_0/0.5)] outline-none before:absolute before:-inset-2 before:rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              style={{ width: oSize, height: oSize }}
             >
-              <Eye mood={mood} className="size-9" />
+              <Eye mood={mood} style={{ fontSize: oSize }} />
               {asked && <span className="absolute right-0 top-0 size-3 rounded-full border-2 border-card bg-negative" />}
             </motion.button>
           </div>
@@ -238,9 +259,9 @@ export function Assistant({ models }: { models: { id: string; name: string }[] }
             <motion.section
               ref={panelRef}
               aria-label="Assistant"
-              initial={isPhone ? { y: reduceMotion ? 0 : 60, opacity: 0 } : { scale: reduceMotion ? 1 : 0.86, opacity: 0 }}
+              initial={isPhone ? { scale: reduceMotion ? 1 : 0.3, y: reduceMotion ? 0 : -40, opacity: 0 } : { scale: reduceMotion ? 1 : 0.86, opacity: 0 }}
               animate={{ y: 0, scale: 1, opacity: 1 }}
-              exit={isPhone ? { y: reduceMotion ? 0 : 60, opacity: 0, transition: { duration: 0.14 } } : { scale: reduceMotion ? 1 : 0.92, opacity: 0, transition: { duration: 0.12 } }}
+              exit={isPhone ? { scale: reduceMotion ? 1 : 0.3, y: reduceMotion ? 0 : -40, opacity: 0, transition: { duration: 0.16 } } : { scale: reduceMotion ? 1 : 0.92, opacity: 0, transition: { duration: 0.12 } }}
               transition={pop}
               onKeyDown={(event) => {
                 if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -254,8 +275,8 @@ export function Assistant({ models }: { models: { id: string; name: string }[] }
               style={
                 isPhone
                   ? isBrief
-                    ? { maxHeight: visible ? visible.height - 8 : "44dvh" }
-                    : { height: visible ? Math.min(visible.height - 8, 520) : isLarge ? "92dvh" : "52dvh" }
+                    ? { maxHeight: visible ? visible.height - 8 : "44dvh", transformOrigin: phoneOrigin }
+                    : { transformOrigin: phoneOrigin, height: visible ? Math.min(visible.height - 8, 520) : isLarge ? "92dvh" : "52dvh" }
                   : { width: panel.width, ...(isBrief ? { maxHeight: Math.min(340, panel.height) } : { height: panel.height }), transformOrigin: `${corner.isTop ? "top" : "bottom"} ${corner.isRight ? "right" : "left"}` }
               }
             >
@@ -263,7 +284,7 @@ export function Assistant({ models }: { models: { id: string; name: string }[] }
                 onPointerDown={isPhone || isLarge ? undefined : (event) => move(event)}
                 className={cn("flex shrink-0 select-none items-center gap-2.5 py-2 pl-3.5 pr-2", !isPhone && !isLarge && "cursor-grab touch-none active:cursor-grabbing")}
               >
-                <Eye mood={mood} className="size-7" />
+                <span data-assistant-home className="shrink-0"><Eye mood={mood} style={{ fontSize: 34 }} /></span>
                 <h2 className="delight-serif-display min-w-0 flex-1 truncate text-base font-semibold tracking-tight">
                   {asked ? "Is this right?" : isWorking ? "On it" : isBusy ? "Thinking" : "Assistant"}
                 </h2>

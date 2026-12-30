@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useReducedMotion } from "framer-motion";
+import { hash } from "@/lib/hash";
 
 const STRANDS = 20;
 /** Side of a spark. They sit on a grid, like cells on a screen. */
@@ -43,13 +44,6 @@ export function mix(from: Rgb, to: Rgb, share: number): Rgb {
 }
 
 export const css = (rgb: Rgb, alpha = 1) => `rgb(${rgb.map(Math.round).join(" ")} / ${alpha})`;
-
-/** From 0 to 1, always the same for the same pair. */
-export function hash(a: number, b: number): number {
-  let value = Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263);
-  value = Math.imul(value ^ (value >>> 13), 1274126177);
-  return ((value ^ (value >>> 16)) >>> 0) / 4294967296;
-}
 
 /** Whatever the theme's notation, as the canvas would paint it. */
 export function toRgbFromCss(color: string): Rgb {

@@ -6,6 +6,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { changeSettings, useAssistantSettings } from "@/lib/assistant/settings";
@@ -43,14 +44,72 @@ function Choice({ label, value, options, onChange }: {
   );
 }
 
+const EFFORT_NAMES: Record<string, string> = { none: "Off", low: "Low", medium: "Medium", high: "High", xhigh: "Max" };
+
+/** Which AI answers, and how hard it thinks first. */
+function ModelChoice({ models }: { models: ModelOption[] }) {
+  const { model, effort = "low" } = useAssistantSettings();
+  const used = models.find(({ id }) => id === model) ?? models[0];
+  const level = used.efforts.includes(effort) ? effort : "low";
+  const shortName = used.name.replace(/^Claude /, "");
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger className={cn(PILL, "min-w-0")} aria-label={`Model: ${used.name}, thinking ${EFFORT_NAMES[level]}`}>
+        <span className="truncate">{shortName}{level !== "low" && ` · ${EFFORT_NAMES[level]}`}</span>
+        <ChevronDown className="size-3 shrink-0" aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="top" className="z-[90] max-h-[min(30rem,70dvh)] w-72 overflow-y-auto">
+        {models.map(({ id, name, hint }) => (
+          <DropdownMenuItem key={id} onSelect={() => changeSettings({ model: id })} className="gap-3 pointer-coarse:min-h-11">
+            <span className="min-w-0 flex-1">
+              <span className="block">{name}</span>
+              {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
+            </span>
+            <Check className={cn("size-4", id !== used.id && "invisible")} aria-hidden="true" />
+          </DropdownMenuItem>
+        ))}
+        {used.efforts.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <p className="px-2 pb-1 pt-1.5 text-xs text-muted-foreground" id="assistant-effort">Thinks before it acts. More is slower and costs more.</p>
+            <div role="group" aria-labelledby="assistant-effort" className="flex gap-0.5 px-1 pb-1">
+              {used.efforts.map((id) => (
+                <DropdownMenuItem
+                  key={id}
+                  role="menuitemradio"
+                  aria-checked={id === level}
+                  onSelect={(event) => {
+                    event.preventDefault();
+                    changeSettings({ effort: id });
+                  }}
+                  className={cn("flex-1 justify-center px-1 text-xs pointer-coarse:min-h-11", id === level && "bg-foreground text-background focus:bg-foreground focus:text-background")}
+                >
+                  {EFFORT_NAMES[id]}
+                </DropdownMenuItem>
+              ))}
+            </div>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 const PERMISSIONS = [
   { id: "auto", name: "Auto", hint: "Makes changes right away. Only deleting asks first." },
   { id: "manual", name: "Manual", hint: "Asks you before every change." },
 ];
 
+export interface ModelOption {
+  id: string;
+  name: string;
+  hint?: string;
+  efforts: string[];
+}
+
 interface ComposerProps {
   assistant: AssistantState;
-  models: { id: string; name: string }[];
+  models: ModelOption[];
   isFocused: boolean;
   isBrief: boolean;
   onListening: (isListening: boolean) => void;
@@ -59,8 +118,7 @@ interface ComposerProps {
 export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, isBrief, onListening }: ComposerProps) {
   const [text, setText] = useState("");
   const fieldRef = useRef<HTMLTextAreaElement>(null);
-  const { isManual, model } = useAssistantSettings();
-  const usedModel = models.find(({ id }) => id === model) ?? models[0];
+  const { isManual } = useAssistantSettings();
 
   useEffect(() => {
     if (isFocused) fieldRef.current?.focus({ preventScroll: true });
@@ -116,9 +174,7 @@ export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, 
             options={PERMISSIONS}
             onChange={(id) => changeSettings({ isManual: id === "manual" })}
           />}
-          {!isBrief && usedModel && models.length > 1 && (
-            <Choice label="Model" value={usedModel.id} options={models} onChange={(id) => changeSettings({ model: id })} />
-          )}
+          {!isBrief && models.length > 0 && <ModelChoice models={models} />}
           <span className="flex-1" />
           {isBusy ? (
             <button type="button" onClick={stop} aria-label="Stop" className="flex size-8 items-center justify-center rounded-full bg-foreground text-background outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 pointer-coarse:size-11">

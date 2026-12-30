@@ -7,13 +7,13 @@ import {
   type ModelMessage,
 } from "ai";
 import { book, settle, type Limits, type Refusal } from "@/backend/assistant/access";
-import type { AssistantModel } from "@/backend/assistant/model";
+import type { AssistantModel, Effort } from "@/backend/assistant/model";
 import type { Database } from "@/backend/db";
 import { ASSISTANT_PROMPT } from "@/lib/assistant/prompt";
 import { assistantTools, type AssistantMessage } from "@/lib/assistant/tools";
 
-/** Room to describe a page of shops in one go. */
-const MOST_OUTPUT = 5_000;
+/** Room to sort a page of shops in one go, and to think before it. */
+const MOST_OUTPUT: Record<Effort, number> = { none: 6_000, low: 8_000, medium: 12_000, high: 20_000, xhigh: 32_000 };
 /** Bytes of conversation. The app sends less; anything longer didn't come from it. */
 const MOST_INPUT = 240_000;
 /** Steps for one request, so a model going round in circles stops. */
@@ -70,9 +70,10 @@ export async function answer(
   const steps = messages.slice(lastAsked).flatMap(({ parts }) => parts).filter(({ type }) => type === "step-start").length;
   if (steps >= MOST_STEPS) return refuse("That took more steps than I’m allowed. Ask me to carry on if it isn’t finished.", 429);
 
-  const { price } = chosen;
+  const { price, effort } = chosen;
+  const mostOutput = MOST_OUTPUT[effort];
   // Few tokens are shorter than two bytes, so this is more than it can come to
-  const most = ((bytes + FIXED_BYTES) / 2) * price.input * 1.25 + MOST_OUTPUT * price.output;
+  const most = ((bytes + FIXED_BYTES) / 2) * price.input * 1.25 + mostOutput * price.output;
   const booking = await book(database, userId, { model: chosen.id, most, limits });
   if ("refused" in booking) return refuse(REFUSALS[booking.refused], booking.refused === "off" ? 403 : 429);
 
@@ -87,9 +88,8 @@ export async function answer(
     instructions: { role: "system", content: ASSISTANT_PROMPT, providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } },
     messages: conversation,
     tools: assistantTools,
-    maxOutputTokens: MOST_OUTPUT,
-    // Someone is watching: quick steps matter more than deep thought
-    reasoning: "low",
+    maxOutputTokens: mostOutput,
+    reasoning: effort,
     // Nothing about anyone's money is kept for later at OpenAI
     providerOptions: { openai: { store: false } },
     maxRetries: 1,

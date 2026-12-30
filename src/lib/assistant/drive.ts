@@ -1,6 +1,7 @@
 import type { AssetKind, BudgetLineItem, BudgetPlan, Scenario } from "@/types/budget";
-import { playInLab, pointAt, showInExplore } from "@/lib/assistant/stage";
-import { describeScreen, findPurchases, getShopKeys, listShops, Refs, summarizePurchases } from "@/lib/assistant/look";
+import { calculate } from "@/lib/assistant/calculate";
+import { flyTo, playInLab, pointAt, setBoard, showInExplore } from "@/lib/assistant/stage";
+import { answerQuery, describeScreen, getShopKeys, Refs, type Answer } from "@/lib/assistant/look";
 import type { ToolInput, ToolName, ToolResult } from "@/lib/assistant/tools";
 import { getNetWorth, getNetWorthOutlook, guessAssetKind } from "@/lib/assets";
 import { localToday } from "@/lib/bank-csv";
@@ -23,8 +24,8 @@ import {
 import { avoidTints, getStartTint, tintOf } from "@/lib/lab-colors";
 import { getLabBasis, getProjection } from "@/lib/lab-share";
 import { getMonthlyContribution, projectNetWorth } from "@/lib/projection";
-import { createResolver, merchantKey, NOT_SPENDING, removeTransactions, sortTransaction } from "@/lib/spending";
-import { retag, type ShopTags } from "@/lib/spending-tags";
+import { CATEGORY_SEPARATOR, createResolver, merchantKey, NOT_SPENDING, removeTransactions, sortTransaction, type SpendingLog, type Transaction } from "@/lib/spending";
+import { retag, type OwnTags, type ShopTags } from "@/lib/spending-tags";
 import { openTransactions, setDashboardView, type DashboardView } from "@/lib/url-state";
 import { formatMoney, formatWholeMoney } from "@/lib/utils";
 
@@ -55,6 +56,8 @@ interface Job {
   lines: string[];
   yes?: string;
   alwaysAsks?: boolean;
+  /** Where the O goes before anything changes. */
+  first?: () => string | null;
   /** One at a time, so they can be watched. Each says what to point at. */
   steps: (() => string | null | void)[];
   did: string;
@@ -63,8 +66,17 @@ interface Job {
 
 class Problem extends Error {}
 
-/** Quick, but still something you can follow. A long list goes faster. */
-const paceOf = (count: number) => Math.min(260, 3_200 / Math.max(1, count));
+interface NewItem { name: string; amount: number; every?: keyof typeof MONTHLY; to: string }
+interface ItemChange { ref: string; name?: string; amount?: number; every?: keyof typeof MONTHLY; to?: string }
+interface NewCategory { name: string; inside?: string; saving?: boolean; target?: number }
+interface CategoryChange { ref: string; name?: string; inside?: string; saving?: boolean; target?: number }
+interface NewAsset { name: string; kind?: AssetKind; value: number; yearlyChange?: number }
+interface AssetChange { ref: string; name?: string; kind?: AssetKind; value?: number; yearlyChange?: number }
+interface NewDebt { name: string; owed: number; interest: number; monthly: number; to?: string }
+interface DebtChange { ref: string; name?: string; owed?: number; interest?: number; monthly?: number }
+
+/** Quick, but still something you can follow. The O goes to the first one; a long list just flashes by. */
+const paceOf = (count: number) => Math.min(170, 1_500 / Math.max(1, count));
 const PAGE_CHANGE_MS = 320;
 const cents = (value: number) => Math.round(value * 100) / 100;
 const MONTHLY = { week: 52 / 12, "two weeks": 26 / 12, month: 1, year: 1 / 12 };
@@ -73,6 +85,19 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count.toLoca
 const nameSome = (names: string[], many: string) => (names.length === 1 ? names[0] : `${names.length} ${many}`);
 const rowOf = (id: string) => `[data-row-id="${id}"]`;
 const sectionOf = (id: string) => `#category-${id}`;
+
+/** A category can only go inside one that's there. */
+function parentsFirst(categories: NewCategory[]): NewCategory[] {
+  const rest = [...categories];
+  const ordered: NewCategory[] = [];
+  while (rest.length > 0) {
+    const waiting = new Set(rest.map(({ name }) => name.trim().toLowerCase()));
+    const next = rest.findIndex(({ name, inside }) => !inside || !waiting.has(inside.trim().toLowerCase()) || inside.trim().toLowerCase() === name.trim().toLowerCase());
+    // Two inside each other: as they come
+    ordered.push(...rest.splice(Math.max(0, next), 1));
+  }
+  return ordered;
+}
 
 const VIEW_NAMES: Record<DashboardView, string> = {
   plan: "Plan", flow: "Flow", future: "Future", lab: "Lab", transactions: "Transactions", explore: "Explore", settings: "Settings",
@@ -99,6 +124,18 @@ export function createDriver(host: Host) {
     if (named.length > 0) return named.at(-1)!.id;
     throw new Problem(`There’s no category called ${said}. There are: ${plan().categories.map(({ name }) => name).join(", ")}.`);
   }
+
+  /** Categories that the same request adds, by name. They can be used before they're there. */
+  let coming = new Set<string>();
+  const isNone = (said: string) => /^none$/i.test(said.trim());
+  /** Its name, once it's certain that there is or will be such a category. */
+  const checkCategory = (said: string): string =>
+    isNone(said) ? "no category" : !refs.find(said) && coming.has(said.trim().toLowerCase()) ? said.trim() : nameOfTarget(findCategory(said));
+  const findPlace = (said: string): string | null => (isNone(said) ? null : findCategory(said));
+  const placeSelector = (said: string | undefined): string | null => {
+    if (!said || isNone(said) || (!refs.find(said) && coming.has(said.trim().toLowerCase()))) return null;
+    return sectionOf(findCategory(said));
+  };
 
   function findTarget(said: string): string {
     if (/^not spending$/i.test(said.trim())) return NOT_SPENDING;
@@ -138,16 +175,17 @@ export function createDriver(host: Host) {
   // -------------------------------------------------------------------------
 
   const jobs = {
-    add_items({ items }: ToolInput<"add_items">): Job {
+    addItems(items: NewItem[]): Job {
       const madeRefs: string[] = [];
       const ready = items.map(({ name, amount, every = "month", to }) => ({
         name, monthly: cents(amount * MONTHLY[every]), isIncome: /^income$/i.test(to.trim()), to,
       }));
-      for (const { isIncome, to } of ready) if (!isIncome) findCategory(to);
+      for (const { isIncome, to } of ready) if (!isIncome) checkCategory(to);
       return {
         page: goTo("plan"),
+        first: () => (ready[0].isIncome ? "#category-income" : placeSelector(ready[0].to)),
         question: `Add ${nameSome(ready.map(({ name }) => name), "items")} to your plan?`,
-        lines: ready.map(({ name, monthly, to, isIncome }) => `${name}, ${formatMoney(monthly)} a month, in ${isIncome ? "Income" : nameOfTarget(findCategory(to))}`),
+        lines: ready.map(({ name, monthly, to, isIncome }) => `${name}, ${formatMoney(monthly)} a month, in ${isIncome ? "Income" : checkCategory(to)}`),
         steps: ready.map(({ name, monthly, isIncome, to }) => () => {
           if (isIncome) {
             setCollapsed(["income"], false);
@@ -155,7 +193,7 @@ export function createDriver(host: Host) {
             madeRefs.push(refs.of("n", id));
             return rowOf(id);
           }
-          const categoryId = findCategory(to);
+          const categoryId = findPlace(to);
           openSection(categoryId);
           const id = added((state) => state.budgetItems.map((item) => item.id), () => host.budget().addBudgetItem(categoryId, name, monthly));
           madeRefs.push(refs.of("i", id));
@@ -166,29 +204,31 @@ export function createDriver(host: Host) {
       };
     },
 
-    change_items({ changes }: ToolInput<"change_items">): Job {
-      const ready = changes.map((entry) => {
+    changeItems(changes: ItemChange[]): Job {
+      const ready = changes.map(({ amount, every = "month", ...entry }) => {
+        const monthly = amount === undefined ? undefined : cents(amount * MONTHLY[every]);
         const found = refs.find(entry.ref);
         if (found?.kind !== "n" && found?.kind !== "i") throw new Problem(`${entry.ref} isn’t an item in the plan.`);
         if (found.kind === "n") {
           const item = plan().incomeItems.find(({ id }) => id === found.id);
           if (!item) throw new Problem("That income isn’t in the plan any more.");
           if (item.pay) throw new Problem(`${item.label} is worked out from a salary before tax. The person has to change it by tapping it on Plan.`);
-          return { ...entry, ...found, item };
+          return { ...entry, monthly, ...found, item };
         }
         const item = findItem(found.id);
         if (item.fromPay) throw new Problem(`${item.label} comes straight out of a salary. The person has to change the salary itself, by tapping it on Plan.`);
-        if (item.debt && entry.monthly !== undefined) throw new Problem(`${item.label} pays off a debt: use change_debts.`);
-        if (entry.to && !/^none$/i.test(entry.to)) findCategory(entry.to);
-        return { ...entry, ...found, item };
+        if (item.debt && monthly !== undefined) throw new Problem(`${item.label} pays off a debt: give a payment instead of an amount.`);
+        if (entry.to) checkCategory(entry.to);
+        return { ...entry, monthly, ...found, item };
       });
       return {
         page: goTo("plan"),
+        first: () => rowOf(ready[0].id),
         question: `Change ${nameSome(ready.map(({ item }) => item.label), "items")}?`,
         lines: ready.map(({ item, name, monthly, to }) =>
           [name && name !== item.label ? `${item.label} becomes ${name}` : item.label,
             monthly !== undefined && `${formatMoney(item.amount)} becomes ${formatMoney(monthly)}`,
-            to && `moves to ${/^none$/i.test(to) ? "no category" : nameOfTarget(findCategory(to))}`].filter(Boolean).join(", ")),
+            to && `moves to ${checkCategory(to)}`].filter(Boolean).join(", ")),
         steps: ready.map(({ kind, id, item, name, monthly, to }) => () => {
           const label = name ?? item.label;
           const amount = monthly ?? item.amount;
@@ -198,7 +238,7 @@ export function createDriver(host: Host) {
             else budget.updateBudgetItem(id, label, amount);
           });
           if (kind === "i" && to) {
-            const categoryId = /^none$/i.test(to) ? null : findCategory(to);
+            const categoryId = findPlace(to);
             openSection(categoryId);
             host.apply(() => host.budget().moveBudgetItem(id, categoryId));
           } else if (kind === "i") openSection((item as BudgetLineItem).categoryId);
@@ -210,16 +250,15 @@ export function createDriver(host: Host) {
       };
     },
 
-    add_categories({ categories }: ToolInput<"add_categories">): Job {
+    addCategories(categories: NewCategory[]): Job {
       const madeRefs: string[] = [];
-      const names = new Set(categories.map(({ name }) => name.toLowerCase()));
-      for (const { inside } of categories) if (inside && !names.has(inside.toLowerCase())) findCategory(inside);
+      for (const { inside } of categories) if (inside) checkCategory(inside);
       return {
         page: goTo("plan"),
         question: `Add ${nameSome(categories.map(({ name }) => name), "categories")}?`,
-        lines: categories.map(({ name, inside, saving }) => `${name}${inside ? ` in ${refs.find(inside) ? nameOfTarget(findCategory(inside)) : inside}` : ""}${saving ? ", counts as saving" : ""}`),
-        steps: categories.map(({ name, inside, saving }) => () => {
-          const parentCategoryId = inside ? findCategory(inside) : null;
+        lines: categories.map(({ name, inside, saving }) => `${name}${inside && !isNone(inside) ? ` in ${checkCategory(inside)}` : ""}${saving ? ", counts as saving" : ""}`),
+        steps: parentsFirst(categories).map(({ name, inside, saving, target }) => () => {
+          const parentCategoryId = inside ? findPlace(inside) : null;
           openSection(parentCategoryId);
           const id = added((state) => state.categories.map((category) => category.id), () => {
             host.budget().addCategory(name, { parentCategoryId });
@@ -227,6 +266,7 @@ export function createDriver(host: Host) {
           if (saving !== undefined && saving !== isSavingsCategory(plan(), id)) {
             host.apply(() => host.budget().setCategoryKind(id, saving ? "save" : "spend"));
           }
+          if (target !== undefined) host.apply(() => host.budget().updateCategoryTarget(id, target));
           madeRefs.push(refs.of("c", id));
           return sectionOf(id);
         }),
@@ -235,35 +275,39 @@ export function createDriver(host: Host) {
       };
     },
 
-    change_categories({ changes }: ToolInput<"change_categories">): Job {
+    changeCategories(changes: CategoryChange[]): Job {
       const ready = changes.map((entry) => {
         const id = findCategory(entry.ref);
-        const inside = entry.inside === undefined ? undefined : /^none$/i.test(entry.inside) ? null : findCategory(entry.inside);
+        if (entry.inside) checkCategory(entry.inside);
+        const inside = entry.inside && !coming.has(entry.inside.trim().toLowerCase()) ? findPlace(entry.inside) : null;
         if (inside && getSubtreeCategoryIds(plan().categories, id).includes(inside)) throw new Problem("A category can’t go inside itself.");
-        return { ...entry, id, inside, before: nameOfTarget(id) };
+        return { ...entry, id, before: nameOfTarget(id) };
       });
       return {
         page: goTo("plan"),
+        first: () => sectionOf(ready[0].id),
         question: `Change ${nameSome(ready.map(({ before }) => before), "categories")}?`,
         lines: ready.map(({ before, name, inside, saving, target }) =>
-          [name ? `${before} becomes ${name}` : before, inside === null ? "moves to the top level" : inside && `moves into ${nameOfTarget(inside)}`,
+          [name ? `${before} becomes ${name}` : before, inside && (isNone(inside) ? "moves to the top level" : `moves into ${checkCategory(inside)}`),
             saving !== undefined && (saving ? "counts as saving" : "counts as spending"), target !== undefined && `target ${target}%`].filter(Boolean).join(", ")),
         steps: ready.map(({ id, name, inside, saving, target }) => () => {
           if (name) host.apply(() => host.budget().renameCategory(id, name));
-          if (inside !== undefined) host.apply(() => host.budget().moveCategory(id, inside));
+          const parentId = inside ? findPlace(inside) : null;
+          if (inside) host.apply(() => host.budget().moveCategory(id, parentId));
           if (saving !== undefined) host.apply(() => host.budget().setCategoryKind(id, saving ? "save" : "spend"));
           if (target !== undefined) host.apply(() => host.budget().updateCategoryTarget(id, target));
-          openSection(inside ?? null);
+          openSection(parentId);
           return sectionOf(id);
         }),
         did: `Changed ${nameSome(ready.map(({ name, before }) => name ?? before), "categories")}`,
       };
     },
 
-    add_assets({ assets }: ToolInput<"add_assets">): Job {
+    addAssets(assets: NewAsset[]): Job {
       const madeRefs: string[] = [];
       return {
         page: goTo("plan"),
+        first: () => "#category-assets",
         question: `Add ${nameSome(assets.map(({ name }) => name), "things you own")}?`,
         lines: assets.map(({ name, value }) => `${name}, ${formatWholeMoney(value)}`),
         steps: assets.map(({ name, kind, value, yearlyChange }) => () => {
@@ -281,7 +325,7 @@ export function createDriver(host: Host) {
       };
     },
 
-    change_assets({ changes }: ToolInput<"change_assets">): Job {
+    changeAssets(changes: AssetChange[]): Job {
       const ready = changes.map((entry) => {
         const found = refs.find(entry.ref);
         const asset = plan().settings.assets?.find(({ id }) => id === found?.id);
@@ -290,6 +334,7 @@ export function createDriver(host: Host) {
       });
       return {
         page: goTo("plan"),
+        first: () => `[data-asset="${ready[0].asset.id}"]`,
         question: `Change ${nameSome(ready.map(({ asset }) => asset.label), "things you own")}?`,
         lines: ready.map(({ asset, name, value }) =>
           [name && name !== asset.label ? `${asset.label} becomes ${name}` : asset.label, value !== undefined && `${formatWholeMoney(asset.value)} becomes ${formatWholeMoney(value)}`].filter(Boolean).join(", ")),
@@ -307,15 +352,17 @@ export function createDriver(host: Host) {
       };
     },
 
-    add_debts({ debts }: ToolInput<"add_debts">): Job {
+    addDebts(debts: NewDebt[]): Job {
       const madeRefs: string[] = [];
-      const ready = debts.map((debt) => ({ ...debt, categoryId: debt.monthly === 0 ? null : debt.to ? findCategory(debt.to) : suggestDebtCategory(plan(), debt.name) }));
+      for (const { to } of debts) if (to) checkCategory(to);
       return {
         page: goTo("plan"),
+        first: () => "#category-debts",
         question: `Add ${nameSome(debts.map(({ name }) => name), "debts")}?`,
-        lines: ready.map(({ name, owed, interest, monthly }) => `${name}, ${formatWholeMoney(owed)} at ${interest}%, ${formatMoney(monthly)} a month`),
-        steps: ready.map(({ name, owed, interest, monthly, categoryId }) => () => {
+        lines: debts.map(({ name, owed, interest, monthly }) => `${name}, ${formatWholeMoney(owed)} at ${interest}%, ${formatMoney(monthly)} a month`),
+        steps: debts.map(({ name, owed, interest, monthly, to }) => () => {
           setCollapsed(["debts"], false);
+          const categoryId = monthly === 0 ? null : to ? findPlace(to) : suggestDebtCategory(plan(), name);
           const id = added((state) => state.budgetItems.map((item) => item.id), () =>
             host.budget().setDebt(null, { label: name, amount: monthly, debt: { balance: owed, annualRate: interest }, categoryId }));
           madeRefs.push(refs.of("i", id));
@@ -326,7 +373,7 @@ export function createDriver(host: Host) {
       };
     },
 
-    change_debts({ changes }: ToolInput<"change_debts">): Job {
+    changeDebts(changes: DebtChange[]): Job {
       const ready = changes.map((entry) => {
         const item = findItem(refs.find(entry.ref)?.id ?? "");
         if (!item.debt) throw new Problem(`${item.label} isn’t a debt.`);
@@ -334,6 +381,7 @@ export function createDriver(host: Host) {
       });
       return {
         page: goTo("plan"),
+        first: () => `[data-debt="${ready[0].item.id}"]`,
         question: `Change ${nameSome(ready.map(({ item }) => item.label), "debts")}?`,
         lines: ready.map(({ item, debt, name, owed, interest, monthly }) =>
           [name ? `${item.label} becomes ${name}` : item.label, owed !== undefined && `${formatWholeMoney(debt.balance)} becomes ${formatWholeMoney(owed)}`,
@@ -352,7 +400,7 @@ export function createDriver(host: Host) {
       };
     },
 
-    remove({ refs: said }: ToolInput<"remove">): Job {
+    remove(said: string[]): Job {
       const budget = () => host.budget();
       const purchases: string[] = [];
       const lines: string[] = [];
@@ -417,83 +465,196 @@ export function createDriver(host: Host) {
       };
     },
 
-    sort_purchases({ moves }: ToolInput<"sort_purchases">): Job {
+    organize({ groups, names = [] }: ToolInput<"organize_purchases">): Job {
       const { transactions } = log();
       const keysByShop = getShopKeys(log());
       const unknown: string[] = [];
-      const chosen = moves.map(({ shops = [], purchases = [], to }) => {
-        const target = findTarget(to);
-        const keys = new Set(shops.flatMap((shop) => {
-          const keysOfShop = keysByShop.get(shop.trim().toLowerCase());
-          if (!keysOfShop) unknown.push(shop);
-          return [...(keysOfShop ?? [])];
-        }));
+      const findKeys = (said: string): string[] => {
+        const found = refs.find(said);
+        const keys = keysByShop.get(found?.kind === "h" ? found.id : said.trim().toLowerCase());
+        if (!keys) unknown.push(said);
+        return [...(keys ?? [])];
+      };
+      const byKey = new Map<string, Transaction[]>();
+      for (const transaction of transactions) {
+        const key = merchantKey(transaction.label);
+        byKey.set(key, [...(byKey.get(key) ?? []), transaction]);
+      }
+      const ready = groups.map(({ shops = [], purchases = [], to, kind, need, unsure = false }) => {
         const own = purchases.flatMap((ref) => {
           const found = refs.find(ref);
           if (found?.kind !== "t") unknown.push(ref);
           return found?.kind === "t" ? [found.id] : [];
         });
-        const first = [...keys].map((key) => transactions.find(({ label }) => merchantKey(label) === key)!.id);
-        const count = transactions.filter(({ id, label }) => keys.has(merchantKey(label)) || own.includes(id)).length;
-        const dates = transactions.filter(({ id, label }) => keys.has(merchantKey(label)) || own.includes(id)).map(({ date }) => date);
-        return { target, name: nameOfTarget(target), first, own, count, dates, shops: shops.length };
+        return { keys: [...new Set(shops.flatMap(findKeys))], own, to, target: to ? findTarget(to) : undefined, kind, need, unsure };
       });
-      const total = chosen.reduce((sum, { count }) => sum + count, 0);
-      if (total === 0) throw new Problem(`I couldn’t find ${unknown.slice(0, 5).join(", ")}. Use the names that find_purchases gives.`);
-      const latest = chosen.flatMap(({ dates }) => dates).sort().at(-1)!;
-      const destination = chosen.length === 1 ? chosen[0].name : `${chosen.length} places`;
-      const single = chosen.flatMap(({ target, first, own }) => [
-        ...first.map((id) => ({ id, target, scope: "merchant" as const })), ...own.map((id) => ({ id, target, scope: "one" as const })),
-      ]);
-      const size = Math.ceil(single.length / 24);
-      const batches = Array.from({ length: Math.ceil(single.length / size) }, (_, index) => single.slice(index * size, (index + 1) * size));
+      const tidy = names.flatMap(({ shop, name }) => findKeys(shop).map((key): [string, string] => [key, name]));
+      const tidyNames = new Map(tidy);
+      const isAnything = ready.some(({ keys, own, target, kind, need }) => (keys.length > 0 || own.length > 0) && (target || kind || need)) || tidy.length > 0;
+      if (!isAnything) {
+        throw new Problem(unknown.length > 0
+          ? `There’s nothing called ${unknown.slice(0, 5).join(", ")}. Use references like h1 from query_purchases with group shop.`
+          : "Give each group its shops, and where they go (to) or what they are (kind).");
+      }
+
+      const sorting = ready.filter(({ target }) => target !== undefined);
+      const describing = ready.filter(({ kind, need }) => kind || need);
+      const countOf = ({ keys, own }: (typeof ready)[number]) => keys.reduce((sum, key) => sum + (byKey.get(key)?.length ?? 0), own.length);
+      const sorted = sorting.reduce((sum, group) => sum + countOf(group), 0);
+      const described = new Set(describing.flatMap(({ keys }) => keys)).size;
+      const did = [
+        sorted > 0 && `Sorted ${plural(sorted, "purchase")}${sorting.length === 1 ? ` into ${nameOfTarget(sorting[0].target!)}` : ` into ${sorting.length} places`}`,
+        described > 0 && `${sorted > 0 ? "described" : "Described"} ${plural(described, "shop")}`,
+        sorted === 0 && described === 0 && `Tidied ${plural(tidy.length, "name")}`,
+      ].filter(Boolean).join(" and ");
+      const places = new Set(sorting.flatMap(({ keys, own }) => [...keys.flatMap((key) => byKey.get(key)?.map(({ date }) => date) ?? []),
+        ...transactions.filter(({ id }) => own.includes(id)).map(({ date }) => date)]));
+      const latest = [...places].sort().at(-1);
+
+      /** What an AI says about these shops, on top of what's known. */
+      const describe = (group: Pick<(typeof ready)[number], "keys" | "own" | "kind" | "need" | "unsure">, before: SpendingLog): SpendingLog => {
+        const said: Record<string, string> = group.need ? { need: group.need } : {};
+        const tagsOf = (path: string[]) => ({ path, tags: said, unsure: group.unsure });
+        const shops: [string, ShopTags][] = group.keys.map((key) => {
+          const known = before.tags?.shops[key];
+          const label = byKey.get(key)?.[0];
+          const path = group.kind ?? known?.path ?? label?.category?.split(CATEGORY_SEPARATOR) ?? ["Other"];
+          return [key, { ...tagsOf(path), tags: { ...known?.tags, ...said }, name: tidyNames.get(key) ?? known?.name ?? label?.label.trim() ?? key }];
+        });
+        const own = group.own.map((id): [string, OwnTags] => [id, group.kind ? tagsOf(group.kind) : { ...before.tags?.own[id], tags: { ...before.tags?.own[id]?.tags, ...said } }]);
+        const angles = group.need ? [{ id: "need", label: "Need or want" }] : [];
+        return { ...before, tags: retag(before.tags, { angles, shops: Object.fromEntries(shops), own: Object.fromEntries(own) }) };
+      };
+      const change = (run: (before: SpendingLog) => SpendingLog) => host.apply(() => host.budget().updateSpending(run(log()), did));
+
+      // Big groups go in slices, so there's something to watch
+      const slices = ready.flatMap((group) => {
+        const size = Math.max(1, Math.ceil(group.keys.length / 4));
+        return Array.from({ length: Math.max(1, Math.ceil(group.keys.length / size)) }, (_, index) => ({
+          ...group, keys: group.keys.slice(index * size, (index + 1) * size), own: index === 0 ? group.own : [],
+        }));
+      });
       return {
-        page: () => openTransactions(latest.slice(0, 7)),
-        question: `Sort ${plural(total, "purchase")} into ${destination}?`,
-        lines: chosen.map(({ name, count, shops, own }) => `${plural(count, "purchase")}${shops > 0 && own.length === 0 ? ` from ${plural(shops, "shop")}` : ""} to ${name}`),
-        steps: batches.map((batch) => () => {
-          host.apply(() => {
-            const next = batch.reduce((before, { id, target, scope }) => sortTransaction(before, plan(), id, target, scope), log());
-            host.budget().updateSpending(next, `Sorted ${plural(total, "purchase")}`);
-          });
-          return `[data-transaction="${batch.at(-1)!.id}"]`;
-        }),
-        did: `Sorted ${plural(total, "purchase")} into ${destination}`,
+        page: sorted > 0 && latest ? () => openTransactions(latest.slice(0, 7)) : goTo("explore"),
+        question: `${did.replace(/^Sorted/, "Sort").replace(/^Described/, "Describe").replace(/^Tidied/, "Tidy").replace(" and described", " and describe")}?`,
+        lines: [
+          ...ready.map((group) => [
+            `${plural(countOf(group), "purchase")}${group.keys.length > 0 ? ` from ${group.keys.length === 1 ? tidyNames.get(group.keys[0]) ?? byKey.get(group.keys[0])?.[0].label : `${group.keys.length} shops`}` : ""}`,
+            group.target && `to ${nameOfTarget(group.target)}`, group.kind?.join(CATEGORY_SEPARATOR), group.need,
+          ].filter(Boolean).join(", ")),
+          ...(tidy.length > 0 ? [`${plural(tidy.length, "name")} tidied up`] : []),
+        ],
+        steps: [
+          ...slices.map((group) => () => {
+            change((before) => {
+              let next = group.kind || group.need ? describe(group, before) : before;
+              if (group.target !== undefined) {
+                for (const key of group.keys) {
+                  const [any] = byKey.get(key) ?? [];
+                  if (any) next = sortTransaction(next, plan(), any.id, group.target, "merchant");
+                }
+                for (const id of group.own) next = sortTransaction(next, plan(), id, group.target, "one");
+              }
+              return next;
+            });
+            const seen = group.own[0] ?? byKey.get(group.keys[0] ?? "")?.find(({ date }) => date.startsWith(latest?.slice(0, 7) ?? ""))?.id;
+            return seen && sorted > 0 ? `[data-transaction="${seen}"]` : null;
+          }),
+          ...(tidy.length > 0 ? [() => change((before) => {
+            const shops = tidy.flatMap(([key, name]): [string, ShopTags][] => {
+              const known = before.tags?.shops[key];
+              return known ? [[key, { ...known, name }]] : [];
+            });
+            return shops.length > 0 ? { ...before, tags: retag(before.tags, { angles: [], shops: Object.fromEntries(shops), own: {} }) } : before;
+          })] : []),
+        ],
+        did,
         details: () => {
           const resolve = createResolver(plan(), log());
+          const waiting = log().transactions.filter(({ target }) => resolve(target) === null);
           return {
-            stillWaiting: log().transactions.filter(({ target }) => resolve(target) === null).length,
-            ...(unknown.length > 0 && { notFound: unknown }),
+            purchasesStillWaiting: waiting.length,
+            shopsStillWaiting: new Set(waiting.map(({ label }) => merchantKey(label))).size,
+            shopsWithoutAKind: new Set(log().transactions.filter(({ label, target }) => resolve(target) !== NOT_SPENDING && !log().tags?.shops[merchantKey(label)])
+              .map(({ label }) => merchantKey(label))).size,
+            ...(unknown.length > 0 && { notFound: unknown.slice(0, 20) }),
           };
         },
       };
     },
+  };
 
-    describe_shops({ shops }: ToolInput<"describe_shops">): Job {
-      const keysByShop = getShopKeys(log());
-      const unknown = shops.filter(({ shop }) => !keysByShop.has(shop.trim().toLowerCase())).map(({ shop }) => shop);
-      const known = shops.filter(({ shop }) => keysByShop.has(shop.trim().toLowerCase()));
-      if (known.length === 0) throw new Problem("None of those are shops here. Use the names that list_shops gives.");
-      const size = Math.ceil(known.length / 6);
-      const batches = Array.from({ length: Math.ceil(known.length / size) }, (_, index) => known.slice(index * size, (index + 1) * size));
-      return {
-        page: goTo("explore"),
-        question: `Describe ${plural(known.length, "shop")} for Explore?`,
-        lines: known.slice(0, 8).map(({ name, kind }) => `${name}: ${kind.join(" › ")}`).concat(known.length > 8 ? [`and ${known.length - 8} more`] : []),
-        steps: batches.map((batch) => () => {
-          const entries: [string, ShopTags][] = batch.flatMap(({ shop, name, kind, need, unsure = false }) =>
-            [...keysByShop.get(shop.trim().toLowerCase())!].map((key): [string, ShopTags] => [key, { name, path: kind, tags: need ? { need } : {}, unsure }]));
-          const next = {
-            angles: batch.some(({ need }) => need) ? [{ id: "need", label: "Need or want" }] : [],
-            shops: Object.fromEntries(entries), own: {},
-          };
-          host.apply(() => host.budget().updateSpending({ ...log(), tags: retag(log().tags, next) }, `Described ${plural(known.length, "shop")}`));
-        }),
-        did: `Described ${plural(known.length, "shop")}`,
-        details: () => ({ left: listShops(plan(), log(), true).shops.length, ...(unknown.length > 0 && { notFound: unknown }) }),
-      };
-    },
-  } satisfies Partial<{ [Name in ToolName]: (input: ToolInput<Name>) => Job }>;
+  /** Everything in one go, whatever it touches, with one question and one Undo. */
+  function changePlan({ changes }: ToolInput<"change_plan">): Job {
+    type Change = (typeof changes)[number];
+    const sayWhat = (change: Change, what: string): Problem => new Problem(`${change.name ?? change.ref ?? "One of the changes"} needs ${what}.`);
+    const need = <Value,>(value: Value | undefined, change: Change, what: string): Value => {
+      if (value === undefined) throw sayWhat(change, what);
+      return value;
+    };
+    const lists = {
+      categories: [] as NewCategory[], categoryChanges: [] as CategoryChange[], items: [] as NewItem[], itemChanges: [] as ItemChange[],
+      assets: [] as NewAsset[], assetChanges: [] as AssetChange[], debts: [] as NewDebt[], debtChanges: [] as DebtChange[], gone: [] as string[],
+    };
+    for (const change of changes) {
+      const { do: action, what, name, amount, every, in: place, kind, yearlyChange, interest, payment, saving, target } = change;
+      if (action === "remove") {
+        lists.gone.push(need(change.ref, change, "a ref"));
+        continue;
+      }
+      if (action === "add") {
+        const label = need(name, change, "a name");
+        if (what === "category") lists.categories.push({ name: label, inside: place, saving, target });
+        else if (what === "asset") lists.assets.push({ name: label, kind, value: need(amount, change, "an amount: what it’s worth today"), yearlyChange });
+        else if (what === "debt") lists.debts.push({ name: label, owed: need(amount, change, "an amount: what is still owed"), interest: interest ?? 0, monthly: payment ?? 0, to: place });
+        else if (what === "income" || what === "spending") {
+          lists.items.push({ name: label, amount: need(amount, change, "an amount"), every, to: what === "income" ? "income" : need(place, change, 'a category (in), or "none"') });
+        } else throw sayWhat(change, "what: income, spending, category, asset or debt");
+        continue;
+      }
+      const ref = need(change.ref, change, "a ref");
+      const found = refs.find(ref);
+      if (!found) {
+        // A category may go by its name
+        lists.categoryChanges.push({ ref, name, inside: place, saving, target });
+        continue;
+      }
+      if (found.kind === "c") lists.categoryChanges.push({ ref, name, inside: place, saving, target });
+      else if (found.kind === "a") lists.assetChanges.push({ ref, name, kind, value: amount, yearlyChange });
+      else if (found.kind === "i" && plan().budgetItems.find(({ id }) => id === found.id)?.debt) {
+        lists.debtChanges.push({ ref, name, owed: amount, interest, monthly: payment });
+      } else if (found.kind === "n" || found.kind === "i") lists.itemChanges.push({ ref, name, amount, every, to: place });
+      else throw new Problem(`${ref} can’t be changed here, only removed.`);
+    }
+    coming = new Set([...lists.categories.map(({ name }) => name), ...lists.categoryChanges.flatMap(({ name }) => name ?? [])].map((name) => name.trim().toLowerCase()));
+    const ready = [
+      lists.categories.length > 0 && jobs.addCategories(lists.categories),
+      lists.categoryChanges.length > 0 && jobs.changeCategories(lists.categoryChanges),
+      lists.items.length > 0 && jobs.addItems(lists.items),
+      lists.itemChanges.length > 0 && jobs.changeItems(lists.itemChanges),
+      lists.assets.length > 0 && jobs.addAssets(lists.assets),
+      lists.assetChanges.length > 0 && jobs.changeAssets(lists.assetChanges),
+      lists.debts.length > 0 && jobs.addDebts(lists.debts),
+      lists.debtChanges.length > 0 && jobs.changeDebts(lists.debtChanges),
+      // Last, so that nothing is taken away from under what's still to come
+      lists.gone.length > 0 && jobs.remove(lists.gone),
+    ].filter((job) => job !== false);
+    if (ready.length === 1) return ready[0];
+    return {
+      page: ready[0].page,
+      first: ready[0].first,
+      question: `Make ${plural(changes.length, "change")} to your plan?`,
+      lines: ready.flatMap(({ lines, alwaysAsks }) => (alwaysAsks ? lines.map((line) => `Remove ${line}`) : lines)),
+      yes: ready.some(({ alwaysAsks }) => alwaysAsks) ? "Do it" : undefined,
+      alwaysAsks: ready.some(({ alwaysAsks }) => alwaysAsks),
+      steps: ready.flatMap(({ steps }) => steps),
+      did: `Made ${plural(changes.length, "change")} to your plan`,
+      details: () => {
+        const all = ready.map(({ details }) => details?.() ?? {});
+        return { ...Object.assign({}, ...all), refs: all.flatMap((detail) => (detail.refs as string[] | undefined) ?? []) };
+      },
+    };
+  }
 
   async function carryOut(job: Job): Promise<ToolResult> {
     const { steps, did, details } = job;
@@ -502,6 +663,9 @@ export function createDriver(host: Host) {
       if (!isAllowed) return { did: "Left it as it was", cancelled: true };
     }
     if (job.page) await visit(job.page);
+    // First there, then the change. A list is one trip: from then on only the outline moves
+    const first = job.first?.();
+    if (first) await flyTo(first);
     const pace = paceOf(steps.length);
     for (const step of steps) {
       // What has been done stays, and one Undo takes it back
@@ -592,27 +756,50 @@ export function createDriver(host: Host) {
     };
   }
 
+  async function ask({ queries }: ToolInput<"query_purchases">): Promise<ToolResult> {
+    if (log().transactions.length === 0) throw new Problem("There are no purchases yet. They come from Lunch Money or a bank file: Transactions has both.");
+    const answers = queries.map((query) => answerQuery(plan(), log(), query, refs, localToday()));
+    const problem = answers.find((answer) => "problem" in answer);
+    if (problem && "problem" in problem) throw new Problem(problem.problem);
+    const ready = answers as Answer[];
+    const shown = ready.find(({ title }) => title);
+    if (shown) {
+      await visit(goTo("plan"));
+      host.apply(() => setBoard({ id: createId(), answer: shown, about: queries[ready.indexOf(shown)].text }));
+      await flyTo("[data-assistant-board]");
+    }
+    return { did: `Looked through ${plural(log().transactions.length, "purchase")}`, answers: ready };
+  }
+
   async function carryOutTool(name: ToolName, input: unknown): Promise<ToolResult> {
-    if (name in jobs) return carryOut((jobs[name as keyof typeof jobs] as (input: never) => Job)(input as never));
     switch (name) {
-      case "open_page": {
-        const { page, month } = input as ToolInput<"open_page">;
-        await visit(page === "transactions" ? () => openTransactions(month) : goTo(page));
-        return { did: `Opened ${VIEW_NAMES[page]}` };
+      case "change_plan":
+        try {
+          return await carryOut(changePlan(input as ToolInput<"change_plan">));
+        } finally {
+          coming = new Set();
+        }
+      case "organize_purchases":
+        return carryOut(jobs.organize(input as ToolInput<"organize_purchases">));
+      case "query_purchases":
+        return ask(input as ToolInput<"query_purchases">);
+      case "calculate": {
+        const known = new Map<string, number>();
+        for (const { name, formula } of (input as ToolInput<"calculate">).steps) {
+          try {
+            known.set(name.toLowerCase(), calculate(formula, known));
+          } catch (error) {
+            throw new Problem(`${name}: ${error instanceof Error ? error.message : "that formula doesn’t work"}.`);
+          }
+        }
+        return { did: "Did the maths", results: Object.fromEntries([...known].map(([key, value]) => [key, Math.round(value * 1e4) / 1e4])) };
       }
-      case "find_purchases": {
-        const query = input as ToolInput<"find_purchases">;
-        const found = findPurchases(plan(), log(), query, refs);
-        if ("problem" in found) throw new Problem(found.problem);
-        return { did: `Looked through ${plural(log().transactions.length, "purchase")}`, ...summarizePurchases(plan(), log(), found, query, refs) };
-      }
-      case "list_shops": {
-        const { without = true, show = 40 } = input as ToolInput<"list_shops">;
-        const { shops, kinds } = listShops(plan(), log(), without);
-        return { did: `Looked at ${plural(shops.length, "shop")}`, shops: shops.slice(0, show), kindsInUse: kinds, more: Math.max(0, shops.length - show) };
-      }
-      case "explore": {
-        const { kind = [], look } = input as ToolInput<"explore">;
+      case "show": {
+        const { page, month, kind = [], look } = input as ToolInput<"show">;
+        if (page !== "explore") {
+          await visit(page === "transactions" ? () => openTransactions(month) : goTo(page));
+          return { did: `Opened ${VIEW_NAMES[page]}` };
+        }
         if (log().transactions.length === 0) throw new Problem("There are no purchases to explore yet. They come from a bank file or Lunch Money.");
         await visit(goTo("explore"));
         await showInExplore({ kind, look: look === "streams" ? "flow" : look });

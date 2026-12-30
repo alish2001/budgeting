@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { ScenarioTemplate } from "@/lib/lab";
 import type { Scenario } from "@/types/budget";
+import type { Answer } from "@/lib/assistant/look";
 
 /**
  * What the assistant is doing on the page right now. The pages read their part of it, so
@@ -23,7 +24,18 @@ export interface ExploreRequest {
   onShown: () => void;
 }
 
+/** An answer worth looking at, on top of the Plan page until it's closed. */
+export interface Board {
+  id: string;
+  answer: Answer;
+  /** What it was narrowed down to, which is where Explore goes for more. */
+  about?: string;
+}
+
 interface Stage {
+  /** Where the O itself has gone. It stays there while the outline moves on. */
+  flight: { target: string; onThere: () => void } | null;
+  board: Board | null;
   /** A selector for what's being changed. The outline goes there and the eye follows. */
   target: string | null;
   lab: LabRequest | null;
@@ -32,7 +44,7 @@ interface Stage {
   covered: number;
 }
 
-const EMPTY: Stage = { target: null, lab: null, explore: null, covered: 0 };
+const EMPTY: Stage = { flight: null, board: null, target: null, lab: null, explore: null, covered: 0 };
 let stage = EMPTY;
 let count = 0;
 const listeners = new Set<() => void>();
@@ -57,6 +69,10 @@ export function useStage<Key extends keyof Stage>(key: Key): Stage[Key] {
 }
 
 export const pointAt = (target: string | null): void => change({ target });
+export const setBoard = (board: Board | null): void => change({ board });
+export const flyHome = (): void => {
+  if (stage.flight) change({ flight: null });
+};
 export const setCovered = (covered: number): void => {
   if (covered !== stage.covered) change({ covered });
 };
@@ -70,6 +86,12 @@ function perform(most: number, start: (onShown: () => void) => void): Promise<vo
       resolve();
     });
   });
+}
+
+/** Sends the O over to something. Nobody waits long: when it can't get there, things go on without it. */
+export async function flyTo(target: string): Promise<void> {
+  if (stage.flight?.target === target) return;
+  await perform(700, (onThere) => change({ target, flight: { target, onThere } }));
 }
 
 /** Resolves once the result is on screen, or the person has taken over or closed it. */

@@ -2,13 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { Assistant } from "@/components/assistant/assistant";
+import type { ModelOption } from "@/components/assistant/composer";
 import { callApi } from "@/lib/api";
 
 export interface AssistantAccess {
   isOn: boolean;
   canManage: boolean;
   isSetUp: boolean;
-  models: { id: string; name: string }[];
+  models: ModelOption[];
 }
 
 /** Shows up only for people it's switched on for. The server checks again with every message. */

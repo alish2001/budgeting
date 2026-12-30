@@ -3,7 +3,7 @@ import { answer } from "@/backend/assistant/chat";
 import { chooseModel, listModels } from "@/backend/assistant/model";
 import { withUser } from "@/backend/server";
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 /** Whether this person has the assistant, which models there are, and whether they may switch it on for others. */
 export const GET = withUser(async ({ database, userId }) => {
@@ -15,8 +15,8 @@ export const GET = withUser(async ({ database, userId }) => {
 
 /** One step of a conversation. The browser runs the tools and comes back with the results. */
 export const POST = withUser(async ({ request, database, userId }) => {
-  const body = (await request.json().catch(() => null)) as { model?: unknown } | null;
-  const chosen = chooseModel(body?.model);
+  const body = (await request.json().catch(() => null)) as { model?: unknown; effort?: unknown } | null;
+  const chosen = chooseModel(body?.model, body?.effort);
   if (!chosen) return Response.json({ error: "The assistant isn’t set up on this site." }, { status: 503 });
   return answer({ database, userId, body, chosen, limits: readLimits() });
 });

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
+import { AssistantBoard } from "@/components/assistant/board";
 import { AllocationBar } from "@/components/dashboard/allocation-bar";
 import { EditingProvider } from "@/components/dashboard/ledger-row";
 import { PlanGrid } from "@/components/dashboard/plan-grid";
@@ -38,6 +39,7 @@ export function PlanView({ heroRef, onEditTargets, onStartTour }: PlanViewProps)
   return (
     <EditingProvider value={editing}>
       <PlanOrderProvider value={order}>
+        <AssistantBoard />
         <div ref={heroRef} className="pb-8">
           <PlanHero plan={state} />
           {hasPlanData(state) ? (

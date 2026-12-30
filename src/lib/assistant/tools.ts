@@ -1,5 +1,6 @@
 import { tool, type InferUITools, type UIMessage } from "ai";
 import { z } from "zod";
+import { toBriefAnswer, type Answer } from "@/lib/assistant/look";
 
 /**
  * Everything the assistant can do, and nothing else. The server only tells the model
@@ -19,174 +20,124 @@ const list = <Item extends z.ZodType>(item: Item, most = 40) => z.array(item).mi
 
 export const PAGES = ["plan", "flow", "future", "lab", "transactions", "explore"] as const;
 
-/** Which purchases a request is about. */
+/** Which purchases a question is about. */
 const purchaseFilter = {
-  text: z.string().max(80).optional().describe("Words in the shop's name, its imported category, its kind or a note"),
+  text: z.string().max(80).optional().describe("Words in the shop's name, its kind, its imported category or a note. For one topic, one word works best"),
   from: day.optional(),
   to: day.optional(),
   least: z.number().optional().describe("Smallest amount"),
   most: z.number().optional().describe("Largest amount"),
   in: ref.optional().describe("Only what is sorted into this plan item or category, subcategories included"),
+  need: z.enum(["Need", "Want", "Saving"]).optional(),
   waiting: z.boolean().optional().describe("Only purchases not sorted into the plan yet"),
+  undescribed: z.boolean().optional().describe("Only shops without a kind yet"),
 };
 
+const loan = z.object({
+  down: money.describe("Paid up front"),
+  interest: rate.optional().describe("Percent a year. Leave out for a usual rate"),
+  months: z.number().int().min(1).max(480),
+});
+
+/** One line of a change. Flat on purpose: every provider reads it, and small models get it right. */
+const planChange = z.object({
+  do: z.enum(["add", "change", "remove"]),
+  what: z.enum(["income", "spending", "category", "asset", "debt"]).optional().describe("For add"),
+  ref: ref.optional().describe("For change and remove"),
+  name: name.optional(),
+  amount: money.optional().describe("Income or spending: how much each time. Asset: what it's worth today. Debt: what is still owed"),
+  every: z.enum(["week", "two weeks", "month", "year"]).optional().describe("Income and spending. Leave out for a month"),
+  in: z.string().max(80).optional().describe('The category it goes in, or the parent of a category: a reference, or the name of one added in the same call. "none" for no category or the top level'),
+  kind: assetKind.optional().describe("Asset"),
+  yearlyChange: yearlyChange.optional(),
+  interest: rate.optional().describe("Debt, percent a year"),
+  payment: money.optional().describe("Debt, paid each month. 0 when not known"),
+  saving: z.boolean().optional().describe("Category whose money is kept rather than spent"),
+  target: rate.optional().describe("Category, percent of income"),
+});
+
 export const assistantTools = {
-  open_page: tool({
-    description: "Show a page of the site. Tools that change something already open the right page.",
-    inputSchema: z.object({ page: z.enum(PAGES), month: month.optional().describe("For transactions") }),
-  }),
-
-  add_items: tool({
-    description: "Add income or planned spending to the plan. Not for things owned or owed: use add_assets and add_debts.",
-    inputSchema: z.object({
-      items: list(z.object({
-        name,
-        amount: money,
-        every: z.enum(["week", "two weeks", "month", "year"]).default("month"),
-        to: z.string().max(80).describe('"income", or a category by reference or by the name of one just added'),
-      })),
-    }),
-  }),
-  change_items: tool({
-    description: "Rename, reprice or move income and planned spending. Give only what changes.",
-    inputSchema: z.object({
-      changes: list(z.object({
-        ref,
-        name: name.optional(),
-        monthly: money.optional().describe("New amount a month"),
-        to: z.string().max(80).optional().describe('The category to move it to, or "none"'),
-      })),
-    }),
-  }),
-  add_categories: tool({
-    description: "Add categories to the plan, in the order given. One can go inside another added before it.",
-    inputSchema: z.object({
-      categories: list(z.object({
-        name,
-        inside: z.string().max(80).optional().describe("Parent category, by reference or name"),
-        saving: z.boolean().optional().describe("Money kept rather than spent"),
-      })),
-    }),
-  }),
-  change_categories: tool({
-    description: "Rename or move categories, mark them as saving, or set a target share of income.",
-    inputSchema: z.object({
-      changes: list(z.object({
-        ref,
-        name: name.optional(),
-        inside: z.string().max(80).optional().describe('New parent, or "none" for the top level'),
-        saving: z.boolean().optional(),
-        target: rate.optional().describe("Percent of income"),
-      })),
-    }),
-  }),
-
-  add_assets: tool({
-    description: "Add things the person owns, each with its value today.",
-    inputSchema: z.object({ assets: list(z.object({ name, kind: assetKind, value: money, yearlyChange: yearlyChange.optional() })) }),
-  }),
-  change_assets: tool({
-    description: "Change things the person owns. Give only what changes.",
-    inputSchema: z.object({
-      changes: list(z.object({
-        ref, name: name.optional(), kind: assetKind.optional(), value: money.optional(), yearlyChange: yearlyChange.optional(),
-      })),
-    }),
-  }),
-  add_debts: tool({
-    description: "Add what the person owes: loans, mortgages, cards.",
-    inputSchema: z.object({
-      debts: list(z.object({
-        name,
-        owed: money,
-        interest: rate.describe("Percent a year"),
-        monthly: money.describe("Payment a month. 0 when not known"),
-        to: z.string().max(80).optional().describe("Category for the payment. Leave out to use the usual one"),
-      })),
-    }),
-  }),
-  change_debts: tool({
-    description: "Change what is owed. Give only what changes.",
-    inputSchema: z.object({
-      changes: list(z.object({
-        ref, name: name.optional(), owed: money.optional(), interest: rate.optional(), monthly: money.optional(),
-      })),
-    }),
-  }),
-
-  remove: tool({
+  show: tool({
     description:
-      "Remove income, planned spending, categories, assets, debts, Lab scenarios or purchases. The person is asked first, by the site itself, so don't ask as well. Put everything in one call.",
-    inputSchema: z.object({ refs: list(ref, 200) }),
-  }),
-
-  find_purchases: tool({
-    description:
-      "Search and add up real purchases. Always use this for questions about spending: totals come back exact, so never add rows up yourself.",
+      "Take the person to a page. Explore is for digging deeper into purchases: give a kind to zoom in on it. The other tools open the right page by themselves, so never call this before them.",
     inputSchema: z.object({
-      ...purchaseFilter,
-      group: z.enum(["none", "shop", "month", "place", "kind"]).default("none")
-        .describe("Totals by shop, month, place in the plan, or kind. none lists purchases, largest first"),
-      show: z.number().int().min(1).max(100).default(20).describe("How many rows"),
-    }),
-  }),
-  sort_purchases: tool({
-    description: "Put purchases where they belong in the plan. Several destinations can go in one call.",
-    inputSchema: z.object({
-      moves: list(z.object({
-        shops: z.array(z.string().max(120)).max(200).optional().describe("Shops exactly as find_purchases names them: all their purchases, now and later"),
-        purchases: z.array(ref).max(200).optional().describe("Only these purchases"),
-        to: z.string().max(80).describe('A plan item or category by reference or name, or "not spending" for transfers and card payments'),
-      })),
+      page: z.enum(PAGES),
+      month: month.optional().describe("For transactions"),
+      kind: z.array(z.string().max(80)).max(5).optional().describe('For explore: where to zoom, from broad to narrow, such as ["Food", "Coffee"]'),
+      look: z.enum(["bubbles", "streams", "categories"]).optional().describe("For explore"),
     }),
   }),
 
-  list_shops: tool({
+  change_plan: tool({
     description:
-      "Shops with what Explore knows about them, largest first. Ask for the ones without a description, describe them with describe_shops, and repeat until none are left.",
-    inputSchema: z.object({
-      without: z.boolean().default(true).describe("Only shops nobody has described yet"),
-      show: z.number().int().min(1).max(60).default(40),
-    }),
+      "Add, change or remove anything the person earns, plans to spend, owns or owes, and their categories. Put every change of a request in one call, in any order and mix. For change, give only what changes. remove also takes Lab scenarios (s…) and purchases (t…); the site asks the person before removing, so don't ask as well.",
+    inputSchema: z.object({ changes: list(planChange, 200) }),
   }),
-  describe_shops: tool({
+
+  query_purchases: tool({
     description:
-      "Say what kind of spending each shop is, for Explore. Reuse the same words for the same kinds, starting with those already in use.",
+      "Answer questions about real purchases. Sums, averages and counts come back exact. Ask everything you need as several queries in one call. Always use this for what was really spent; the plan on the screen is only what was planned.",
     inputSchema: z.object({
-      shops: list(z.object({
-        shop: z.string().max(120).describe("As list_shops names it"),
-        name: name.describe("A tidy name, such as Tim Hortons"),
-        kind: z.array(z.string().min(1).max(40)).min(1).max(4).describe('From broad to narrow: ["Food", "Eating out", "Coffee"]'),
-        need: z.enum(["Need", "Want", "Saving"]).optional(),
+      queries: list(z.object({
+        ...purchaseFilter,
+        group: z.enum(["none", "shop", "month", "category", "place", "kind", "detail", "need"]).optional()
+          .describe("One row for each shop, month, plan category (category: top level, place: the exact spot), kind of spending (kind: broad, such as Food; detail: such as Food › Coffee), or need/want/saving. Leave out for the purchases themselves, largest first"),
+        show: z.number().int().min(1).max(150).optional().describe("Most rows to return. Usually 12 is plenty"),
+        present: z.object({
+          title: z.string().min(1).max(60).describe('Such as "What you spend a month"'),
+          as: z.enum(["breakdown", "usual month"]).describe("breakdown: a bar for each row. usual month: this month's line inside the range that months usually fall in"),
+        }).optional().describe("Put the result on the Plan page as a picture, for questions worth looking at. At most one of the queries"),
+      }), 8),
+    }),
+    // The chat draws all of it; the model gets by on much less
+    toModelOutput: ({ output }) => {
+      const { answers, ...rest } = output as ToolResult & { answers?: Answer[] };
+      return { type: "json", value: JSON.parse(JSON.stringify({ ...rest, ...(answers && { answers: answers.map(toBriefAnswer) }) })) };
+    },
+  }),
+
+  organize_purchases: tool({
+    description:
+      "Sort purchases into the plan and say what kind of spending shops are. Work in big groups: many shops that belong together, in one entry. Also covers later purchases from the same shops.",
+    inputSchema: z.object({
+      groups: list(z.object({
+        shops: z.array(z.string().max(120)).max(300).optional().describe("References (h1, h2) from query_purchases with group shop"),
+        purchases: z.array(ref).max(200).optional().describe("Only these purchases (t1), when they differ from the rest of the shop"),
+        to: z.string().max(80).optional().describe('Where they go in the plan: a category or item, by reference or name. "not spending" for transfers between own accounts, credit card payments and refunds of those'),
+        kind: z.array(z.string().min(1).max(40)).min(1).max(4).optional().describe('What it is, from broad to narrow: ["Food", "Eating out", "Coffee"]. Reuse the words already in use'),
+        need: z.enum(["Need", "Want", "Saving"]).optional().describe("Goes with kind"),
         unsure: z.boolean().optional().describe("A guess"),
-      }), 60),
+      }), 80),
+      names: z.array(z.object({ shop: z.string().max(120), name })).max(150).optional().describe("Tidy names for shops that read badly, such as Tim Hortons"),
     }),
   }),
-  explore: tool({
-    description: "Show purchases in Explore, zoomed in on one kind.",
+
+  calculate: tool({
+    description:
+      "Exact maths. Use it for any sum you can't read straight from a result, several in one call. A step can use the names of earlier steps.",
     inputSchema: z.object({
-      kind: z.array(z.string().max(80)).max(5).default([]).describe("Where to zoom, from broad to narrow. Empty for everything"),
-      look: z.enum(["bubbles", "streams", "categories"]).optional(),
+      steps: list(z.object({
+        name: z.string().regex(/^[a-z][a-z0-9_]{0,30}$/i).describe("One word, such as yearly"),
+        formula: z.string().min(1).max(400).describe(
+          "Numbers, + - * / ^ ( ), min, max, sum, avg, round(x, decimals), abs, payment(owed, percent a year, months) for a loan's monthly payment, grow(amount, percent a year, years)",
+        ),
+      }), 30),
     }),
   }),
 
   try_in_lab: tool({
     description:
-      'Play a decision through in Lab, in front of the person: "Can I buy this?", a home, a car, a raise, a new monthly cost. Returns what it does to their money. Needs a price: ask when there is none.',
+      'Play a decision through in Lab, in front of the person: "Can I buy this?", "What if I got…", a home, a car, a raise, a new monthly cost. Returns what it does to their money. Use the usual price of a well-known product and say that you assumed it; ask only when you have no idea of the price.',
     inputSchema: z.object({
       name,
       kind: z.enum(["purchase", "car", "home", "monthly change", "one-off"]),
       amount: z.number().finite().min(-1e9).max(1e9)
         .describe("Price of a purchase, car or home. For a monthly change or a one-off: positive when money comes in, negative when it goes out"),
       month: month.optional().describe("When. Leave out for next month"),
-      loan: z.object({
-        down: money.describe("Paid up front"),
-        interest: rate.optional().describe("Percent a year. Leave out for a usual rate"),
-        months: z.number().int().min(1).max(480),
-      }).optional().describe("Leave out when paid in full. A home always has one"),
-      monthlyCosts: money.optional().describe("Insurance, upkeep, tax"),
+      loan: loan.optional().describe("Leave out when paid in full. A home always has one"),
+      monthlyCosts: money.optional().describe("Insurance, upkeep, tax, a subscription it needs"),
       monthlySavings: money.optional().describe("What it replaces, such as rent"),
-      keep: z.boolean().default(false).describe("Save it in Lab. Otherwise the person decides"),
+      keep: z.boolean().optional().describe("Save it in Lab. Otherwise the person decides"),
     }),
   }),
 
@@ -216,6 +167,9 @@ export interface MessageDetails {
   screen?: string;
   /** The step that Undo takes back. Stays in the browser. */
   run?: string;
+  /** Who was asked. */
+  model?: string;
+  effort?: string;
 }
 
 export type AssistantMessage = UIMessage<MessageDetails, never, {

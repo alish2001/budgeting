@@ -1,21 +1,12 @@
+import type { Answer } from "@/lib/assistant/look";
 import type { AssistantMessage, ToolName, ToolResult } from "@/lib/assistant/tools";
 
 const DOING: Record<ToolName, string> = {
-  open_page: "Opening the page",
-  add_items: "Adding to your plan",
-  change_items: "Changing your plan",
-  add_categories: "Adding categories",
-  change_categories: "Changing categories",
-  add_assets: "Adding what you own",
-  change_assets: "Changing what you own",
-  add_debts: "Adding what you owe",
-  change_debts: "Changing what you owe",
-  remove: "Removing",
-  find_purchases: "Looking through your purchases",
-  sort_purchases: "Sorting purchases",
-  list_shops: "Looking at your shops",
-  describe_shops: "Describing shops",
-  explore: "Opening Explore",
+  show: "Opening the page",
+  change_plan: "Changing your plan",
+  query_purchases: "Looking through your purchases",
+  organize_purchases: "Organizing purchases",
+  calculate: "Doing the maths",
   try_in_lab: "Playing it through in Lab",
   look_ahead: "Looking ahead",
   undo: "Undoing",
@@ -27,7 +18,7 @@ export interface Step {
   state: "doing" | "done" | "failed" | "dropped";
 }
 
-export type Block = { kind: "words"; id: string; text: string } | { kind: "steps"; id: string; steps: Step[] };
+export type Block = { kind: "words"; id: string; text: string } | { kind: "steps"; id: string; steps: Step[] } | { kind: "answer"; id: string; answer: Answer };
 
 /** What a message says and does, in order, with steps that follow each other kept together. */
 export function toBlocks(message: AssistantMessage, isLive: boolean): Block[] {
@@ -49,6 +40,12 @@ export function toBlocks(message: AssistantMessage, isLive: boolean): Block[] {
     const last = blocks.at(-1);
     if (last?.kind === "steps") last.steps.push(step);
     else blocks.push({ kind: "steps", id, steps: [step] });
+    // Only what's worth a picture: the one it was asked to show, or a question with one part
+    const answers = (output?.answers as Answer[] | undefined) ?? [];
+    const drawn = answers.find(({ title }) => title) ?? (answers.length === 1 ? answers[0] : undefined);
+    if (drawn && (drawn.usual || (drawn.group !== "none" && drawn.rows.length > 1 && drawn.rows.length <= 40))) {
+      blocks.push({ kind: "answer", id: `${id}-answer`, answer: drawn });
+    }
   });
   return blocks;
 }

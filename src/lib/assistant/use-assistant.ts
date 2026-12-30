@@ -4,7 +4,7 @@ import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, lastAssistantMessageIsCompleteWithToolCalls } from "ai";
 import { createDriver, type Driver, type Question } from "@/lib/assistant/drive";
 import { readSettings } from "@/lib/assistant/settings";
-import { pointAt } from "@/lib/assistant/stage";
+import { flyHome, pointAt, setBoard } from "@/lib/assistant/stage";
 import type { AssistantMessage, ToolName } from "@/lib/assistant/tools";
 import { forgetToken, getToken } from "@/lib/api";
 import { useBudget } from "@/lib/budget-context";
@@ -91,9 +91,11 @@ export function useAssistant() {
       new DefaultChatTransport<AssistantMessage>({
         api: "/api/assistant",
         fetch: send as typeof fetch,
-        prepareSendMessagesRequest: ({ messages }) => ({
-          body: { messages: trimConversation(messages), model: readSettings().model },
-        }),
+        prepareSendMessagesRequest: ({ messages }) => {
+          // The same all through a request, whatever is picked meanwhile
+          const { model, effort } = messages.findLast(({ role }) => role === "user")?.metadata ?? {};
+          return { body: { messages: trimConversation(messages), model, effort } };
+        },
       }),
     [],
   );
@@ -107,7 +109,7 @@ export function useAssistant() {
       if (toolCall.dynamic) return;
       const { toolName, toolCallId, input } = toolCall;
       setWorking((count) => count + 1);
-      if (toolName !== "find_purchases" && toolName !== "list_shops") setIsFolded(true);
+      if (toolName !== "query_purchases" && toolName !== "calculate" || JSON.stringify(input).includes('"present"')) setIsFolded(true);
       queue.current = queue.current.then(async () => {
         const output = await getDriver().run(toolName as ToolName, input);
         setWorking((count) => count - 1);
@@ -126,7 +128,10 @@ export function useAssistant() {
     if (isBusy) return;
     endRun();
     // The outline stays a moment on the last thing that changed
-    const timer = window.setTimeout(() => pointAt(null), 900);
+    const timer = window.setTimeout(() => {
+      pointAt(null);
+      flyHome();
+    }, 700);
     return () => window.clearTimeout(timer);
   }, [isBusy, endRun]);
 
@@ -136,9 +141,10 @@ export function useAssistant() {
     stopped.current = false;
     setIsStopped(false);
     clearError();
+    const { model, effort } = readSettings();
     const run = crypto.randomUUID();
     beginRun(run, said.length > 40 ? `${said.slice(0, 39).trimEnd()}…` : said);
-    void sendMessage({ text: said, metadata: { screen: getDriver().describeScreen(), run } });
+    void sendMessage({ text: said, metadata: { screen: getDriver().describeScreen(), run, model, effort } });
   };
 
   const halt = () => {
@@ -153,6 +159,7 @@ export function useAssistant() {
     setIsStopped(false);
     setIsFolded(false);
     setMessages([]);
+    setBoard(null);
     clearError();
   };
 

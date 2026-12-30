@@ -17,6 +17,8 @@ const HELP = `I’m a stand-in, not an AI yet, so I only know sentences like the
 - Add condo 520k, TFSA 34k and car 18k to my assets
 - Can I buy a kayak for $2,400?
 - How much did I spend on coffee?
+- Show me what I spend a month
+- Is this a normal month?
 - Put all my Tim Hortons under Dining out
 - Where will I be in 10 years?
 - Show my food in Explore
@@ -40,6 +42,9 @@ function readList(text: string): { name: string; amount: number }[] {
 }
 
 const money = (value: unknown) => `$${Math.round(Number(value ?? 0)).toLocaleString("en-US")}`;
+
+const firstAnswer = ({ output }: Result) =>
+  (output.answers as { count: number; total: number; perMonth: number; rows: string[] }[])[0];
 
 export function planStep(said: string, results: Result[], screen: string): Step {
   const text = said.trim().replace(/[?.!]+$/, "");
@@ -65,28 +70,47 @@ export function planStep(said: string, results: Result[], screen: string): Step 
   if (/\bassets?\b|\bi own\b/i.test(text) && /\badd\b|\bi own\b/i.test(text)) {
     if (last) return { say: "Done. Your net worth has them now, and Future follows along." };
     const assets = readList(text.replace(/^.*?\b(?:add|own)\b\s*/i, "")).map(({ name, amount }) => ({
-      name, value: amount, kind: guessAssetKind(name) ?? "other",
+      do: "add", what: "asset", name, amount, kind: guessAssetKind(name) ?? "other",
     }));
-    if (assets.length > 0) return { say: "Adding those now.", calls: [{ tool: "add_assets", input: { assets } }] };
+    if (assets.length > 0) return { say: "Adding those now.", calls: [{ tool: "change_plan", input: { changes: assets } }] };
   }
 
   const move = text.match(/^(?:put|move|sort) (?:all )?(?:my |the )?(.+?) (?:under|in|into|to) (.+)$/i);
   if (move) {
     if (!last) {
-      return { say: "Finding those first.", calls: [{ tool: "find_purchases", input: { text: move[1], group: "shop", show: 100 } }] };
+      return { say: "Finding those first.", calls: [{ tool: "query_purchases", input: { queries: [{ text: move[1], group: "shop", show: 100 }] } }] };
     }
-    if (last.tool !== "find_purchases") return { say: "Moved. New ones from there will follow." };
-    const shops = (last.output.rows as { shop: string }[] | undefined)?.map(({ shop }) => shop) ?? [];
+    if (last.tool !== "query_purchases") return { say: "Moved. New ones from there will follow." };
+    const shops = firstAnswer(last).rows.map((row) => row.split(" | ")[0]);
     if (shops.length === 0) return { say: `I couldn’t find any purchases for ${move[1]}.` };
-    return { calls: [{ tool: "sort_purchases", input: { moves: [{ shops, to: capital(move[2]) }] } }] };
+    return { calls: [{ tool: "organize_purchases", input: { groups: [{ shops, to: capital(move[2]) }] } }] };
+  }
+
+  const present = /normal month|usual month/i.test(text)
+    ? { title: "A usual month", as: "usual month" }
+    : /per month|a month|break ?down|wants? (?:versus|vs|or|and)|spend the most/i.test(text) && /spen[dt]|break|need|stuff/i.test(text)
+      ? { title: /want/i.test(text) ? "Wants and needs" : "What you spend a month", as: "breakdown" }
+      : null;
+  if (present) {
+    const group = /want/i.test(text) ? "need" : "kind";
+    if (!last) return { say: "Let me look.", calls: [{ tool: "query_purchases", input: { queries: [{ group, present, show: 10 }] } }] };
+    const { rows, perMonth } = firstAnswer(last);
+    const [first] = rows.map((row) => row.split(" | "));
+    return { say: present.as === "breakdown" ? `About **${money(perMonth)}** a month in all. **${first?.[0]}** is the biggest part.` : "That’s this month, inside where your months usually go." };
+  }
+
+  const sums = text.match(/^(?:what(?:’s|'s| is)|calculate) ([\d(][\d\s.,+*/^()%-]*)$/i);
+  if (sums) {
+    if (!last) return { calls: [{ tool: "calculate", input: { steps: [{ name: "answer", formula: sums[1].replaceAll(",", "") }] } }] };
+    return { say: `**${(last.output.results as { answer: number }).answer.toLocaleString("en-US")}**` };
   }
 
   const spend = text.match(/how much (?:did|have|do) i (?:spend|spent) (?:on|at) (.+)$/i);
   if (spend) {
-    if (!last) return { calls: [{ tool: "find_purchases", input: { text: spend[1], group: "shop" } }] };
-    const { count, total } = last.output;
+    if (!last) return { calls: [{ tool: "query_purchases", input: { queries: [{ text: spend[1], group: "shop" }] } }] };
+    const { count, total } = firstAnswer(last);
     return {
-      say: Number(count) > 0
+      say: count > 0
         ? `**${money(total)}** on ${spend[1]}, over ${count} purchases.`
         : `I don’t see any purchases for ${spend[1]}.`,
     };
@@ -103,9 +127,9 @@ export function planStep(said: string, results: Result[], screen: string): Step 
   if (show) {
     if (last) return { say: "Here you go." };
     const page = show[1].toLowerCase().match(/plan|flow|future|lab|transactions/)?.[0];
-    if (page && !/explore/i.test(text)) return { calls: [{ tool: "open_page", input: { page } }] };
+    if (page && !/explore/i.test(text)) return { calls: [{ tool: "show", input: { page } }] };
     const kind = /explore|everything|spending/i.test(show[1]) ? [] : [capital(show[1])];
-    return { calls: [{ tool: "explore", input: { kind } }] };
+    return { calls: [{ tool: "show", input: { page: "explore", kind } }] };
   }
 
   const remove = text.match(/^(?:remove|delete) (.+)$/i);
@@ -114,7 +138,7 @@ export function planStep(said: string, results: Result[], screen: string): Step 
     const wanted = `"${capital(remove[1]).toLowerCase()}"`;
     const line = screen.split("\n").find((entry) => entry.toLowerCase().includes(wanted));
     const ref = line?.match(/^\s*([a-z]\d+)\b/)?.[1];
-    return ref ? { calls: [{ tool: "remove", input: { refs: [ref] } }] } : { say: `I don’t see ${remove[1]} here.` };
+    return ref ? { calls: [{ tool: "change_plan", input: { changes: [{ do: "remove", ref }] } }] } : { say: `I don’t see ${remove[1]} here.` };
   }
 
   if (/^undo\b/i.test(text)) return last ? { say: "Undone." } : { calls: [{ tool: "undo", input: {} }] };

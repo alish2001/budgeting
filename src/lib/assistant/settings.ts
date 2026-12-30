@@ -7,29 +7,36 @@ export interface AssistantSettings {
   isManual: boolean;
   /** Unset means whatever the site uses. */
   model?: string;
+  /** How hard it thinks. Unset means whatever suits the model. */
+  effort?: string;
   /** From the window's right and top edge to the O. */
   right: number;
   top: number;
   width: number;
   height: number;
+  /** On a phone: from the right edge, and up from just above the navigation. */
+  phoneRight: number;
+  phoneUp: number;
 }
 
 const STORAGE_KEY = "oversight-assistant";
-export const DEFAULT_SETTINGS: AssistantSettings = { isManual: false, right: 20, top: 76, width: 380, height: 560 };
+export const DEFAULT_SETTINGS: AssistantSettings = { isManual: false, right: 20, top: 76, width: 380, height: 560, phoneRight: 12, phoneUp: 0 };
 
 let settings: AssistantSettings | null = null;
 const listeners = new Set<() => void>();
 
 export function normalizeSettings(value: unknown): AssistantSettings {
   if (!isRecord(value)) return DEFAULT_SETTINGS;
-  const size = (key: "right" | "top" | "width" | "height") => {
+  const size = (key: "right" | "top" | "width" | "height" | "phoneRight" | "phoneUp") => {
     const raw = value[key];
     return typeof raw === "number" && Number.isFinite(raw) ? raw : DEFAULT_SETTINGS[key];
   };
   return {
     isManual: value.isManual === true,
     ...(typeof value.model === "string" && { model: value.model }),
+    ...(typeof value.effort === "string" && { effort: value.effort }),
     right: size("right"), top: size("top"), width: size("width"), height: size("height"),
+    phoneRight: size("phoneRight"), phoneUp: size("phoneUp"),
   };
 }
 
