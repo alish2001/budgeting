@@ -6,6 +6,7 @@ import login from "./0004_login.sql" with { type: "text" };
 import loginTokens from "./0005_login_tokens.sql" with { type: "text" };
 import keepInSync from "./0006_keep_in_sync.sql" with { type: "text" };
 import tagAngles from "./0007_tag_angles.sql" with { type: "text" };
+import assistant from "./0008_assistant.sql" with { type: "text" };
 
 /** In order. Never edit one that has run anywhere that matters; add another. */
 const MIGRATIONS: Record<string, string> = {
@@ -16,6 +17,7 @@ const MIGRATIONS: Record<string, string> = {
   "0005_login_tokens": loginTokens,
   "0006_keep_in_sync": keepInSync,
   "0007_tag_angles": tagAngles,
+  "0008_assistant": assistant,
 };
 
 /** Brings a database up to date, and does nothing to one that already is. */

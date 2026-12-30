@@ -937,6 +937,8 @@ interface HistoryEntry {
   spending?: SpendingLog;
   label: string;
   deletedBudget?: SavedBudget;
+  /** The run of changes this undoes as one. */
+  runId?: string;
 }
 
 export interface BudgetNotice {
@@ -953,9 +955,17 @@ export interface HistoryState {
   coalesceKey: string | null;
   notice: BudgetNotice | null;
   noticeCount: number;
+  /** While the assistant works, everything it changes becomes one step to undo. */
+  run?: { id: string; label: string; hasEntry: boolean } | null;
 }
 
-type HistoryAction = BudgetAction | UpdateSpendingAction | { type: "UNDO" } | { type: "REDO" };
+type HistoryAction =
+  | BudgetAction
+  | UpdateSpendingAction
+  | { type: "UNDO" }
+  | { type: "REDO" }
+  | { type: "BEGIN_RUN"; id: string; label: string }
+  | { type: "END_RUN" };
 
 /** Past-tense description, plus whether it deserves a toast of its own. */
 function describeAction(
@@ -1070,6 +1080,32 @@ function toEntry(store: BudgetStoreState, label: string): HistoryEntry {
 }
 
 export function historyReducer(state: HistoryState, action: HistoryAction): HistoryState {
+  if (action.type === "BEGIN_RUN") {
+    return { ...state, run: { id: action.id, label: action.label, hasEntry: false }, coalesceKey: null };
+  }
+  if (action.type === "END_RUN") return { ...state, run: null, coalesceKey: null };
+
+  const next = reduceOne(state, action);
+  const { run } = state;
+  if (!run || next === state) return next;
+  // The step it had been adding to is gone
+  if (["UNDO", "REDO", "HYDRATE"].includes(action.type)) return { ...next, run: { ...run, hasEntry: false } };
+  const entry = next.past.at(-1);
+  // A deleted saved plan has a step of its own to come back with
+  if (next.past === state.past || !entry || entry.deletedBudget) return { ...next, run };
+  return {
+    ...next,
+    past: run.hasEntry ? state.past : [...next.past.slice(0, -1), { ...entry, label: run.label, runId: run.id }],
+    run: { ...run, hasEntry: true },
+    coalesceKey: null,
+    notice: null,
+  };
+}
+
+function reduceOne(
+  state: HistoryState,
+  action: Exclude<HistoryAction, { type: "BEGIN_RUN" | "END_RUN" }>,
+): HistoryState {
   if (action.type === "UNDO" || action.type === "REDO") {
     const isUndo = action.type === "UNDO";
     const source = isUndo ? state.past : state.future;
@@ -1169,7 +1205,7 @@ export function historyReducer(state: HistoryState, action: HistoryAction): Hist
 // Context
 // ---------------------------------------------------------------------------
 
-interface BudgetContextType {
+export interface BudgetContextType {
   state: BudgetPlan;
   savedBudgets: SavedBudget[];
   isHydrated: boolean;
@@ -1256,6 +1292,11 @@ interface BudgetContextType {
   // history
   undo: () => void;
   redo: () => void;
+  /** Everything from here to `endRun` undoes as one step. */
+  beginRun: (id: string, label: string) => void;
+  endRun: () => void;
+  /** The run that Undo would take back now, if that's what comes next. */
+  lastRunId: string | null;
   canUndo: boolean;
   canRedo: boolean;
   notice: BudgetNotice | null;
@@ -1761,6 +1802,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   // --- data ops ---
   const undo = useCallback(() => dispatch({ type: "UNDO" }), []);
   const redo = useCallback(() => dispatch({ type: "REDO" }), []);
+  const beginRun = useCallback((id: string, label: string) => dispatch({ type: "BEGIN_RUN", id, label }), []);
+  const endRun = useCallback(() => dispatch({ type: "END_RUN" }), []);
 
   const createBackup = useCallback((): string => {
     const { currentPlan, savedBudgets, spending: log } = latestStoreStateRef.current;
@@ -1923,6 +1966,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         updateSettings,
         undo,
         redo,
+        beginRun,
+        endRun,
+        lastRunId: history.past.at(-1)?.runId ?? null,
         canUndo: history.past.length > 0,
         canRedo: history.future.length > 0,
         notice: history.notice,
