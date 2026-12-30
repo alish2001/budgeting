@@ -28,7 +28,11 @@ export interface AppState {
 }
 
 /** Only what changed; the rest is left alone. */
-export type AppChanges = Partial<AppState>;
+export type AppChanges = Partial<AppState> & {
+  /** Present even when empty for partial writes. Absence retains legacy snapshot semantics. */
+  deletedIds?: string[];
+  keepRules?: boolean;
+};
 
 export class RevisionConflict extends Error {
   constructor() {
@@ -111,7 +115,7 @@ export async function saveState(
   const shown = seen ? Object.entries(seen).map(([id, value]): [string, number] => [ids.toRow(id), value]) : Object.entries(before?.seen ?? {});
   if (changes.currentPlan) await savePlan(db, spaceId, ids, plan.id, changes.currentPlan, new Map(shown), today);
   if (changes.savedBudgets) await saveSavedPlans(db, spaceId, ids, changes.savedBudgets);
-  if (changes.spending) await saveSpending(db, spaceId, ids, changes.spending, revision === 0);
+  if (changes.spending) await saveSpending(db, spaceId, ids, changes.spending, revision === 0, changes.deletedIds, changes.keepRules);
   await saveIds(db, spaceId, ids, changes.currentPlan, changes);
   return plan.revision;
 }
@@ -392,7 +396,7 @@ async function saveSavedPlans(db: Db, spaceId: string, ids: Ids, saved: SavedBud
     "on conflict (id) do update set name = excluded.name, document = excluded.document, modified_at = excluded.modified_at");
 }
 
-async function saveSpending(db: Db, spaceId: string, ids: Ids, log: SpendingLog, isFirst: boolean) {
+async function saveSpending(db: Db, spaceId: string, ids: Ids, log: SpendingLog, isFirst: boolean, deletedIds?: string[], keepRules = false) {
   // Targets from plans that aren't open any more have names but no row. Give them one.
   const known = new Set((await db.query<{ id: string }>("select id from categories union all select id from plan_items")).map(({ id }) => id));
   const lost = Object.entries(log.names).filter(([id, names]) => names.length > 0 && !known.has(ids.toRow(id)));
@@ -447,7 +451,7 @@ async function saveSpending(db: Db, spaceId: string, ids: Ids, log: SpendingLog,
     removed as (
       delete from transactions t using assets a
       where a.id = t.asset_id and a.kind = 'currency' and t.kind not in ('trade', 'opening')
-        and not $4 and not exists (select 1 from wanted w where w.id = t.id)
+        and not $4 and ($5::uuid[] is null or t.id = any($5)) and not exists (select 1 from wanted w where w.id = t.id)
     )
     insert into transactions (id, space_id, account_id, asset_id, on_date, units, label, kind, plan_item_id, category_id, other_account_id, event_id, sorted_by, source_category, note)
     select w.id, $2, $3, (select a.id from assets a join spaces me on me.base_currency = a.symbol where a.kind = 'currency' and me.id = $2),
@@ -474,7 +478,7 @@ async function saveSpending(db: Db, spaceId: string, ids: Ids, log: SpendingLog,
              case when transactions.kind in ('spending', 'transfer') then transactions.kind else 'other' end,
              coalesce(excluded.source_category, transactions.source_category), coalesce(excluded.note, transactions.note))
         is distinct from (excluded.on_date, excluded.units, excluded.label, excluded.plan_item_id, excluded.category_id, excluded.other_account_id, excluded.event_id, excluded.kind, transactions.source_category, transactions.note)`,
-    [JSON.stringify(rows), spaceId, inbox, isFirst]);
+    [JSON.stringify(rows), spaceId, inbox, isFirst, deletedIds?.map(ids.toRow) ?? null]);
   // An app saving for the first time hasn't seen what was imported here before it. Its
   // next save has to read that first, or it would count as removed.
   if (isFirst) {
@@ -483,15 +487,17 @@ async function saveSpending(db: Db, spaceId: string, ids: Ids, log: SpendingLog,
       [rows.map(({ id }) => id)]);
   }
 
-  await db.query("update merchants set category_id = null, plan_item_id = null, is_spending = true, is_transfer = false, other_account_id = null");
-  await insertRows(db, "merchants",
-    { space_id: "uuid", key: "text", name: "text", category_id: "uuid", plan_item_id: "uuid", is_spending: "boolean", is_transfer: "boolean", other_account_id: "uuid" },
-    Object.entries(log.rules).map(([key, target]) => ({
-      space_id: spaceId, key, name: key, is_spending: target !== NOT_SPENDING && !isTransferTarget(target), is_transfer: isTransferTarget(target), ...place(target),
-    })),
-    `on conflict (space_id, key) do update set category_id = excluded.category_id,
-       plan_item_id = excluded.plan_item_id, is_spending = excluded.is_spending, is_transfer = excluded.is_transfer,
-       other_account_id = excluded.other_account_id`);
+  if (!keepRules) {
+    await db.query("update merchants set category_id = null, plan_item_id = null, is_spending = true, is_transfer = false, other_account_id = null");
+    await insertRows(db, "merchants",
+      { space_id: "uuid", key: "text", name: "text", category_id: "uuid", plan_item_id: "uuid", is_spending: "boolean", is_transfer: "boolean", other_account_id: "uuid" },
+      Object.entries(log.rules).map(([key, target]) => ({
+        space_id: spaceId, key, name: key, is_spending: target !== NOT_SPENDING && !isTransferTarget(target), is_transfer: isTransferTarget(target), ...place(target),
+      })),
+      `on conflict (space_id, key) do update set category_id = excluded.category_id,
+         plan_item_id = excluded.plan_item_id, is_spending = excluded.is_spending, is_transfer = excluded.is_transfer,
+         other_account_id = excluded.other_account_id`);
+  }
   if (log.tags) await saveTags(db, spaceId, log.tags, ids.toRow);
 }
 

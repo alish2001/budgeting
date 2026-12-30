@@ -24,7 +24,8 @@ import { getLunchMoneySync, setLunchMoneySync, useLunchMoneySync } from "@/lib/l
 import type { LunchMoneyConnection } from "@/lib/lunch-money-connection";
 import { rebase, type Rebased } from "@/lib/rebase";
 import { isUntouchedSample } from "@/lib/sample-plan";
-import { mergeSpending, type SpendingLog } from "@/lib/spending";
+import { batches, spendingPatch } from "@/lib/spending-patch";
+import { EMPTY_SPENDING, mergeSpending, type SpendingLog } from "@/lib/spending";
 import { NO_TAGS } from "@/lib/spending-tags";
 import { setSaver, setSyncStatus as setStatus, useSyncStatus } from "@/lib/sync-status";
 import { retryDelay } from "@/lib/save-retry";
@@ -162,7 +163,7 @@ export function BackendSync() {
     const base = agreed.current?.plan ? (agreed.current as Rebased) : opened.current;
     if (!base && synced?.revision === stored.revision) {
       // Same version as last time, plus anything changed here while offline.
-      agreed.current = {};
+      agreed.current = theirs;
       revision.current = stored.revision;
       return setStatus("saving");
     }
@@ -213,20 +214,27 @@ export function BackendSync() {
     if (!isRetry) setStatus("saving");
     try {
       const seen = agreed.current.plan ? seenIn(agreed.current.plan) : readSynced()?.seen;
-      const response = await callApi("/api/state", { method: "PUT", body: { ...changes, revision: revision.current, seen } });
-      if (response.status === 409) await pull();
-      else if (response.status === 401) setStatus("signed-out");
-      else if (!response.ok) fail(response);
-      else {
-        const saved = (await response.json()) as { revision: number; state?: StoredState };
-        const joined = saved.state && normalizePlan(saved.state.currentPlan);
-        const isLatest = latest.current === now;
-        const next = joined && isLatest ? { ...now, plan: joined } : now;
-        agree(saved.revision, next);
-        if (next !== now) openStored({ currentPlan: next.plan, savedBudgets: next.savedBudgets, spending: next.spending });
-        if (isLatest) setUnsaved(false);
-        setStatus(isLatest ? "saved" : "saving");
+      const { spending, ...plans } = changes;
+      const delta = spending && spendingPatch(agreed.current.spending ?? EMPTY_SPENDING, spending);
+      let first = true;
+      let joined: BudgetPlan | null = null;
+      for (const patch of delta ? batches(delta) : [undefined]) {
+        const body = { ...(first ? plans : {}), revision: revision.current, patch, seen: first && changes.currentPlan ? seen : undefined };
+        const response = await callApi("/api/state", { method: "PUT", body });
+        if (response.status === 409) return await pull();
+        if (response.status === 401) return setStatus("signed-out");
+        if (!response.ok) return fail(response);
+        const saved = (await response.json()) as { revision: number; currentPlan?: BudgetPlan; state?: StoredState };
+        revision.current = saved.revision;
+        if (first) joined = normalizePlan(saved.currentPlan ?? saved.state?.currentPlan);
+        first = false;
       }
+      const isLatest = latest.current === now;
+      const next = joined && isLatest ? { ...now, plan: joined } : now;
+      agree(revision.current, next);
+      if (next !== now) openStored({ currentPlan: next.plan, savedBudgets: next.savedBudgets, spending: next.spending });
+      if (isLatest) setUnsaved(false);
+      setStatus(isLatest ? "saved" : "saving");
     } catch {
       fail();
     } finally {
