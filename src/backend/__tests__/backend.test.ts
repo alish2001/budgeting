@@ -470,6 +470,42 @@ describe("the app's state", () => {
     expect(again.spending).toEqual(before.spending);
   });
 
+  test("what an AI said about shops and purchases comes back too, with who said it", async () => {
+    const me = await person();
+    const before = state();
+    const [market, refund] = before.spending.transactions;
+    market.note = "For the party";
+    before.spending.tags = {
+      angles: [{ id: "need", label: "Need or want" }, { id: "trip", label: "Home or trip" }],
+      shops: {
+        market: { name: "Green Market", path: ["Food", "Groceries"], tags: { need: "Need" }, unsure: false },
+        bakery: { name: "Bakery", path: ["Food", "Treats"], tags: { need: "Want" }, unsure: true },
+        "corner shop": { name: "Corner Shop", path: ["Food"], tags: {}, unsure: false, by: "person" },
+      },
+      own: {
+        "lunchmoney:99": { path: ["Food", "Birthday"], unsure: false, tags: { trip: "Trip" } },
+        [refund.id]: { shop: "Other Shop" },
+      },
+    };
+    const save = (spending: AppState["spending"], revision: number) =>
+      database.asUser(me, (db, space) => saveState(db, space, revision === 0 ? { ...before, spending } : { spending }, { revision, today }));
+    await save(before.spending, 0);
+    const after = await read(me);
+    expect(after.spending).toEqual(before.spending);
+    // A copy of the app from before tags leaves them alone.
+    const { tags, ...untagged } = after.spending;
+    await save(untagged, after.revision);
+    expect((await read(me)).spending.tags).toEqual(before.spending.tags);
+    // A purchase that's gone takes what was said about it along.
+    const fewer = { ...after.spending, transactions: after.spending.transactions.filter(({ id }) => id !== refund.id) };
+    await save(fewer, after.revision + 1);
+    expect(Object.keys((await read(me)).spending.tags!.own)).toEqual(["lunchmoney:99"]);
+    await save({ ...fewer, tags: { angles: [], shops: {}, own: {} } }, after.revision + 2);
+    expect((await read(me)).spending.tags).toBeUndefined();
+    await database.asUser(me, async (db) => expect(await db.query("select id from tags")).toEqual([]));
+    expect(tags).toBeDefined();
+  });
+
   test("a second device can't overwrite what it hasn't seen", async () => {
     const me = await person();
     const { currentPlan } = state();

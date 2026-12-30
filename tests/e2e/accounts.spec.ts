@@ -183,3 +183,76 @@ test("someone with a plan elsewhere keeps both", async ({ page, browser }) => {
   await expect(laptop.getByText("Pottery").first()).toBeVisible();
   await other.close();
 });
+
+test("your year is made of the account's purchases, on any device", async ({ page, browser }) => {
+  const heading = (on: Page) => on.getByRole("heading", { level: 1 });
+  await page.goto("/wrapped");
+  await expect(page.getByText("This one is made up.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Sign in for your own" })).toHaveAttribute("href", "/sign-in?next=/wrapped");
+
+  const buy = (count: number) =>
+    page.evaluate((count) => {
+      const transactions = Array.from({ length: count }, (_, day) => ({
+        id: `made-up-${day}`, date: `2026-03-${String(day + 1).padStart(2, "0")}`, label: "Tea House", amount: 4, category: "Drinks › Tea",
+      }));
+      localStorage.setItem("oversight-spending-v1", JSON.stringify({ transactions, rules: {}, names: {} }));
+    }, count);
+  await buy(7);
+  await page.reload();
+  await expect(page.getByText("You have 7 purchases so far")).toBeVisible();
+  await buy(25);
+
+  const email = newEmail();
+  await signUp(page, email);
+  await signOut(page);
+
+  const other = await browser.newContext();
+  const phone = await other.newPage();
+  await moveElsewhere(phone);
+  await phone.goto("/sign-in?next=/wrapped");
+  await phone.getByLabel("Email").fill(email);
+  await phone.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await phone.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(phone.getByText("25 purchases, and every square is one of them.")).toBeVisible();
+  await expect(phone.getByText("made up")).toHaveCount(0);
+  await expect(heading(phone)).toHaveText("Your last few weeks");
+  await other.close();
+});
+
+test("Explore shows the account's purchases and tags on another device", async ({ page, browser }) => {
+  const email = newEmail();
+  await signUp(page, email);
+  await expect(account(page)).toBeVisible();
+  await page.goto("/?view=explore");
+  await page.getByLabel("Tagged spending file").setInputFiles({
+    name: "oversight-spending.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({
+      format: "oversight-spending", version: 1, angles: [{ id: "need", label: "Need or want" }],
+      merchants: [{ name: "Slice Theory", path: ["Food", "Pizza"], tags: { need: "Want" } }],
+      purchases: [
+        { date: "2026-01-02", amount: 20, merchant: "Slice Theory", label: "SLICE THEORY #12" },
+        { date: "2026-01-09", amount: 30, merchant: "Slice Theory" },
+      ],
+    })),
+  });
+  await expect(page.locator('[data-bubble="Food"]')).toBeVisible();
+  await expect.poll(() => stored(page)).not.toContain("oversight-unsaved");
+
+  const other = await browser.newContext({ reducedMotion: "reduce" });
+  const phone = await other.newPage();
+  await signIn(phone, email);
+  await phone.waitForURL("/");
+  await phone.goto("/?view=explore");
+  await expect(phone.locator("main .display-number .sr-only")).toHaveText("$50");
+  await expect(phone.getByLabel("Group by")).toContainText("Need or want");
+  await phone.getByRole("button", { name: "Remove tags" }).click();
+  await expect.poll(() => stored(phone)).not.toContain("oversight-unsaved");
+  await other.close();
+
+  await page.reload();
+  await expect(page.locator("main .display-number .sr-only")).toHaveText("$50");
+  await expect(page.getByRole("button", { name: "Describe with AI…" })).toBeVisible();
+  await signOut(page);
+  await expect.poll(() => stored(page)).toEqual(["oversight-tour-seen"]);
+});

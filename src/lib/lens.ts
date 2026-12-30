@@ -157,7 +157,7 @@ export function serializeLens(lens: Lens): string {
 // The tree
 // ---------------------------------------------------------------------------
 
-const UNSORTED = "Not sorted yet";
+export const UNSORTED = "Not sorted yet";
 
 export interface LensNode {
   id: string;

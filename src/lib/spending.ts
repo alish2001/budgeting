@@ -9,6 +9,7 @@ import {
   isSavingsCategory,
 } from "@/lib/budget-plan";
 import { isRecord } from "@/lib/budget-normalize";
+import { mergeTags, normalizeTags, type SpendingTags } from "@/lib/spending-tags";
 
 /**
  * What was actually spent. It's kept on the device and in backups, but apart
@@ -30,6 +31,7 @@ export interface Transaction {
   target?: string;
   /** What the app it was imported from calls it, such as "Food › Groceries". */
   category?: string;
+  note?: string;
 }
 
 export interface SpendingLog {
@@ -38,6 +40,8 @@ export interface SpendingLog {
   rules: Record<string, string>;
   /** Names of targets. Opening a saved plan gives everything new ids. */
   names: Record<string, string[]>;
+  /** What an AI said about them. */
+  tags?: SpendingTags;
 }
 
 export const EMPTY_SPENDING: SpendingLog = { transactions: [], rules: {}, names: {} };
@@ -54,10 +58,13 @@ export function normalizeSpending(value: unknown): SpendingLog {
       typeof raw.amount === "number" &&
       Number.isFinite(raw.amount) &&
       (raw.target === undefined || typeof raw.target === "string") &&
-      (raw.category === undefined || typeof raw.category === "string"),
+      (raw.category === undefined || typeof raw.category === "string") &&
+      (raw.note === undefined || typeof raw.note === "string"),
   );
   const entries = (raw: unknown) => (isRecord(raw) ? Object.entries(raw) : []);
+  const tags = normalizeTags(value.tags);
   return {
+    ...(tags && { tags }),
     transactions,
     rules: Object.fromEntries(
       entries(value.rules).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
@@ -182,6 +189,7 @@ export function sendCategoryTo(
     return place === null || (place !== NOT_SPENDING && place.itemId === null);
   };
   return {
+    ...log,
     transactions: log.transactions.map((transaction) =>
       transaction.category === category && isWaiting(transaction)
         ? { ...transaction, target }
@@ -399,9 +407,15 @@ export function syncTransactions(
 
   let names = log.names;
   const replaced = new Set<string>();
+  const own = { ...log.tags?.own };
   const synced = rows.map((row): Transaction => {
     const known = byId.get(row.id) ?? twins.get(row);
     if (known) replaced.add(known.id);
+    // A typed purchase takes the source's id, and what was said about it comes along.
+    if (known && known.id !== row.id && own[known.id]) {
+      own[row.id] = own[known.id];
+      delete own[known.id];
+    }
     const category = row.category?.join(CATEGORY_SEPARATOR);
     const isMoved = known?.category !== undefined && known.category !== category;
     const kept = !isMoved && known && resolve(known.target) !== null ? known.target : undefined;
@@ -416,6 +430,7 @@ export function syncTransactions(
       amount: row.amount,
       ...(target ? { target } : {}),
       ...(category ? { category } : {}),
+      ...(known?.note ? { note: known.note } : {}),
     };
   });
 
@@ -423,7 +438,7 @@ export function syncTransactions(
     ({ id, date }) =>
       !replaced.has(id) && !(id.startsWith(transactionPrefix) && date >= since && date <= until),
   );
-  return { ...log, names, transactions: [...others, ...synced] };
+  return { ...log, names, ...(log.tags && { tags: { ...log.tags, own } }), transactions: [...others, ...synced] };
 }
 
 /** Sort one purchase, or everything from the same merchant and whatever comes later. */
@@ -446,6 +461,7 @@ export function sortTransaction(
         transaction.category === chosen.category && resolve(transaction.target) === null
       : scope === "merchant" && merchantKey(transaction.label) === key);
   return {
+    ...log,
     transactions: log.transactions.map((transaction) =>
       isIncluded(transaction) ? { ...transaction, target } : transaction,
     ),
@@ -470,7 +486,9 @@ export function mergeSpending(
     matches.set(keyOf(transaction), left - 1);
     return left <= 0 && !ids.has(transaction.id);
   });
+  const tags = mergeTags(restored.tags, current.tags);
   return {
+    ...(tags && { tags }),
     transactions: [...restored.transactions, ...extra],
     rules: { ...current.rules, ...restored.rules },
     names: { ...current.names, ...restored.names },

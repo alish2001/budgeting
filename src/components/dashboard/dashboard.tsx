@@ -9,6 +9,7 @@ import { FutureView } from "@/components/dashboard/future-view";
 import { LabView } from "@/components/dashboard/lab-view";
 import { LunchMoneyNotice } from "@/components/dashboard/lunch-money-notice";
 import { MobileNav } from "@/components/dashboard/mobile-nav";
+import { PlayYear } from "@/components/dashboard/play-year";
 import { PlanView } from "@/components/dashboard/plan-view";
 import { Toaster } from "@/components/dashboard/toaster";
 import { TransactionsView } from "@/components/dashboard/transactions-view";
@@ -18,7 +19,6 @@ import { Button } from "@/components/ui/button";
 import { readStoredPlanHasData, useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
 import { isSamplePlan } from "@/lib/sample-plan";
-import { readStoredLens } from "@/lib/lens-storage";
 import { signOut } from "@/lib/account";
 import { hasSeenTour, markTourSeen } from "@/lib/tour-storage";
 import type { LogoPlace } from "@/components/dashboard/ring-menu";
@@ -132,7 +132,7 @@ export function Dashboard() {
 
   /** Straight out, unless something would be lost. */
   const leave = useCallback(async () => {
-    if (readStoredLens() || (await signOut()) !== "done") setDialog("sign-out");
+    if ((await signOut()) !== "done") setDialog("sign-out");
   }, []);
 
   useEffect(() => {
@@ -233,7 +233,12 @@ export function Dashboard() {
               />
             )}
             {view === "flow" && <FlowView heroRef={heroRef} />}
-            {view === "future" && <FutureView heroRef={heroRef} />}
+            {view === "future" && (
+              <>
+                <FutureView heroRef={heroRef} />
+                <PlayYear />
+              </>
+            )}
             {view === "lab" && <LabView heroRef={heroRef} onShare={() => setDialog("share")} />}
           </motion.div>
         </AnimatePresence>

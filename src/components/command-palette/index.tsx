@@ -1,12 +1,12 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
+import { useRouter } from "next/navigation";
 import { Command } from "cmdk";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as VisuallyHidden from "@radix-ui/react-visually-hidden";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "next-themes";
-import { useRouter } from "next/navigation";
 import {
   Plus,
   Pencil,
@@ -33,6 +33,7 @@ import {
   Signpost,
   Landmark,
   Gem,
+  Play,
   Receipt,
   History,
   ZoomIn,
@@ -61,7 +62,7 @@ import { cn, formatCurrency, formatMoney } from "@/lib/utils";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { getIncomeColor, resolveCategoryColor } from "@/lib/design-language";
 
-import { DASHBOARD_VIEWS, openTransactions, setDashboardView } from "@/lib/url-state";
+import { DASHBOARD_VIEWS, getWrappedHref, openTransactions, setDashboardView, useDashboardView } from "@/lib/url-state";
 
 import type { PaletteMode } from "./types";
 
@@ -89,13 +90,14 @@ interface CommandPaletteProps {
 
 export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
   const { openPay, openDebt, openAsset, openBank } = useDetailDialogs();
+  const router = useRouter();
+  const view = useDashboardView();
   const [open, setOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [mode, setMode] = useState<PaletteMode>({ type: "default" });
   const [search, setSearch] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const { theme, setTheme } = useTheme();
-  const router = useRouter();
   const owner = useOwner();
   const { designLanguage, setDesignLanguage } = useDesignLanguage();
   const {
@@ -252,6 +254,10 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           closePalette();
           setDashboardView("explore");
           break;
+        case "wrapped":
+          closePalette();
+          router.push(getWrappedHref(view));
+          break;
         case "import-bank":
           closePalette();
           setTimeout(openBank, 170);
@@ -317,7 +323,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           break;
       }
     },
-    [theme, setTheme, closePalette, setDesignLanguage, onOpen, openPay, openDebt, openAsset, openBank, onStartTour, openSamplePlan, router],
+    [theme, setTheme, closePalette, setDesignLanguage, onOpen, openPay, openDebt, openAsset, openBank, onStartTour, openSamplePlan, router, view],
   );
 
   const handleClearConfirm = useCallback(() => {
@@ -679,9 +685,13 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                           <Receipt className="size-4 text-muted-foreground" />
                           <span className="flex-1">Transactions</span>
                         </Command.Item>
-                        <Command.Item value="Explore spending" keywords={["zoom", "bubbles", "ai", "claude", "breakdown", "tagged", "wrapped"]} onSelect={() => handleSelect("explore")} className={itemClass}>
+                        <Command.Item value="Explore spending" keywords={["zoom", "bubbles", "ai", "claude", "breakdown", "tagged"]} onSelect={() => handleSelect("explore")} className={itemClass}>
                           <ZoomIn className="size-4 text-muted-foreground" />
                           <span className="flex-1">Explore Spending</span>
+                        </Command.Item>
+                        <Command.Item value="Play your year" keywords={["wrapped", "recap", "story", "2026"]} onSelect={() => handleSelect("wrapped")} className={itemClass}>
+                          <Play className="size-4 text-muted-foreground" />
+                          <span className="flex-1">Play Your Year</span>
                         </Command.Item>
                         <Command.Item value="Import bank transactions" keywords={["csv", "statement", "purchases"]} onSelect={() => handleSelect("import-bank")} className={itemClass}>
                           <Download className="size-4 text-muted-foreground" />
