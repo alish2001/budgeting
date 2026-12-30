@@ -45,6 +45,9 @@ jobs:
       BETTER_AUTH_URL: http://localhost:3000
       # Only ever signs in made-up people on this machine
       BETTER_AUTH_SECRET: only-for-this-test-run-Zk3vQ9tLw2Xr7Bn5
+      # Only ever encrypts made-up keys, for a made-up Lunch Money
+      KEYS_SECRET: b25seS1mb3ItdGhpcy1jb21wdXRlci0zMi1ieXRlcyE=
+      LUNCH_MONEY_API: http://localhost:4010
       TEST_ACCOUNTS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,7 +58,9 @@ jobs:
       - run: bun run db migrate
       - run: bun run build
       - run: bunx playwright install --with-deps chromium
-      - run: bunx playwright test accounts
+      - run: |
+          bun src/backend/__tests__/fake-lunch-money.ts &
+          bunx playwright test accounts
 
   browser:
     name: Build and browser tests

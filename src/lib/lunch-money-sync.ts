@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { callApi } from "@/lib/api";
+import type { LunchMoneyFailure } from "@/lib/lunch-money";
 import type { LunchMoneyConnection } from "@/lib/lunch-money-connection";
 
 /** A key waiting to be saved, once what was imported with it is. */
@@ -44,6 +45,19 @@ export function useLunchMoneySync(): LunchMoneySync {
 /** Asks for a sync now, saving a new key first if there is one. */
 export function requestSync(keyToSave: KeyToSave | null = null) {
   setLunchMoneySync({ isWanted: true, isUnreachable: false, ...(keyToSave ? { keyToSave } : {}) });
+}
+
+/** Swaps the saved key for another. Gives back what went wrong, or null; then the old one is still there. */
+export async function replaceKey(key: string): Promise<LunchMoneyFailure | null> {
+  const response = await callApi("/api/lunch-money", { method: "PUT", body: { key } }).catch(() => null);
+  if (!response) return "unreachable";
+  // The server turns away what can't be a key before asking Lunch Money.
+  if (response.status === 400) return "key";
+  const answer = (await response.json().catch(() => null)) as LunchMoneyConnection | null;
+  if (response.status === 422) return answer?.problem ?? "failed";
+  if (!response.ok || !answer) return "failed";
+  setLunchMoneySync({ connection: answer });
+  return null;
 }
 
 export async function removeSavedKey(): Promise<boolean> {

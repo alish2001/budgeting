@@ -110,7 +110,7 @@ oversight/
 │   │   │   ├── transactions-view.tsx, bank-dialog.tsx  # Actual spending and its CSV import
 │   │   │   ├── lens-view.tsx, lens-bubbles.tsx, lens-flow.tsx, lens-categories.tsx  # Explore spending, loaded only when opened
 │   │   │   ├── lunch-money-dialog.tsx  # Key, live progress, then a review before anything changes
-│   │   │   ├── lunch-money-connection.tsx  # A saved key: last sync, “Sync now” and removing it
+│   │   │   ├── lunch-money-connection.tsx  # A saved key: last sync, “Sync now”, replacing and removing it
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
 │   │   │   ├── future-view.tsx, future-field.tsx, net-worth-breakdown.tsx  # The path through the years (canvas), then today’s net worth
 │   │   │   ├── logo-mark.tsx, ring-menu.tsx, ring-canvas.tsx  # The O in the top bar, and the full-screen menu it grows into
