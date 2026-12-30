@@ -18,7 +18,7 @@ const isList = (value: unknown): value is WithId[] =>
   Array.isArray(value) && value.every((entry) => isObject(entry) && typeof entry.id === "string");
 
 /** A missing key and an undefined one are the same thing, as they are in JSON. */
-function isEqual(a: unknown, b: unknown): boolean {
+export function isEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((entry, index) => isEqual(entry, b[index]));
   if (!isObject(a) || !isObject(b)) return false;

@@ -5,6 +5,7 @@ import { insertRows, type Db } from "@/backend/db";
 import type { AccountKind } from "@/backend/imports/batch";
 import { toAppId, toRecord, type RecordName } from "@/backend/imports/lunch-money";
 import { saveRecords } from "@/backend/imports/write";
+import { loadTags, saveTags } from "@/backend/tag-store";
 import { isCategoryIconId } from "@/lib/category-icons";
 import { getUsualRate, getWorths } from "@/lib/assets";
 import { guessRepayment } from "@/lib/debt";
@@ -440,23 +441,23 @@ async function saveSpending(db: Db, spaceId: string, ids: Ids, log: SpendingLog,
     is_spending: transaction.target !== NOT_SPENDING, ...place(transaction.target),
     // The app keeps which shops always go in one place; anything else was somebody's choice.
     sorted_by: !transaction.target ? null : log.rules[merchantKey(transaction.label)] === transaction.target ? "rule" : "person",
-    source_category: transaction.category ?? null,
+    source_category: transaction.category ?? null, note: transaction.note ?? null,
   }));
   await db.query(`
     with wanted as (
       select * from jsonb_to_recordset($1::jsonb) as r(
         id uuid, on_date date, units numeric, label text, is_spending boolean, plan_item_id uuid, category_id uuid,
-        sorted_by text, source_category text)
+        sorted_by text, source_category text, note text)
     ),
     removed as (
       delete from transactions t using assets a
       where a.id = t.asset_id and a.kind = 'currency' and t.kind not in ('trade', 'opening')
         and not $4 and not exists (select 1 from wanted w where w.id = t.id)
     )
-    insert into transactions (id, space_id, account_id, asset_id, on_date, units, label, kind, plan_item_id, category_id, sorted_by, source_category)
+    insert into transactions (id, space_id, account_id, asset_id, on_date, units, label, kind, plan_item_id, category_id, sorted_by, source_category, note)
     select w.id, $2, $3, (select a.id from assets a join spaces me on me.base_currency = a.symbol where a.kind = 'currency' and me.id = $2),
            w.on_date, w.units, w.label, case when w.is_spending then 'spending' else 'transfer' end, w.plan_item_id, w.category_id,
-           w.sorted_by, w.source_category
+           w.sorted_by, w.source_category, w.note
     from wanted w
     on conflict (id) do update set on_date = excluded.on_date, label = excluded.label,
       -- The app shows a foreign purchase in the space's currency. Sent back as it was, neither changes.
@@ -468,12 +469,13 @@ async function saveSpending(db: Db, spaceId: string, ids: Ids, log: SpendingLog,
       sorted_by = case when (transactions.plan_item_id, transactions.category_id) is distinct from (excluded.plan_item_id, excluded.category_id)
                        then excluded.sorted_by else transactions.sorted_by end,
       source_category = coalesce(excluded.source_category, transactions.source_category),
+      note = coalesce(excluded.note, transactions.note),
       -- "Not spending" covers pay, transfers and more; keep whichever it was.
       kind = case when excluded.kind = 'spending' then 'spending'
                   when transactions.kind = 'spending' then excluded.kind else transactions.kind end
       where (transactions.on_date, coalesce(transactions.base_units, transactions.units), transactions.label, transactions.plan_item_id, transactions.category_id, transactions.kind = 'spending',
-             coalesce(excluded.source_category, transactions.source_category))
-        is distinct from (excluded.on_date, excluded.units, excluded.label, excluded.plan_item_id, excluded.category_id, excluded.kind = 'spending', transactions.source_category)`,
+             coalesce(excluded.source_category, transactions.source_category), coalesce(excluded.note, transactions.note))
+        is distinct from (excluded.on_date, excluded.units, excluded.label, excluded.plan_item_id, excluded.category_id, excluded.kind = 'spending', transactions.source_category, transactions.note)`,
     [JSON.stringify(rows), spaceId, inbox, isFirst]);
   // An app saving for the first time hasn't seen what was imported here before it. Its
   // next save has to read that first, or it would count as removed.
@@ -491,6 +493,7 @@ async function saveSpending(db: Db, spaceId: string, ids: Ids, log: SpendingLog,
     })),
     `on conflict (space_id, key) do update set category_id = excluded.category_id,
        plan_item_id = excluded.plan_item_id, is_spending = excluded.is_spending`);
+  if (log.tags) await saveTags(db, spaceId, log.tags, ids.toRow);
 }
 
 // ---------------------------------------------------------------------------
@@ -597,8 +600,8 @@ async function loadSpending(
   categories: { id: string; name: string; parent_id: string | null }[],
   items: { id: string; label: string; category_id: string | null }[],
 ): Promise<SpendingLog> {
-  const transactions = await db.query<{ id: string; date: string; label: string; amount: number; kind: string; target: string | null; category: string | null }>(`
-    select t.id, t.on_date as date, t.label, -coalesce(t.base_units, t.units)::float8 as amount, t.kind, t.source_category as category, coalesce(t.plan_item_id, t.category_id) as target
+  const transactions = await db.query<{ id: string; date: string; label: string; amount: number; kind: string; target: string | null; category: string | null; note: string | null }>(`
+    select t.id, t.on_date as date, t.label, -coalesce(t.base_units, t.units)::float8 as amount, t.kind, t.source_category as category, t.note, coalesce(t.plan_item_id, t.category_id) as target
     from transactions t join assets a on a.id = t.asset_id
     where a.kind = 'currency' and t.kind not in ('trade', 'opening')
     order by t.on_date, t.created_at, t.id`);
@@ -613,17 +616,19 @@ async function loadSpending(
   };
   const itemsById = new Map(items.map((item) => [item.id, item]));
   const names: SpendingLog["names"] = {};
+  const tags = await loadTags(db);
   for (const target of new Set([...transactions, ...rules].map((row) => row.target))) {
     if (!target) continue;
     const item = itemsById.get(target);
     names[target] = item ? [...pathOf(item.category_id), item.label] : pathOf(target);
   }
   return {
-    transactions: transactions.map(({ id, date, label, amount, kind, target, category }): Transaction => {
+    transactions: transactions.map(({ id, date, label, amount, kind, target, category, note }): Transaction => {
       const sorted = kind === "spending" ? target : NOT_SPENDING;
-      return { id, date, label, amount: amount || 0, ...(sorted ? { target: sorted } : {}), ...(category ? { category } : {}) };
+      return { id, date, label, amount: amount || 0, ...(sorted ? { target: sorted } : {}), ...(category ? { category } : {}), ...(note ? { note } : {}) };
     }),
     rules: Object.fromEntries(rules.map(({ key, target, is_spending }) => [key, is_spending ? target! : NOT_SPENDING])),
     names,
+    ...(tags && { tags }),
   };
 }
