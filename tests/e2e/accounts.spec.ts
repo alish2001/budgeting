@@ -88,7 +88,7 @@ test("one person's plan never reaches the next person's account", async ({ page 
   await expect(page.getByText("Secret").first()).toBeVisible();
 });
 
-test("a session that ran out keeps the changes for the same person only", async ({ page, context }) => {
+test("an expired session protects the previous owner and restores the account on sign-in", async ({ page, context }) => {
   const [first, second] = [newEmail(), newEmail()];
   await signUp(page, second, "Second Person");
   await expect(account(page)).toBeVisible();
@@ -109,7 +109,8 @@ test("a session that ran out keeps the changes for the same person only", async 
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.waitForURL("/");
-  await expect(page.getByText("Late").first()).toBeVisible();
+  await expect(page.getByText("Pottery").first()).toBeVisible();
+  await expect(page.getByText("Late")).toHaveCount(0);
   await expect.poll(() => stored(page)).not.toContain("oversight-unsaved");
 });
 
@@ -167,7 +168,7 @@ test("settings change the name and the password", async ({ page }) => {
   await expect(account(page)).toHaveAccessibleName("Ash Example, account");
 });
 
-test("someone with a plan elsewhere keeps both", async ({ page, browser }) => {
+test("an existing account replaces the guest plan without merging or uploading it", async ({ page, browser }) => {
   const email = newEmail();
   await signUp(page, email);
   await addItem(page, "Pottery 85");
@@ -178,8 +179,16 @@ test("someone with a plan elsewhere keeps both", async ({ page, browser }) => {
   await laptop.goto("/");
   await addItem(laptop, "Kayak 40");
   await expect(laptop.getByText("Kayak").first()).toBeVisible();
+  await laptop.reload();
+  await expect(laptop.getByText("Kayak").first()).toBeVisible();
+  const uploads: string[] = [];
+  laptop.on("request", r => { if (r.url().includes("/api/state") && r.postData()) uploads.push(r.postData()!); });
   await signIn(laptop, email);
-  await expect(laptop.getByText("This browser’s plan is in Saved plans")).toBeVisible();
+  await expect(laptop.getByText("Pottery").first()).toBeVisible();
+  await expect(laptop.getByText("Kayak")).toHaveCount(0);
+  await expect.poll(() => stored(laptop)).not.toContain("oversight-current-plan-v3");
+  await laptop.reload();
+  expect(uploads).toEqual([]);
   await expect(laptop.getByText("Pottery").first()).toBeVisible();
   await other.close();
 });
@@ -255,4 +264,33 @@ test("Explore shows the account's purchases and tags on another device", async (
   await expect(page.getByRole("button", { name: "Describe with AI…" })).toBeVisible();
   await signOut(page);
   await expect.poll(() => stored(page)).toEqual(["oversight-tour-seen"]);
+});
+
+test("a legacy owner keeps the browser copy through a failed migration and can recover it from the database", async ({ page }) => {
+  await signUp(page, newEmail());
+  await addItem(page, "Pottery 85");
+  await expect.poll(() => stored(page)).not.toContain("oversight-unsaved");
+  await page.evaluate(() => {
+    localStorage.setItem("oversight-spending-v1", JSON.stringify({ transactions: [
+      { id: "old", date: "2024-04-01", label: "Legacy tea", amount: 25 }
+    ], rules: {}, names: {} }));
+    localStorage.setItem("oversight-synced", JSON.stringify({ revision: 1, seen: { car: 75 } }));
+  });
+  await page.route("**/api/state/recovery", route => route.fulfill({ status: 413 }));
+  await page.reload();
+  await expect(page.getByText("Too much data to save at once")).toBeVisible();
+  expect(await stored(page)).toContain("oversight-spending-v1");
+  await page.unroute("**/api/state/recovery");
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect.poll(() => stored(page)).not.toContain("oversight-spending-v1");
+  expect(await stored(page)).not.toContain("oversight-synced");
+  const data = await page.evaluate(async () => {
+    const { token } = await (await fetch("/api/auth/token")).json();
+    const headers = { authorization: "Bearer " + token };
+    const path = "/api/state/recovery";
+    const [copy] = await (await fetch(path, { headers })).json();
+    return (await (await fetch(path + "?snapshot=" + copy.snapshot + "&part=0", { headers })).json()).payload;
+  });
+  expect(data).toContain("Legacy tea");
+  await expect(page.getByText("Pottery").first()).toBeVisible();
 });

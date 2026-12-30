@@ -209,6 +209,20 @@ describe("where it’s kept", () => {
   const start = () => createHistory({ currentPlan: plan, savedBudgets: [], revision: 3, spending: EMPTY_SPENDING });
   const update = { type: "UPDATE_SPENDING", spending: log, label: "Imported", announce: true } as const;
 
+  test("paging in another month keeps an assistant run undoable without deleting the new month", () => {
+    let state = historyReducer(start(), { type: "BEGIN_RUN", id: "assistant", label: "Import" });
+    state = historyReducer(state, update);
+    const older = { ...log.transactions[0], id: "older", date: "2026-11-01" };
+    const spending = { ...log, transactions: [...log.transactions, older] };
+    state = historyReducer(state, { type: "HYDRATE", storeState: { ...state.store, spending }, extend: true });
+    expect(state.past.at(-1)?.runId).toBe("assistant");
+    state = historyReducer(state, { type: "END_RUN" });
+    state = historyReducer(state, { type: "UNDO" });
+    expect(state.store.spending?.transactions).toEqual([older]);
+    state = historyReducer(state, { type: "REDO" });
+    expect(state.store.spending?.transactions).toEqual(spending.transactions);
+  });
+
   test("never in a share link or saved plan", () => {
     const { store } = historyReducer(start(), update);
     expect(store.currentPlan).toBe(plan);

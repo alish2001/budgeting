@@ -12,3 +12,16 @@ The old deletion lookup alone ran for over 60 seconds before the benchmark was c
 The separate wire-format test in `src/lib/__tests__/spending-patch.test.ts` includes long UTF-8 notes. A 29,038,930-byte snapshot produced a 105-byte patch for one amount edit and 57 batches for an initial upload. The largest transaction patch was 512,020 bytes. Headers and other plan metadata are extra.
 
 For hosted validation use a preview account with synthetic data. Compare function CPU, duration, memory and traffic for an initial import, an unchanged sync, and one edit. Record response sizes and counts only. Avoid logging credentials and purchase data.
+
+## Account reads and edits
+
+A production Next.js build with an authenticated synthetic account and 50,000 purchases on the local PostgreSQL fixture returned these uncompressed JSON body sizes. These exclude headers and are independent of Vercel billing.
+
+| Request | Upload | Download |
+| --- | ---: | ---: |
+| Dashboard, 600 purchases in the selected month | 0 B | 112,654 B |
+| Same scope and revision, HTTP 304 | 0 B | 0 B |
+| Change one amount | 234 B | 14 B |
+| Check after saving, HTTP 304 | 0 B | 0 B |
+
+The dashboard keeps visited months in tab memory. A new revision invalidates previously loaded months. Explore, Wrapped, exports and assistant purchase tools can request all pages, 1,000 rows at a time. A tab reload starts fresh. The first upgrade of a previously signed-in browser also uploads a recovery copy in bounded chunks. Recovery copies are included only on backup download.

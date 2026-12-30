@@ -8,7 +8,7 @@ import { createDefaultPlan } from "@/lib/budget-plan";
  * it goes with one of these or is about the person rather than their money; a test checks.
  */
 const EMPTIED = [
-  "source_records", "imports", "transactions", "plans", "saved_plans", "merchants", "tags", "tag_angles",
+  "browser_recovery", "source_records", "imports", "transactions", "plans", "saved_plans", "merchants", "tags", "tag_angles",
   "accounts", "categories", "app_ids",
 ];
 

@@ -58,10 +58,18 @@ test("isn't there until someone switches it on, and then does things on the page
   await give(email);
   await page.goto("/");
   await eye(page).click();
+  const savedPlan = () => page.waitForResponse(response => response.url().endsWith("/api/state") &&
+    response.request().method() === "PUT" && response.ok());
+  const added = savedPlan();
   await say(page, "Add condo 520k and car 18k to my assets");
   await expect(page.getByText("Condo", { exact: true })).toBeVisible();
   await expect(page.getByText(/Your net worth has them now/)).toBeVisible();
+  await added;
+  const undone = savedPlan();
   await page.getByRole("button", { name: "Undo all of it" }).click();
+  await undone;
+  await page.reload();
+  await expect(eye(page)).toBeVisible();
   await expect(page.getByText("Condo", { exact: true })).toBeHidden();
 
   // Whoever manages it can give it to someone else

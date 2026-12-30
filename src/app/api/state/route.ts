@@ -4,8 +4,29 @@ import { today, withUser } from "@/backend/server";
 import { isRecord, normalizePlan, normalizeSavedBudget } from "@/lib/budget-normalize";
 import { normalizeSpending } from "@/lib/spending";
 
-/** The whole app state, put together from the tables; null when there is none yet. */
-export const GET = withUser(({ database, userId }) => database.asUser(userId, loadState));
+/** Unversioned requests are from older clients that replace the whole collection. */
+export const GET = withUser(({ database, userId, request }) => database.asUser(userId, async (db, spaceId) => {
+  const query = new URL(request.url).searchParams;
+  const scope = query.get("scope");
+  if (!scope) return loadState(db, spaceId);
+  const offset = Number(query.get("offset"));
+  if ((scope !== "all" && !/^20\d{2}-(0[1-9]|1[0-2])$/.test(scope)) || !Number.isSafeInteger(offset) || offset < 0) {
+    return Response.json({ error: "Invalid page" }, { status: 400 });
+  }
+  const [plan] = await db.query<{ revision: number }>("select revision from plans where is_current for share");
+  if (!plan) return null;
+  if (Number(query.get("after")) === plan.revision) return new Response(null, { status: 304 });
+  if (offset && Number(query.get("revision")) !== plan.revision) return new Response(null, { status: 409 });
+  const limit = 1000;
+  const state = await loadState(db, spaceId, true, { month: scope === "all" ? null : scope, offset, limit });
+  if (!state) return null;
+  const { transactions, names } = state.spending;
+  const next = transactions.length === limit ? offset + limit : null;
+  if (offset) return { transactions, names, next };
+  const [total] = await db.query<{ count: number }>(
+    "select count(*)::int as count from transactions t join assets a on a.id=t.asset_id where a.kind='currency' and t.kind not in ('trade','opening')");
+  return { ...state, next, total: total.count };
+}));
 
 /** Saves what changed. 409 when another device saved first. */
 export const PUT = withUser(async ({ request, database, userId }) => {
@@ -46,9 +67,10 @@ export const PUT = withUser(async ({ request, database, userId }) => {
       if (changes.currentPlan) await refreshEstimates(db, today());
       // The first save meets anything imported before it, and a loan or a car moves on by
       // itself: then the app needs to hear how things stand.
-      const isNews = (body.revision === 0 && !body.patch) || (changes.currentPlan && (await hasMovedOn(db, spaceId, changes.currentPlan)));
-      const currentPlan = isNews ? await loadState(db, spaceId, !body.patch) : undefined;
-      return body.patch ? { revision: saved, currentPlan: currentPlan?.currentPlan } : { revision: saved, state: currentPlan };
+      const compact = body.scoped === true || !!body.patch;
+      const isNews = (body.revision === 0 && !compact) || (changes.currentPlan && (await hasMovedOn(db, spaceId, changes.currentPlan)));
+      const currentPlan = isNews ? await loadState(db, spaceId, !compact) : undefined;
+      return compact ? { revision: saved, currentPlan: currentPlan?.currentPlan } : { revision: saved, state: currentPlan };
     });
   } catch (error) {
     if (error instanceof RevisionConflict) return Response.json({ error: error.message }, { status: 409 });

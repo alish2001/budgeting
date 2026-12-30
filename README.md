@@ -47,7 +47,9 @@ bun run start
 
 ### Permanent storage (optional)
 
-Without the settings below, everything stays in the browser as before.
+Signed-out plans stay in the browser. On sign-in, an existing account replaces the guest plan. An empty account takes the guest plan. Signed-in edits live in memory until the database acknowledges them, so wait for saving to finish before leaving.
+
+Apply migration 0011 before deploying the account client. For people upgrading while signed in, it stores the old financial keys in a private recovery copy before removing them from local storage. Download a backup to get these copies under `browserRecovery`. Each entry maps the original storage keys to their exact JSON strings. Start over also erases recovery copies.
 
 ```bash
 docker compose up --build        # Postgres, login and the app on http://localhost:3000/rewind

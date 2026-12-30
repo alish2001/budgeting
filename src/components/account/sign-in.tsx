@@ -9,7 +9,7 @@ import { SimulationField, type Bend } from "@/components/dashboard/simulation-fi
 import { askForReset, cancelSignIn, resetPassword, SHORTEST_PASSWORD, signIn, type Person } from "@/lib/account";
 import { readStoredPlanHasData } from "@/lib/budget-context";
 import { useDesignLanguage } from "@/lib/design-language-context";
-import { forgetDevice, hasUnsaved, readOwner, setOwner } from "@/lib/device";
+import { GUEST_KEY, forgetDevice, hasUnsaved, readOwner, setOwner } from "@/lib/device";
 import { getStartTint } from "@/lib/lab-colors";
 import { cn } from "@/lib/utils";
 
@@ -109,6 +109,7 @@ export function SignIn({ startAs, resetToken, onDone }: SignInProps) {
   const enter = (person: Person) => {
     // Never let one person's data into another's account
     if (owner && owner.id !== person.id) forgetDevice();
+    if (!owner || owner.id !== person.id) localStorage.setItem(GUEST_KEY, person.id);
     setOwner(person);
     onDone();
   };
@@ -241,6 +242,7 @@ export function SignIn({ startAs, resetToken, onDone }: SignInProps) {
             {mode === "back" && (
               <button type="button" onClick={() => go("forgot")} className={LINK_CLASS}>Forgot password?</button>
             )}
+            {!isNew && bringsPlan && <p>If your account has a plan, it replaces the one in this browser.</p>}
             {isNew && <p>{bringsPlan ? "The plan in this browser comes with you." : "Saves your plan and keeps it on every device."}</p>}
           </div>
         </form>

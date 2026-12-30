@@ -1,7 +1,4 @@
-/**
- * Whose data this browser holds. The app works from localStorage, so without this one
- * person's plan could be saved into the next person's account on a shared computer.
- */
+/** Account identity only. Signed-in financial data lives on the server. */
 export interface Person {
   id: string;
   name: string;
@@ -94,5 +91,11 @@ export function hasUnsaved(): boolean {
   return window.localStorage.getItem(UNSAVED_KEY) !== null;
 }
 
-/** Someone just signed in and their plan isn't here yet. */
-export const isAwaitingAccount = (): boolean => readOwner() !== null && window.localStorage.getItem(SYNCED_KEY) === null;
+export const GUEST_KEY = "oversight-entering";
+export const isAwaitingAccount = (): boolean => readOwner() !== null;
+
+// Only a fresh signed-out session can write a guest plan. An expired tab
+// already showing an account must never persist its in-memory balance.
+let guest = false;
+export function allowGuestStorage(value: boolean) { guest = value; }
+export const usesAccountStorage = () => !!readOwner() && !guest;
