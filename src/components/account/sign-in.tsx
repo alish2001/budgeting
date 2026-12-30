@@ -241,6 +241,7 @@ export function SignIn({ startAs, resetToken, onDone }: SignInProps) {
             {mode === "back" && (
               <button type="button" onClick={() => go("forgot")} className={LINK_CLASS}>Forgot password?</button>
             )}
+            {!isNew && bringsPlan && <p>If your account has a plan, it replaces the one in this browser.</p>}
             {isNew && <p>{bringsPlan ? "The plan in this browser comes with you." : "Saves your plan and keeps it on every device."}</p>}
           </div>
         </form>

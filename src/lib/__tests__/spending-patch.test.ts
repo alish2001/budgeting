@@ -19,3 +19,10 @@ test("50,000 purchases are bounded and editing one only sends one", () => {
   expect(patch).toEqual({ upserts: [after.transactions[0]], deletes: [] });
   expect(Buffer.byteLength(JSON.stringify(patch))).toBeLessThan(200);
 });
+
+test("send tags only once all purchases exist", () => {
+  const upserts = Array.from({ length: 1001 }, (_, i) => ({ id: String(i), amount: 1, date: "2026-01-01", label: "Tea" }));
+  const tags = { angles: [], shops: {}, own: { "1000": { shop: "Tea" } } };
+  const chunks = [...batches({ upserts, deletes: [], tags })];
+  expect(chunks.map(batch => batch.tags)).toEqual([undefined, tags]);
+});

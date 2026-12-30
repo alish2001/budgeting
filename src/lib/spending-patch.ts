@@ -31,7 +31,7 @@ export function spendingPatch(before: SpendingLog, after: SpendingLog) {
 export type SpendingPatch = ReturnType<typeof spendingPatch>;
 
 /** Split transaction changes by UTF-8 size and row count. Only send metadata once. */
-export function* batches({ upserts, deletes, ...metadata }: SpendingPatch): Generator<SpendingPatch> {
+export function* batches({ upserts, deletes, tags, ...metadata }: SpendingPatch): Generator<SpendingPatch> {
   const encoder = new TextEncoder();
   let batch: SpendingPatch = { upserts: [], deletes: [], ...metadata };
   let bytes = 0;
@@ -46,5 +46,7 @@ export function* batches({ upserts, deletes, ...metadata }: SpendingPatch): Gene
     else batch.upserts.push(row);
     bytes += size;
   }
+  // Tag links require their purchases to exist, including rows from the last batch.
+  if (tags) batch.tags = tags;
   yield batch;
 }

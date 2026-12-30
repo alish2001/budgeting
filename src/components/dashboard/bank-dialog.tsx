@@ -13,7 +13,9 @@ import {
 } from "@/components/ui/dialog";
 import { decodeBankFile, readBankCsv, type BankRow } from "@/lib/bank-csv";
 import { useBudget } from "@/lib/budget-context";
-import { addRows } from "@/lib/spending";
+import { readAccount } from "@/lib/account-read";
+import { useOwner } from "@/lib/account";
+import { addRows, type Transaction } from "@/lib/spending";
 import { openTransactions } from "@/lib/url-state";
 import { cn, formatMoney } from "@/lib/utils";
 
@@ -53,6 +55,8 @@ interface ReadFile {
 
 function BankForm({ onClose }: { onClose: () => void }) {
   const { state, spending, updateSpending } = useBudget();
+  const owner = useOwner();
+  const [matches, setMatches] = useState<Transaction[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<ReadFile[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +70,23 @@ function BankForm({ onClose }: { onClose: () => void }) {
         file.size <= MAX_BYTES ? readBankCsv(decodeBankFile(await file.arrayBuffer())) : null;
       if (result) read.push({ name: file.name, ...result });
       else failed.push(file.name);
+    }
+    if (owner && read.length) {
+      // Match only the months the files touch, with padding for posting delays.
+      const months = new Set<string>();
+      for (const { rows } of read) for (const { date } of rows) {
+        for (const days of [-3, 3]) months.add(new Date(Date.parse(date) + days * 86400000).toISOString().slice(0, 7));
+      }
+      const known: Transaction[] = [];
+      for (const month of months) {
+        const state = await readAccount(month).catch(() => null);
+        if (!state || state instanceof Response) {
+          setError("Couldn’t check these purchases for duplicates. Try again once connected.");
+          return;
+        }
+        known.push(...state.spending.transactions);
+      }
+      setMatches(known);
     }
     if (read.length > 0) setFiles(read);
     setError(
@@ -85,8 +106,13 @@ function BankForm({ onClose }: { onClose: () => void }) {
     );
 
   const result = useMemo(
-    () => addRows(spending, state, files.flatMap((file) => file.rows)),
-    [spending, state, files],
+    () => {
+      const all = new Map([...matches, ...spending.transactions].map(row => [row.id, row]));
+      const result = addRows({ ...spending, transactions: [...all.values()] }, state, files.flatMap(file => file.rows));
+      result.log.transactions = [...spending.transactions, ...result.added];
+      return result;
+    },
+    [spending, state, files, matches],
   );
   const { added, duplicates } = result;
 

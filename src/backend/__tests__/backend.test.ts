@@ -463,6 +463,22 @@ describe("the app's state", () => {
     expect(spending.rules).toEqual(initial.spending.rules);
   });
 
+  test("read a month in pages without changing the full account history", async () => {
+    const me = await person();
+    const initial = state();
+    initial.spending.transactions[0].date = "2026-10-31";
+    await database.asUser(me, (db, space) => saveState(db, space, initial, { revision: 0, today: TODAY }));
+    const page = (offset: number) => database.asUser(me, (db, space) =>
+      loadState(db, space, true, { month: "2026-11", offset, limit: 3 }));
+    const first = await page(0);
+    const second = await page(3);
+    expect(first!.spending.transactions).toHaveLength(3);
+    expect(second!.spending.transactions).toHaveLength(2);
+    expect([...first!.spending.transactions, ...second!.spending.transactions].map(row => row.id))
+      .toEqual(initial.spending.transactions.slice(1).map(row => row.id));
+    expect((await read(me)).spending.transactions).toHaveLength(6);
+  });
+
   const comparable = ({ currentPlan }: AppState) => {
     const { categories, budgetItems, incomeItems, settings, scenarios, name, id } = currentPlan;
     const byId = <Row extends { id: string }>(rows: Row[] = []) =>

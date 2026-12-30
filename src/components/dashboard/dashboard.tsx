@@ -20,6 +20,9 @@ import { readStoredPlanHasData, useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
 import { isSamplePlan } from "@/lib/sample-plan";
 import { signOut, useOwner } from "@/lib/account";
+import { readAccount } from "@/lib/account-read";
+import { readOwner } from "@/lib/device";
+import { finishSaving } from "@/lib/sync-status";
 import { hasSeenTour, markTourSeen } from "@/lib/tour-storage";
 import type { LogoPlace } from "@/components/dashboard/ring-menu";
 import { loadLater } from "@/lib/load-later";
@@ -126,8 +129,18 @@ export function Dashboard() {
     entry.scrollIntoView({ block: "center" });
   }, []);
 
-  const downloadBackup = useCallback(() => {
-    const url = URL.createObjectURL(new Blob([createBackup()], { type: "application/json" }));
+  const downloadBackup = useCallback(async () => {
+    let backup = createBackup();
+    if (HAS_BACKEND && readOwner()) {
+      // Never export only the month that happens to be open.
+      const full = await finishSaving() && await readAccount("all").catch(() => null);
+      if (!full || full instanceof Response) {
+        window.alert("Couldn’t download the full backup. Check your connection and try again.");
+        return;
+      }
+      backup = JSON.stringify({ ...JSON.parse(createBackup()), spending: full.spending }, null, 2);
+    }
+    const url = URL.createObjectURL(new Blob([backup], { type: "application/json" }));
     const link = document.createElement("a");
     link.href = url;
     link.download = `oversight-backup-${new Date().toISOString().slice(0, 10)}.json`;

@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 import { SHEET_CLASS } from "@/components/dashboard/form-fields";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useAccountCount } from "@/lib/account-read";
 import { useOwner } from "@/lib/account";
 import { useBudget } from "@/lib/budget-context";
 import { getDebts } from "@/lib/debt";
@@ -42,13 +43,14 @@ function Question({ onCancel, onDownloadBackup }: { onCancel: () => void; onDown
   const [isBusy, setIsBusy] = useState(false);
   const [problem, setProblem] = useState("");
 
+  const purchases = Math.max(useAccountCount(), spending.transactions.length);
   const items = state.incomeItems.length + state.budgetItems.length;
   const accounts = (state.settings.assets?.length ?? 0) + getDebts(state).length;
   const scenarios = state.scenarios?.length ?? 0;
   const going = [
     `Your plan, with ${count(items, "item")} and ${count(state.categories.length, "category", "categories")}`,
     accounts > 0 && `${count(accounts, "asset or debt", "assets and debts")}, with their history`,
-    spending.transactions.length > 0 && `${count(spending.transactions.length, "transaction")}, with how they’re sorted and tagged`,
+    purchases > 0 && `${count(purchases, "transaction")}, with how they’re sorted and tagged`,
     scenarios > 0 && count(scenarios, "Lab simulation"),
     savedBudgets.length > 0 && count(savedBudgets.length, "saved plan"),
   ].filter((line) => line !== false);

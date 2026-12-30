@@ -1,37 +1,36 @@
 "use client";
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CloudOff } from "lucide-react";
 import type { AppChanges, StoredState } from "@/backend/plan-store";
 import { fetchPerson, useOwner } from "@/lib/account";
 import { callApi } from "@/lib/api";
-import { useBudget } from "@/lib/budget-context";
+import { useDashboardView, useTransactionsMonth } from "@/lib/url-state";
+import { readAccount, setAccountCount, setHistoryLoader } from "@/lib/account-read";
+import { clearLegacyBudget, useBudget } from "@/lib/budget-context";
 import { getWorths } from "@/lib/assets";
-import { isRecord, normalizePlan } from "@/lib/budget-normalize";
-import { hasPlanData, serializePlan } from "@/lib/budget-plan";
+import { normalizePlan } from "@/lib/budget-normalize";
 import {
+  allowGuestStorage,
   forgetDevice,
   hasUnsaved,
   isDeviceForgotten,
   readOwner,
   setOwner,
   setUnsaved,
-  SYNCED_KEY,
   watchOwner,
 } from "@/lib/device";
 import { getLunchMoneySync, setLunchMoneySync, useLunchMoneySync } from "@/lib/lunch-money-sync";
 import type { LunchMoneyConnection } from "@/lib/lunch-money-connection";
 import { rebase, type Rebased } from "@/lib/rebase";
-import { isUntouchedSample } from "@/lib/sample-plan";
 import { batches, spendingPatch } from "@/lib/spending-patch";
-import { EMPTY_SPENDING, mergeSpending, type SpendingLog } from "@/lib/spending";
+import { EMPTY_SPENDING } from "@/lib/spending";
 import { NO_TAGS } from "@/lib/spending-tags";
 import { setSaver, setSyncStatus as setStatus, useSyncStatus } from "@/lib/sync-status";
 import { retryDelay } from "@/lib/save-retry";
 import { markTourSeen } from "@/lib/tour-storage";
 import { cn } from "@/lib/utils";
-import type { Asset, BudgetPlan } from "@/types/budget";
+import type { BudgetPlan } from "@/types/budget";
 
 const SAVE_AFTER_MS = 900;
 
@@ -40,52 +39,22 @@ const SAVE_WAIT_MS = 200;
 const NOTE_CLASS =
   "fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] left-4 z-40 inline-flex h-9 items-center gap-2 rounded-full border border-border bg-popover px-3 text-xs text-muted-foreground md:bottom-4";
 
-
-interface Synced {
-  revision: number;
-  seen: Record<string, number>;
-}
-
-function readSynced(): Synced | null {
-  try {
-    const value: unknown = JSON.parse(window.localStorage.getItem(SYNCED_KEY) ?? "null");
-    return isRecord(value) && typeof value.revision === "number" && isRecord(value.seen) ? (value as unknown as Synced) : null;
-  } catch {
-    return null;
-  }
-}
-
 const seenIn = (plan: BudgetPlan) => Object.fromEntries(getWorths(plan).map(({ id, value }) => [id, value]));
 const isSame = (a: Partial<Rebased>, b: Rebased) =>
   a.plan === b.plan && a.savedBudgets === b.savedBudgets && a.spending === b.spending;
-const describe = (plan: BudgetPlan) => JSON.stringify(serializePlan(plan, { includePrivate: true }));
-
-/** What someone owns is theirs, not the plan's, so a saved copy of the plan doesn't hold it. */
-export function bringAssets(account: BudgetPlan, device: BudgetPlan): BudgetPlan {
-  const listed = account.settings.assets ?? [];
-  const isListed = (asset: Asset) =>
-    listed.some(({ id, label }) => id === asset.id || label.trim().toLowerCase() === asset.label.trim().toLowerCase());
-  const added = (device.settings.assets ?? []).filter((asset) => !isListed(asset));
-  const currentNetWorth = account.settings.currentNetWorth ?? device.settings.currentNetWorth;
-  if (added.length === 0 && currentNetWorth === account.settings.currentNetWorth) return account;
-  return { ...account, settings: { ...account.settings, currentNetWorth, assets: [...listed, ...added] } };
-}
-/** Once this device has synced, an imported purchase that only it still has was deleted elsewhere. */
-export const dropImported = (log: SpendingLog): SpendingLog => ({ ...log, transactions: log.transactions.filter(({ id }) => !id.includes(":")) });
-
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/**
- * Keeps the plan in the database while the app keeps working from this device, so
- * it stays instant and carries on offline. What changed here goes on top of what changed
- * elsewhere. When both changed the same thing, the database's version opens and this
- * device's is kept as a saved plan: nothing is thrown away.
- */
 export function BackendSync() {
-  const { state: plan, savedBudgets, spending, isHydrated, openStored, saveCurrentBudget } = useBudget();
+  const { state: plan, savedBudgets, spending, isHydrated, openStored } = useBudget();
   const status = useSyncStatus();
   const owner = useOwner();
   const lunchMoney = useLunchMoneySync();
+  const view = useDashboardView();
+  const month = useTransactionsMonth();
+  const scope = view === "explore" || (typeof location !== "undefined" && location.pathname === "/wrapped") ? "all" : month;
+  const wanted = useRef(scope);
+  const loaded = useRef(new Set<string>());
+  useEffect(() => { wanted.current = scope; }, [scope]);
   const latest = useRef<Rebased>({ plan, savedBudgets, spending });
   /** What the database has, as far as this device knows. Empty means all of it needs sending. */
   const agreed = useRef<Partial<Rebased> | null>(null);
@@ -102,7 +71,6 @@ export function BackendSync() {
     setStatus("offline");
   }, []);
 
-
   useEffect(() => watchOwner(), []);
 
   useEffect(() => {
@@ -110,7 +78,7 @@ export function BackendSync() {
     if (!isHydrated) return;
     if (!hasOpened.current) {
       hasOpened.current = true;
-      if (readSynced() && !hasUnsaved()) opened.current = latest.current;
+      opened.current = latest.current;
       return;
     }
     const from = agreed.current ?? opened.current;
@@ -122,71 +90,91 @@ export function BackendSync() {
     setFailure(null);
     revision.current = next;
     agreed.current = state;
-    window.localStorage.setItem(SYNCED_KEY, JSON.stringify({ revision: next, seen: seenIn(state.plan) } satisfies Synced));
   }, []);
 
   const pull = useCallback(async () => {
     if (isDeviceForgotten()) return;
     const person = await fetchPerson().catch(() => undefined);
     if (person === undefined) return fail();
-    if (person === null) return setStatus("signed-out");
+    if (isDeviceForgotten()) return;
     const owner = readOwner();
+    if (person === null) {
+      if (!agreed.current) {
+        allowGuestStorage(true);
+      }
+      return setStatus("signed-out");
+    }
     if (owner && owner.id !== person.id) {
       // Signed in as someone else without passing the sign-in page: start clean rather than mix the two
       forgetDevice();
       return window.location.reload();
     }
+    allowGuestStorage(false);
     setOwner(person);
-    const response = await callApi("/api/state").catch(() => null);
-    if (!response) return fail();
-    if (response.status === 401) return setStatus("signed-out");
-    if (!response.ok) return fail(response);
-    const stored = (await response.json()) as StoredState | null;
-    const synced = readSynced();
-    if (stored?.freshFrom && synced && synced.revision < stored.freshFrom) {
+    const requested = wanted.current;
+    const changing = !loaded.current.has(requested) && !loaded.current.has("all");
+    const result = await readAccount(requested, changing ? undefined : revision.current).catch(() => new Response(null, { status: 503 }));
+    if (isDeviceForgotten()) return;
+    if (result instanceof Response) {
+      if (result.status === 304) return setStatus("saving");
+      if (result.status === 401) return setStatus("signed-out");
+      return fail(result);
+    }
+
+    const stored = result;
+    setAccountCount(stored?.total ?? 0);
+    if (stored?.freshFrom && agreed.current && revision.current < stored.freshFrom) {
       // They started over on another device, so what's here is what they wiped
       forgetDevice();
       return window.location.reload();
     }
-    const storedPlan = stored && normalizePlan(stored.currentPlan);
-    if (!stored || !storedPlan) {
-      // A new account starts with whatever is on this device.
+    if (!stored) {
+      if (agreed.current?.plan) return fail();
       agreed.current = {};
       revision.current = 0;
+      loaded.current.add("all");
       setUnsaved(true);
       return setStatus("saving");
     }
+    const storedPlan = normalizePlan(stored.currentPlan);
+    if (!storedPlan) return fail();
     markTourSeen();
     const here = latest.current;
-    if (agreed.current?.plan && stored.revision === revision.current) return setStatus("saving");
-    const theirs: Rebased = { plan: storedPlan, savedBudgets: stored.savedBudgets, spending: stored.spending };
-    const base = agreed.current?.plan ? (agreed.current as Rebased) : opened.current;
-    if (!base && synced?.revision === stored.revision) {
-      // Same version as last time, plus anything changed here while offline.
-      agreed.current = theirs;
-      revision.current = stored.revision;
+    const base = agreed.current?.plan ? agreed.current as Rebased : null;
+    if (base && stored.revision === revision.current) {
+      if (changing) {
+        const known = new Set(base.spending.transactions.map(row => row.id));
+        const rows = stored.spending.transactions.filter(row => !known.has(row.id));
+        const extend = (state: Rebased) => ({ ...state, spending: { ...state.spending,
+          transactions: [...state.spending.transactions, ...rows], names: { ...stored.spending.names, ...state.spending.names } } });
+        const next = extend(base);
+        const visible = isSame(base, here) ? next : extend(here);
+        loaded.current.add(requested);
+        agree(stored.revision, next);
+        openStored({ currentPlan: visible.plan, savedBudgets: visible.savedBudgets, spending: visible.spending }, undefined, true);
+      }
       return setStatus("saving");
     }
-    const open = (next: Rebased, message?: string) => {
-      agree(stored.revision, theirs);
-      if (next === theirs) setUnsaved(false);
-      openStored({ currentPlan: next.plan, savedBudgets: next.savedBudgets, spending: next.spending }, message);
-      setStatus("saving");
+    const theirs: Rebased = { plan: storedPlan, savedBudgets: stored.savedBudgets, spending: stored.spending };
+    const next = base && !isSame(base, here) ? rebase(base, here, theirs) : theirs;
+    if (!next) return fail(new Response(null, { status: 409 }));
+    loaded.current = new Set([requested]);
+    agree(stored.revision, theirs);
+    if (next === theirs) { setUnsaved(false); clearLegacyBudget(); }
+    openStored({ currentPlan: next.plan, savedBudgets: next.savedBudgets, spending: next.spending });
+    setStatus("saving");
+  }, [agree, fail, openStored]);
+
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (!isDeviceForgotten() && agreed.current && !isSame(agreed.current, latest.current)) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
     };
-    if (base && isSame(base, here)) return open(theirs);
-    const rebased = base && rebase(base, here, theirs);
-    if (rebased) return open(rebased);
-    const isWorthKeeping =
-      hasPlanData(here.plan) && !isUntouchedSample(here.plan) && describe(here.plan) !== describe(storedPlan);
-    const kept = isWorthKeeping ? [saveCurrentBudget(`${here.plan.name ?? "Plan"} (from this device)`)] : [];
-    const known = new Set(stored.savedBudgets.map(({ id }) => id));
-    open({
-      // Only on signing in: later on, an asset missing from the account was removed on another device
-      plan: synced ? storedPlan : bringAssets(storedPlan, here.plan),
-      savedBudgets: [...kept, ...stored.savedBudgets, ...here.savedBudgets.filter(({ id }) => !known.has(id))],
-      spending: mergeSpending(stored.spending, synced ? dropImported(here.spending) : here.spending),
-    }, isWorthKeeping ? "This browser’s plan is in Saved plans" : undefined);
-  }, [agree, fail, openStored, saveCurrentBudget]);
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
 
   useEffect(() => {
     if (!isHydrated) return;
@@ -213,13 +201,14 @@ export function BackendSync() {
     // While offline, the note stays until a save has worked
     if (!isRetry) setStatus("saving");
     try {
-      const seen = agreed.current.plan ? seenIn(agreed.current.plan) : readSynced()?.seen;
+      const creating = !agreed.current.plan;
+      const seen = agreed.current.plan ? seenIn(agreed.current.plan) : undefined;
       const { spending, ...plans } = changes;
       const delta = spending && spendingPatch(agreed.current.spending ?? EMPTY_SPENDING, spending);
       let first = true;
       let joined: BudgetPlan | null = null;
       for (const patch of delta ? batches(delta) : [undefined]) {
-        const body = { ...(first ? plans : {}), revision: revision.current, patch, seen: first && changes.currentPlan ? seen : undefined };
+        const body = { ...(first ? plans : {}), scoped: true, revision: revision.current, patch, seen: first && changes.currentPlan ? seen : undefined };
         const response = await callApi("/api/state", { method: "PUT", body });
         if (response.status === 409) return await pull();
         if (response.status === 401) return setStatus("signed-out");
@@ -231,8 +220,11 @@ export function BackendSync() {
       }
       const isLatest = latest.current === now;
       const next = joined && isLatest ? { ...now, plan: joined } : now;
+      if (delta) setAccountCount((storedCount) => storedCount + now.spending.transactions.length -
+        (agreed.current?.spending?.transactions.length ?? 0));
       agree(revision.current, next);
       if (next !== now) openStored({ currentPlan: next.plan, savedBudgets: next.savedBudgets, spending: next.spending });
+      if (creating) clearLegacyBudget();
       if (isLatest) setUnsaved(false);
       setStatus(isLatest ? "saved" : "saving");
     } catch {
@@ -283,6 +275,29 @@ export function BackendSync() {
       isBusy.current = false;
     }
   }, [pull]);
+
+  useEffect(() => {
+    if (status !== "saved" || !scope || (loaded.current.has(scope) || loaded.current.has("all")) || lunchMoney.isSyncing) return;
+    if (!agreed.current || !isSame(agreed.current, latest.current)) return;
+    void catchUp();
+  }, [status, scope, catchUp, lunchMoney.isSyncing]);
+
+  useEffect(() => {
+    setHistoryLoader(async () => {
+      if (loaded.current.has("all")) return true;
+      const previous = wanted.current;
+      wanted.current = "all";
+      try {
+        await catchUp();
+      } finally {
+        if (wanted.current === "all") wanted.current = previous;
+      }
+      // Wait for React to publish the new context to the assistant.
+      await pause(0);
+      return loaded.current.has("all");
+    });
+    return () => setHistoryLoader(null);
+  }, [catchUp]);
 
   const syncLunchMoney = useCallback(async () => {
     const { keyToSave, full } = getLunchMoneySync();
@@ -336,7 +351,7 @@ export function BackendSync() {
   const isSignedIn = status === "saved" || status === "saving";
   useEffect(() => {
     if (!isSignedIn) return;
-    const look = async () => {
+    const look = async (event?: Event) => {
       if (document.visibilityState !== "visible" || getLunchMoneySync().isSyncing) return;
       const response = await callApi("/api/lunch-money").catch(() => null);
       if (!response?.ok) return;
@@ -345,7 +360,7 @@ export function BackendSync() {
       if (before.isSyncing) return;
       setLunchMoneySync({ connection });
       // Another device synced since.
-      if (before.connection && before.connection.lastSyncedAt !== connection.lastSyncedAt) await catchUp();
+      if (before.connection && (before.connection.lastSyncedAt !== connection.lastSyncedAt || event) && !hasUnsaved()) await catchUp();
     };
     void look();
     document.addEventListener("visibilitychange", look);
@@ -354,9 +369,9 @@ export function BackendSync() {
 
   const retry = useCallback(async () => {
     if (isBusy.current || isDeviceForgotten()) return;
-    if (agreed.current) await push(true);
-    else await pull();
-  }, [push, pull]);
+    if (agreed.current && !isSame(agreed.current, latest.current)) await push(true);
+    else await catchUp();
+  }, [push, catchUp]);
 
   useEffect(() => {
     if (status !== "offline" || !failure || failure.at === null) return;

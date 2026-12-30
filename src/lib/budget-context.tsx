@@ -60,7 +60,8 @@ import {
   normalizePlan,
   normalizeSavedBudget,
 } from "@/lib/budget-normalize";
-import { isDeviceForgotten } from "@/lib/device";
+import { HAS_BACKEND } from "@/lib/has-backend";
+import { SYNCED_KEY, usesAccountStorage, isDeviceForgotten } from "@/lib/device";
 import { isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
 import { syncPay, withSavingsCategory } from "@/lib/pay";
 import {
@@ -129,7 +130,7 @@ export interface BudgetStoreState {
 export type CategoryLook = Partial<Pick<BudgetCategory, "icon" | "colorToken">>;
 
 type BudgetAction =
-  | { type: "HYDRATE"; storeState: BudgetStoreState; message?: string }
+  | { type: "HYDRATE"; storeState: BudgetStoreState; message?: string; extend?: boolean }
   | { type: "ADD_INCOME_ITEM"; item: IncomeItem }
   | { type: "UPDATE_INCOME_ITEM"; id: string; label: string; amount: number; coalesceKey?: string }
   | { type: "REMOVE_INCOME_ITEM"; id: string }
@@ -388,6 +389,16 @@ function parsePersistedMeta(raw: string | null): PersistedMetaV3 | null {
     return null;
   }
 }
+
+const financialKeys = [CURRENT_PLAN_STORAGE_KEY, SAVED_PLANS_STORAGE_KEY, SPENDING_STORAGE_KEY,
+  LEGACY_CURRENT_BUDGET_KEY, LEGACY_SAVED_BUDGETS_KEY, APP_STATE_META_STORAGE_KEY, SYNCED_KEY, "oversight-lens-v1"];
+
+export function clearLegacyBudget() {
+  if (isDeviceForgotten()) return;
+  for (const key of financialKeys) localStorage.removeItem(key);
+}
+
+const inAccount = () => HAS_BACKEND && usesAccountStorage();
 
 function loadStoreFromStorage(): BudgetStoreState {
   // 1. Prefer v3 data.
@@ -1085,6 +1096,26 @@ export function historyReducer(state: HistoryState, action: HistoryAction): Hist
   }
   if (action.type === "END_RUN") return { ...state, run: null, coalesceKey: null };
 
+  // Loading another month at the same revision isn't a user edit. Give every
+  // undo/redo snapshot the additional rows so undo never deletes an unseen month.
+  if (action.type === "HYDRATE" && action.extend && action.storeState.spending) {
+    const incoming = action.storeState.spending;
+    const before = state.store.spending ?? EMPTY_SPENDING;
+    const known = new Set(before.transactions.map(row => row.id));
+    const added = incoming.transactions.filter(row => !known.has(row.id));
+    const extended = new Map<SpendingLog, SpendingLog>([[before, incoming]]);
+    const expand = (entry: HistoryEntry) => {
+      const old = entry.spending ?? EMPTY_SPENDING;
+      if (!extended.has(old)) {
+        const ids = new Set(old.transactions.map(row => row.id));
+        extended.set(old, { ...old, transactions: [...old.transactions, ...added.filter(row => !ids.has(row.id))],
+          names: { ...incoming.names, ...old.names } });
+      }
+      return { ...entry, spending: extended.get(old) };
+    };
+    return { ...state, store: action.storeState, past: state.past.map(expand), future: state.future.map(expand) };
+  }
+
   const next = reduceOne(state, action);
   const { run } = state;
   if (!run || next === state) return next;
@@ -1311,6 +1342,7 @@ export interface BudgetContextType {
     stored: Pick<BudgetStoreState, "currentPlan" | "savedBudgets" | "spending">,
     /** Something to say about it. */
     message?: string,
+    extend?: boolean,
   ) => void;
   clearAllData: () => void;
   importBudget: (data: AnySerializedBudget) => void;
@@ -1360,7 +1392,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   }, [storeState]);
 
   const flushPersistedState = useCallback(() => {
-    if (!hasLoadedFromStorage.current || typeof window === "undefined" || isDeviceForgotten()) {
+    if (!hasLoadedFromStorage.current || typeof window === "undefined" || isDeviceForgotten() || inAccount()) {
       return;
     }
 
@@ -1437,7 +1469,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
 
   // Debounced persistence for app state mutations
   useEffect(() => {
-    if (!isHydrated || !hasLoadedFromStorage.current) {
+    if (!isHydrated || !hasLoadedFromStorage.current || inAccount()) {
       return;
     }
 
@@ -1522,7 +1554,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     }
 
     const handleStorageChange = (event: StorageEvent) => {
-      if (event.key !== APP_STATE_META_STORAGE_KEY || event.newValue === null) {
+      if (inAccount() || event.key !== APP_STATE_META_STORAGE_KEY || event.newValue === null) {
         return;
       }
 
@@ -1844,9 +1876,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const openStored = useCallback<BudgetContextType["openStored"]>((stored, message) => {
+  const openStored = useCallback<BudgetContextType["openStored"]>((stored, message, extend) => {
     const { revision } = latestStoreStateRef.current;
-    dispatch({ type: "HYDRATE", storeState: { ...stored, revision: revision + 1 }, message });
+    dispatch({ type: "HYDRATE", storeState: { ...stored, revision: revision + 1 }, message, extend });
   }, []);
 
   const updateSpending = useCallback(

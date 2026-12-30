@@ -119,3 +119,31 @@ test("a rejected one-time import never announces success", async ({ page }) => {
   await expect(page.getByText(/Couldn’t confirm the transaction import/)).toBeVisible({ timeout: 15000 });
   await expect(page.getByText(/^Imported .*transactions/)).toHaveCount(0);
 });
+
+test("purchase history bypasses state saves and reloads one month at a time", async ({ page }) => {
+  const writes: number[] = [];
+  const reads: string[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname !== "/api/state") return;
+    if (request.method() === "PUT") {
+      const body = request.postDataJSON();
+      writes.push(body.patch?.upserts?.length ?? body.spending?.transactions?.length ?? 0);
+    } else reads.push(url.searchParams.get("scope") ?? "");
+  });
+  await openSettings(page);
+  await page.getByRole("button", { name: "Add API key…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("API key").fill("made-up-key");
+  await dialog.getByRole("button", { name: "Connect" }).click();
+  await dialog.getByRole("button", { name: "Next: your plan" }).click();
+  const completed = page.waitForResponse(r => r.url().endsWith("/api/lunch-money/sync"));
+  await dialog.getByRole("button", { name: "Import", exact: true }).click();
+  expect((await (await completed).json()).counts.added).toBe(360);
+  await expect.poll(() => reads.length).toBeGreaterThan(1);
+  expect(writes.length).toBeGreaterThan(0);
+  expect(writes.every(count => count === 0)).toBe(true);
+  expect(reads.every(scope => /^\d{4}-\d\d$/.test(scope))).toBe(true);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key =>
+    /^oversight-(spending|current-plan|saved-plans|synced|app-meta)/.test(key)))).toEqual([]);
+});

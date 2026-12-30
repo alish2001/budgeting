@@ -47,7 +47,7 @@ bun run start
 
 ### Permanent storage (optional)
 
-Without the settings below, everything stays in the browser as before.
+Signed-out plans stay in the browser. On sign-in, an existing account replaces the guest plan. An empty account takes the guest plan. Signed-in edits live in memory until the database acknowledges them, so wait for saving to finish before leaving.
 
 ```bash
 docker compose up --build        # Postgres, login and the app on http://localhost:3000/rewind

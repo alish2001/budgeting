@@ -7,6 +7,7 @@ import { readSettings } from "@/lib/assistant/settings";
 import { flyHome, pointAt, setBoard } from "@/lib/assistant/stage";
 import type { AssistantMessage, ToolName } from "@/lib/assistant/tools";
 import { forgetToken, getToken } from "@/lib/api";
+import { ensureHistory, useAccountCount } from "@/lib/account-read";
 import { useBudget } from "@/lib/budget-context";
 import { useDashboardView } from "@/lib/url-state";
 
@@ -56,6 +57,7 @@ export type Asked = Question & { answer: (isAllowed: boolean) => void };
 /** The conversation, and the driver that carries out what comes back. */
 export function useAssistant() {
   const budget = useBudget();
+  const total = useAccountCount();
   const view = useDashboardView();
   const latest = useRef({ budget, view });
   useLayoutEffect(() => {
@@ -115,7 +117,11 @@ export function useAssistant() {
       setWorking((count) => count + 1);
       if (toolName !== "query_purchases" && toolName !== "calculate" || JSON.stringify(input).includes('"present"')) setIsFolded(true);
       queue.current = queue.current.then(async () => {
-        const output = await getDriver().run(toolName as ToolName, input);
+        const needsHistory = toolName === "query_purchases" || toolName === "organize_purchases" ||
+          (toolName === "show" && (input as { page?: string })?.page === "explore");
+        const output = needsHistory && !await ensureHistory().catch(() => false)
+          ? { did: "Couldn’t load purchase history", problem: "Please try again." }
+          : await getDriver().run(toolName as ToolName, input);
         setWorking((count) => count - 1);
         void chat.addToolOutput({ tool: toolName, toolCallId, output });
       });
@@ -149,7 +155,12 @@ export function useAssistant() {
     const { model, effort } = readSettings();
     const run = crypto.randomUUID();
     beginRun(run, said.length > 40 ? `${said.slice(0, 39).trimEnd()}…` : said);
-    void sendMessage({ text: said, metadata: { screen: getDriver().describeScreen() + (aloud ? describeTalk(aloud.spoken) : ""), run, model, effort } });
+    const screen = getDriver().describeScreen();
+    const context = total > budget.spending.transactions.length
+      ? screen.replace(/Purchases: [^\n]*(\nShops: [^\n]*)?$/, () =>
+        `Purchases: ${total} in the account. Use query_purchases for the complete history.`)
+      : screen;
+    void sendMessage({ text: said, metadata: { screen: context + (aloud ? describeTalk(aloud.spoken) : ""), run, model, effort } });
   };
 
   const halt = () => {
