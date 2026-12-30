@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ChevronRight, ClipboardPaste, Copy, CopyCheck, FileUp, Minus, Plus, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, ClipboardPaste, Copy, CopyCheck, FileUp, Landmark, Minus, Plus, X } from "lucide-react";
+import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { FIELD_CLASS } from "@/components/dashboard/form-fields";
 import { LensBubbles } from "@/components/dashboard/lens-bubbles";
 import { GuessMark, LensCategories, LensRow } from "@/components/dashboard/lens-categories";
@@ -25,44 +26,54 @@ import {
 } from "@/lib/lens";
 import { LENS_PROMPT } from "@/lib/lens-prompt";
 import { createSampleLens } from "@/lib/lens-sample";
-import { storeLens, useStoredLens } from "@/lib/lens-storage";
+import { hasTags } from "@/lib/spending-tags";
+import { describeWithFile } from "@/lib/tagged-file";
+import { useBudget } from "@/lib/budget-context";
+import { usePurchases } from "@/lib/purchases";
 import { useElementWidth } from "@/lib/use-element-width";
 import { cn, formatMoney } from "@/lib/utils";
 
-/** Two months from Lunch Money is about 50 KB. */
+/** A year is about 300 KB. */
 const MAX_BYTES = 8_000_000;
 
-/** Spending from any distance, as described by an AI. Opened from the command menu. */
+/** The purchases under Transactions from any distance, with what an AI said about them on top. */
 export function LensView() {
-  const stored = useStoredLens();
+  const { state, spending, updateSpending } = useBudget();
+  const { openBank, openLunchMoney } = useDetailDialogs();
+  const purchases = usePurchases();
   const [sample, setSample] = useState<Lens | null>(null);
-  const [isReplacing, setIsReplacing] = useState(false);
-  const [removed, setRemoved] = useState<Lens | null>(null);
+  const [isDescribing, setIsDescribing] = useState(false);
   const [loads, setLoads] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const lens = sample ?? stored;
+  const lens = sample ?? purchases;
+  const isTagged = hasTags(spending.tags);
 
-  const read = useCallback((text: string) => {
-    const result = readLens(text);
-    if ("error" in result) return setError(result.error);
-    const isSaved = storeLens(result.lens);
-    // Somewhere in the old one means nothing in the new one.
-    rememberPlace("all", "replaceState");
-    setLoads((count) => count + 1);
-    setError(null);
-    setSample(null);
-    setRemoved(null);
-    setIsReplacing(false);
-    setMessage(
-      [
-        result.skipped > 0 && `${result.skipped} ${result.skipped === 1 ? "purchase" : "purchases"} couldn’t be read and ${result.skipped === 1 ? "is" : "are"} left out.`,
-        !isSaved && "This browser wouldn’t save it, so it’s gone when you close the page.",
-      ]
-        .filter(Boolean)
-        .join(" ") || null,
-    );
-  }, []);
+  const read = useCallback(
+    (text: string) => {
+      const result = readLens(text);
+      if ("error" in result) return setError(result.error);
+      const { log, added, leftOut } = describeWithFile(state, spending, result.lens);
+      updateSpending(log, "Added tags to your spending", { announce: true });
+      // Somewhere in the old one means nothing in the new one.
+      rememberPlace("all", "replaceState");
+      setLoads((count) => count + 1);
+      setError(null);
+      setSample(null);
+      setIsDescribing(false);
+      const say = (count: number, what: string) => `${count.toLocaleString("en-US")} ${count === 1 ? "purchase" : "purchases"} ${what}`;
+      setMessage(
+        [
+          added > 0 && say(added, "from the file went into Transactions."),
+          leftOut > 0 && say(leftOut, "in the file didn’t match any of yours."),
+          result.skipped > 0 && say(result.skipped, "couldn’t be read."),
+        ]
+          .filter(Boolean)
+          .join(" ") || null,
+      );
+    },
+    [state, spending, updateSpending],
+  );
 
   const readFile = useCallback(
     async (file: File | undefined) => {
@@ -102,28 +113,51 @@ export function LensView() {
     };
   }, [read, readFile]);
 
-  if (!lens || isReplacing) {
+  const showSample = () => {
+    setError(null);
+    setIsDescribing(false);
+    rememberPlace("all", "replaceState");
+    setSample(createSampleLens());
+  };
+
+  if (!lens || isDescribing) {
     return (
-      <LensLoader
-        error={error}
-        onText={read}
-        onFile={readFile}
-        onSample={() => {
-          setError(null);
-          setIsReplacing(false);
-          rememberPlace("all", "replaceState");
-          setSample(createSampleLens());
-        }}
-        onBack={lens ? () => setIsReplacing(false) : undefined}
-        onRestore={
-          removed
-            ? () => {
-                storeLens(removed);
-                setRemoved(null);
-              }
-            : undefined
-        }
-      />
+      <div className="mx-auto max-w-xl py-4 sm:py-10">
+        {lens ? (
+          <>
+            <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">Describe your shops with AI</h2>
+            <p className="mt-3 text-muted-foreground">
+              It describes each shop once, from “Food” down to “Late-night pizza”. Later purchases
+              there are described too.
+            </p>
+          </>
+        ) : (
+          <>
+            <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">See your spending from any distance</h2>
+            <p className="mt-3 text-muted-foreground">
+              Bring in your purchases, then zoom in, zoom out and regroup as you like.
+            </p>
+            <div className="mt-6 flex flex-wrap gap-2">
+              <Button className="pointer-coarse:h-11" onClick={openLunchMoney}>
+                <Landmark /> Import from Lunch Money
+              </Button>
+              <Button variant="outline" className="pointer-coarse:h-11" onClick={openBank}>
+                <FileUp /> Bank CSV file
+              </Button>
+              <Button variant="ghost" className="pointer-coarse:h-11" onClick={showSample}>
+                Try it with made-up spending
+              </Button>
+            </div>
+            <h2 className="mt-12 border-t border-border pt-8 text-lg font-semibold">Or have an AI bring them, described</h2>
+          </>
+        )}
+        <TaggingSteps error={error} onText={read} onFile={readFile} />
+        {lens && (
+          <Button variant="ghost" className="-ml-4 mt-6 pointer-coarse:h-11" onClick={() => setIsDescribing(false)}>
+            Back
+          </Button>
+        )}
+      </div>
     );
   }
 
@@ -134,36 +168,35 @@ export function LensView() {
           {error ?? message}
         </p>
       )}
-      <LensExplorer key={loads} lens={lens} />
+      <LensExplorer key={`${loads}${sample ? "-sample" : ""}`} lens={lens} />
       <div className="mt-10 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-muted-foreground">
         <p className="max-w-prose">
           {sample
             ? "Made-up purchases, to show how it works."
-            : "Saved in this browser only. It’s never part of a share link or a backup, so keep the file."}
+            : isTagged
+              ? "Your purchases from Transactions, described by an AI. Never part of a share link."
+              : "Your purchases from Transactions, grouped by your categories. An AI can describe each shop in more detail."}
         </p>
         <div className="-mx-3 flex flex-wrap">
           <Button
             variant="ghost"
             size="sm"
             className="text-muted-foreground pointer-coarse:h-11"
-            onClick={() => {
-              if (sample) setSample(null);
-              if (!sample || stored) setIsReplacing(!sample);
-            }}
+            onClick={() => (sample ? setSample(null) : setIsDescribing(true))}
           >
-            {sample ? "Use my own" : "Replace…"}
+            {sample ? "Use my own" : isTagged ? "Update tags…" : "Describe with AI…"}
           </Button>
-          {!sample && (
+          {!sample && isTagged && (
             <Button
               variant="ghost"
               size="sm"
               className="text-muted-foreground pointer-coarse:h-11"
               onClick={() => {
-                setRemoved(stored);
-                storeLens(null);
+                setMessage(null);
+                updateSpending({ ...spending, tags: undefined }, "Removed the tags", { announce: true });
               }}
             >
-              Remove
+              Remove tags
             </Button>
           )}
         </div>
@@ -173,19 +206,16 @@ export function LensView() {
 }
 
 // ---------------------------------------------------------------------------
-// Bringing it in
+// Tagging
 // ---------------------------------------------------------------------------
 
-interface LensLoaderProps {
+interface TaggingStepsProps {
   error: string | null;
   onText: (text: string) => void;
   onFile: (file: File | undefined) => void;
-  onSample: () => void;
-  onBack?: () => void;
-  onRestore?: () => void;
 }
 
-function LensLoader({ error, onText, onFile, onSample, onBack, onRestore }: LensLoaderProps) {
+function TaggingSteps({ error, onText, onFile }: TaggingStepsProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [copied, setCopied] = useState<"yes" | "failed" | null>(null);
   const [cannotPaste, setCannotPaste] = useState(false);
@@ -208,83 +238,58 @@ function LensLoader({ error, onText, onFile, onSample, onBack, onRestore }: Lens
   };
 
   return (
-    <div className="mx-auto max-w-xl py-4 sm:py-10">
-      <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">See your spending from any distance</h2>
-      <p className="mt-3 text-muted-foreground">
-        An AI describes each shop once, from “Food” down to “Late-night pizza”. Then you zoom in,
-        zoom out and regroup as you like.
-      </p>
-
-      <ol className="mt-8 flex flex-col gap-8">
-        <li>
-          <h3 className="font-medium">1. Ask Claude to sort your purchases</h3>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Paste these instructions into Claude Code, or any AI that can see your transactions. That
-            AI reads them; Oversight doesn’t send anything. What you import under Transactions stays
-            there and doesn’t show up here.
-          </p>
-          <Button variant="outline" className="mt-3 pointer-coarse:h-11" onClick={copyPrompt}>
-            {copied === "yes" ? <CopyCheck /> : <Copy />}
-            {copied === "yes" ? "Copied" : "Copy instructions"}
-          </Button>
-          {copied === "failed" && (
-            <textarea
-              readOnly
-              aria-label="Instructions"
-              value={LENS_PROMPT}
-              onFocus={(event) => event.currentTarget.select()}
-              className="mt-3 h-40 w-full rounded-lg border border-input bg-background p-3 font-mono text-xs"
-            />
-          )}
-        </li>
-        <li>
-          <h3 className="font-medium">2. Bring back what it made</h3>
-          <button
-            type="button"
-            onClick={() => inputRef.current?.click()}
-            className="mt-3 flex h-28 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-input px-4 text-sm font-medium outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <FileUp className="size-4" aria-hidden="true" /> Drop the file here, or choose it
-          </button>
-          <input
-            ref={inputRef}
-            type="file"
-            accept=".json,application/json,text/plain"
-            className="hidden"
-            aria-label="Tagged spending file"
-            onChange={(event) => {
-              onFile(event.currentTarget.files?.[0]);
-              event.currentTarget.value = "";
-            }}
-          />
-          <div className="mt-2 flex flex-wrap items-center gap-x-2">
-            <Button variant="ghost" size="sm" className="-ml-3 text-muted-foreground pointer-coarse:h-11" onClick={paste}>
-              <ClipboardPaste /> Paste it instead
-            </Button>
-            {cannotPaste && <p className="text-xs text-muted-foreground">Press ⌘V or Ctrl+V on this page.</p>}
-          </div>
-          <p role="alert" className="mt-1 text-sm text-negative empty:hidden">
-            {error}
-          </p>
-        </li>
-      </ol>
-
-      <div className="mt-6 flex flex-wrap gap-2 border-t border-border pt-6">
-        <Button className="pointer-coarse:h-11" onClick={onSample}>
-          Try it with made-up spending
+    <ol className="mt-6 flex flex-col gap-8">
+      <li>
+        <h3 className="font-medium">1. Ask Claude to sort your purchases</h3>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Paste these instructions into Claude Code, or any AI that can see your transactions. That
+          AI reads them; Oversight doesn’t send anything.
+        </p>
+        <Button variant="outline" className="mt-3 pointer-coarse:h-11" onClick={copyPrompt}>
+          {copied === "yes" ? <CopyCheck /> : <Copy />}
+          {copied === "yes" ? "Copied" : "Copy instructions"}
         </Button>
-        {onBack && (
-          <Button variant="ghost" className="pointer-coarse:h-11" onClick={onBack}>
-            Back
-          </Button>
+        {copied === "failed" && (
+          <textarea
+            readOnly
+            aria-label="Instructions"
+            value={LENS_PROMPT}
+            onFocus={(event) => event.currentTarget.select()}
+            className="mt-3 h-40 w-full rounded-lg border border-input bg-background p-3 font-mono text-xs"
+          />
         )}
-        {onRestore && (
-          <Button variant="ghost" className="pointer-coarse:h-11" onClick={onRestore}>
-            Put back what I removed
+      </li>
+      <li>
+        <h3 className="font-medium">2. Bring back what it made</h3>
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          className="mt-3 flex h-28 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-input px-4 text-sm font-medium outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <FileUp className="size-4" aria-hidden="true" /> Drop the file here, or choose it
+        </button>
+        <input
+          ref={inputRef}
+          type="file"
+          accept=".json,application/json,text/plain"
+          className="hidden"
+          aria-label="Tagged spending file"
+          onChange={(event) => {
+            onFile(event.currentTarget.files?.[0]);
+            event.currentTarget.value = "";
+          }}
+        />
+        <div className="mt-2 flex flex-wrap items-center gap-x-2">
+          <Button variant="ghost" size="sm" className="-ml-3 text-muted-foreground pointer-coarse:h-11" onClick={paste}>
+            <ClipboardPaste /> Paste it instead
           </Button>
-        )}
-      </div>
-    </div>
+          {cannotPaste && <p className="text-xs text-muted-foreground">Press ⌘V or Ctrl+V on this page.</p>}
+        </div>
+        <p role="alert" className="mt-1 text-sm text-negative empty:hidden">
+          {error}
+        </p>
+      </li>
+    </ol>
   );
 }
 

@@ -25,6 +25,7 @@ import { isSyncDue, type LunchMoneyConnection } from "@/lib/lunch-money-connecti
 import { rebase, type Rebased } from "@/lib/rebase";
 import { isUntouchedSample } from "@/lib/sample-plan";
 import { mergeSpending } from "@/lib/spending";
+import { NO_TAGS } from "@/lib/spending-tags";
 import { setSaver, setSyncStatus as setStatus, useSyncStatus } from "@/lib/sync-status";
 import { markTourSeen } from "@/lib/tour-storage";
 import { cn } from "@/lib/utils";
@@ -180,7 +181,11 @@ export function BackendSync() {
     const changes: AppChanges = {};
     if (now.plan !== agreed.current.plan) changes.currentPlan = now.plan;
     if (now.savedBudgets !== agreed.current.savedBudgets) changes.savedBudgets = now.savedBudgets;
-    if (now.spending !== agreed.current.spending) changes.spending = now.spending;
+    if (now.spending !== agreed.current.spending) {
+      // Leaving tags out would leave them alone, so taking them all away is said out loud.
+      const isUntagged = !now.spending.tags && agreed.current.spending?.tags;
+      changes.spending = isUntagged ? { ...now.spending, tags: NO_TAGS } : now.spending;
+    }
     if (Object.keys(changes).length === 0) {
       setUnsaved(false);
       return setStatus("saved");

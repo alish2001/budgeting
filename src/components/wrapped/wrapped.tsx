@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useReducedMotion } from "framer-motion";
 import { ArrowLeft, ArrowRight, Download, Pause, Play, RotateCcw, X } from "lucide-react";
 import { Money } from "@/components/dashboard/money";
+import { OldTaggedFile } from "@/components/dashboard/old-tagged-file";
 import { Button } from "@/components/ui/button";
 import { drawPicture } from "@/components/wrapped/wrapped-picture";
 import { toRgb, WrappedField, type Rgb } from "@/components/wrapped/wrapped-field";
@@ -75,6 +76,7 @@ export function Wrapped() {
   return (
     <BudgetProvider>
       <WrappedLoader />
+      <OldTaggedFile />
       {/* Its notes are for the pages where things get changed */}
       {HAS_BACKEND && <div hidden><BackendSync /></div>}
     </BudgetProvider>

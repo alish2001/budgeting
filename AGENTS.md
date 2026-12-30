@@ -17,7 +17,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Pay before tax** (Canada): enter a salary, province and RRSP match; the plan gets take-home pay and counts both RRSP contributions as saving
 - **Debts** (optional): balance, interest and how it’s repaid (monthly, each statement, interest plus extras, all at once) give a payoff date and count against net worth
 - **Transactions** (`?view=transactions&month=YYYY-MM`), optional and off the main tabs: import bank CSVs or type purchases, and compare a month with the plan. Never shared
-- **Explore spending** (`?view=explore`), an experiment opened from the palette: purchases an AI has tagged, at any level of detail, as bubbles, streams or categories
+- **Explore spending** (`?view=explore`), opened from the palette: the same purchases as Transactions, at any level of detail, as bubbles, streams or categories
 - **Your year** (`/wrapped`), opened from the palette or the end of Future: your own purchases played back as a full-screen story, with a picture to save
 - **Lunch Money import** (`Cmd/Ctrl+K`): paste an API key to bring in balances as assets and debts, transactions, and a plan with the same categories and typical amounts. With an account, the key can be saved to stay in sync
 - **Assets** (optional): what you own, by type, each growing or losing value at its own rate; with debts they make up net worth
@@ -137,7 +137,8 @@ oversight/
 │   │   ├── canada-tax.ts, pay.ts  # Yearly tax tables; salary → take-home and RRSP lines
 │   │   ├── loan.ts, debt.ts       # Payoff maths; the plan’s debts
 │   │   ├── spending.ts, bank-csv.ts # Purchases against the plan; reading bank files
-│   │   ├── lens.ts, lens-layout.ts, lens-storage.ts, lens-prompt.ts, lens-sample.ts # AI-tagged purchases as a tree; use-morph.ts animates it
+│   │   ├── lens.ts, lens-layout.ts, lens-prompt.ts, lens-sample.ts # Purchases as a tree; use-morph.ts animates it
+│   │   ├── spending-tags.ts, tagged-file.ts # What an AI or a person said about shops and purchases; reading it from a file
 │   │   ├── lunch-money.ts         # Reads Lunch Money’s v2 API into `ImportedData`; knows nothing about plans
 │   │   ├── account-import.ts      # `ImportedData`, what every source produces, and applying it to a plan
 │   │   ├── plan-draft.ts          # A typical month by category, and adding it to the plan
@@ -378,7 +379,6 @@ The application uses a dedicated context for UI design language selection:
 - **Future’s milestones stand on the path**, so their list and the assumptions stay folded, below net worth.
 - `pay`, `debt` and `fromPay` stay on the device: `serializePlan` leaves them out unless `includePrivate` is set, which only saved plans use.
 - **Your year** (`/wrapped`) is one canvas of squares, one per purchase, that travel between scenes. `lib/wrapped/story.ts` works out every figure, `lib/wrapped/layout.ts` says where each square goes, and `WrappedField` moves them. A new scene is a layout, some words in `SceneText` and a place in `getScenes`; leave it out when the purchases can’t support it. It’s told from `usePurchases()`, and whatever is playing stays put while a sync comes in. Fewer than 20 purchases isn’t a story, so a made-up year plays instead and says so. The saved picture is drawn on the device and has no amounts unless they’re ticked. Tone: what a year was full of, never what it should have been.
-- **Purchases are read in one place** (`lib/purchases.ts`): `usePurchases()` gives every page the same ones in the `Lens` shape, from the spending log that `BackendSync` keeps level with the account. A page never asks the database for purchases itself, or it would lag behind unsaved changes and not work offline.
 - **Transactions are secondary.** The app has to make sense without them, so they get a button, not a tab, and Plan mentions them only once there are some.
 - **Imports are decoupled.** A source (`lib/lunch-money.ts`) only produces `ImportedData`; `applyImport` puts that into a plan. A new source or a database slots in there and shouldn’t touch the plan itself.
 - **An import drafts the plan too** (`lib/plan-draft.ts`): the source’s groups become categories and its categories become items, at their average over full months, with every purchase pointed at its own item. It only adds what the plan lacks and never changes an amount already there. Unused starter categories go when the source’s groups are used.
@@ -391,7 +391,10 @@ The application uses a dedicated context for UI design language selection:
 - Purchases point at a plan item or category by id, with names kept beside them because opening a saved plan creates new ids. Read them through `createResolver`.
 - Spending more than planned is information, not an error: no red, no “over budget”.
 - **A lens** (`lib/lens.ts`, Explore spending) is a file an AI writes from the instructions in `lens-prompt.ts`. It describes each shop once, in a `path` from broad to narrow plus a tag per angle. Zooming and regrouping only re-add the same purchases, so every level has the same total; never ask an AI to re-sort on zoom. Change the prompt and `parseLens` together.
-- A lens is stored by itself (`oversight-lens-v1`), not in the plan, transactions, links or backups. Shop names must never reach the URL, because analytics sees it.
+- **Purchases live in one place**, the spending log (`useBudget().spending`), which `BackendSync` keeps the same as the database. Explore and Your year read them through `usePurchases()`. Don’t give a page its own copy, file or query: it would miss a sync, or an edit that isn’t saved yet.
+- **Tags sit on top of purchases** (`SpendingLog.tags`, `lib/spending-tags.ts`): one entry per shop, by `merchantKey`, and `own` for a purchase that differs. A purchase that a sync brings in later is described by its shop’s entry. `by` says who chose an entry; leave it out for an AI. Anything automatic goes through `retag`, which never replaces what a person chose. In the database they are `merchant_tags` and `transaction_tags`, with `made_by` (`tag-store.ts`).
+- **A tagged file only describes** (`describeWithFile`). Its own purchases fill months that have none, so nothing counts twice.
+- Shop names must never reach the URL, because analytics sees it.
 - Bubbles are laid out once, all the way down, and looked at through a camera (`View` in `lens-layout.ts`): scrolling, pinching and dragging move it, and a bubble opens as it fills the view. Whatever fills the view is where you are, which `lens-view.tsx` keeps in `history.state`, so the browser’s back button works.
 - **Explore’s categories share Plan’s building blocks** (`COLUMNS_CLASS`, `Figures`, `IconTile`), so a change to Plan’s lines shows up there too. Clicking a line goes into it; it never folds.
 - `useMorph`, which moves the streams, writes to the DOM on every frame. Node ids leave out the angle, so a shop travels when it’s regrouped.
