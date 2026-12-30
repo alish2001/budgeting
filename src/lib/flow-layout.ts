@@ -1,9 +1,9 @@
 import type { BudgetPlan } from "@/types/budget";
 import {
   getSortedIncomeItems,
-  getSubtreeCategoryIds,
+  getCountedCategories,
+  getSubtreeItems,
   getSubtreeItemTotal,
-  getTopLevelCategories,
   getTotalBudgeted,
   getTotalIncome,
   getUnassignedItems,
@@ -90,20 +90,14 @@ export function layoutFlow(plan: BudgetPlan, options: FlowOptions): FlowLayout |
     ];
   };
 
-  const seeds: Seed[] = getTopLevelCategories(plan).map((category) => {
-    const subtree = new Set(getSubtreeCategoryIds(plan.categories, category.id));
+  const seeds: Seed[] = getCountedCategories(plan).map((category) => {
     return {
       id: category.id,
       label: category.name,
       value: getSubtreeItemTotal(plan, category.id),
       colorToken: category.colorToken,
       sortOrder: category.sortOrder,
-      items: toItems(
-        category.id,
-        plan.budgetItems.filter(
-          (item) => item.categoryId !== null && subtree.has(item.categoryId),
-        ),
-      ),
+      items: toItems(category.id, getSubtreeItems(plan, category.id)),
     };
   });
 

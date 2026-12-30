@@ -33,6 +33,7 @@ const purchaseFilter = {
   undescribed: z.boolean().optional().describe("Only shops without a kind yet"),
 };
 
+
 const loan = z.object({
   down: money.describe("Paid up front"),
   interest: rate.optional().describe("Percent a year. Leave out for a usual rate"),
@@ -87,7 +88,8 @@ export const assistantTools = {
           title: z.string().min(1).max(60).describe('Such as "What you spend a month"'),
           as: z.enum(["breakdown", "usual month"]).describe("breakdown: a bar for each row. usual month: this month's line inside the range that months usually fall in"),
         }).optional().describe("Put the result on the Plan page as a picture, for questions worth looking at. At most one of the queries"),
-      }), 8),
+      }), 8).optional(),
+      transfers: z.boolean().optional().describe("Check moves between the person's own accounts: two sides that fit each other, ones that could be moves, and ones not marked yet"),
     }),
     // The chat draws all of it; the model gets by on much less
     toModelOutput: ({ output }) => {
@@ -98,16 +100,19 @@ export const assistantTools = {
 
   organize_purchases: tool({
     description:
-      "Sort purchases into the plan and say what kind of spending shops are. Work in big groups: many shops that belong together, in one entry. Also covers later purchases from the same shops.",
+      "Sort purchases into the plan and say what kind of spending shops are. Work in big groups: many shops that belong together, in one entry. Also covers later purchases from the same shops, and puts the two sides of a transfer together.",
     inputSchema: z.object({
       groups: list(z.object({
         shops: z.array(z.string().max(120)).max(300).optional().describe("References (h1, h2) from query_purchases with group shop"),
         purchases: z.array(ref).max(200).optional().describe("Only these purchases (t1), when they differ from the rest of the shop"),
-        to: z.string().max(80).optional().describe('Where they go in the plan: a category or item, by reference or name. "not spending" for transfers between own accounts, credit card payments and refunds of those'),
+        to: z.string().max(80).optional().describe('Where they go in the plan: a category or item, by reference or name. "transfer" for credit card payments and moves between own accounts. "not spending" for pay and anything else to leave out'),
+        account: z.string().max(80).optional().describe('With to "transfer": the account or debt on the other side, by reference or name, when it is known and isn\'t in the purchases itself'),
         kind: z.array(z.string().min(1).max(40)).min(1).max(4).optional().describe('What it is, from broad to narrow: ["Food", "Eating out", "Coffee"]. Reuse the words already in use'),
         need: z.enum(["Need", "Want", "Saving"]).optional().describe("Goes with kind"),
         unsure: z.boolean().optional().describe("A guess"),
-      }), 80),
+      }), 80).optional(),
+      linkTransfers: z.boolean().optional().describe("Link every two sides that query_purchases with transfers found to fit only each other"),
+      links: z.array(z.array(ref).min(2).max(4)).max(100).optional().describe("Lines (t1) that are one move, for the ones that weren't certain and the person confirmed or that are plainly right"),
       names: z.array(z.object({ shop: z.string().max(120), name })).max(150).optional().describe("Tidy names for shops that read badly, such as Tim Hortons"),
     }),
   }),

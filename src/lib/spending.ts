@@ -7,8 +7,10 @@ import {
   getTopLevelCategories,
   isBalanceOnly,
   isSavingsCategory,
+  isTransferCategory,
 } from "@/lib/budget-plan";
 import { isRecord } from "@/lib/budget-normalize";
+import { dropLoneLinks, linkNewTransfers } from "@/lib/transfers";
 import { mergeTags, normalizeTags, type SpendingTags } from "@/lib/spending-tags";
 
 /**
@@ -17,8 +19,21 @@ import { mergeTags, normalizeTags, type SpendingTags } from "@/lib/spending-tags
  */
 export const SPENDING_STORAGE_KEY = "oversight-spending-v1";
 
-/** Transfers, card payments and pay: real, but not spending. */
+/** Pay, refunds nobody sorted and whatever was left out: real, but not spending. */
 export const NOT_SPENDING = "skip";
+
+/**
+ * Money moving between the person's own accounts, such as a card payment. Never spending,
+ * or the payment would count on top of the purchases it pays for. `transfer:<account id>`
+ * also says which account is on the other side, for when that side isn't here itself.
+ */
+export const TRANSFER = "transfer";
+export const transferWith = (accountId: string) => `${TRANSFER}:${accountId}`;
+export const isTransferTarget = (target: string | undefined): target is string =>
+  target === TRANSFER || (target?.startsWith(`${TRANSFER}:`) ?? false);
+/** The account a transfer target names, if it does. */
+export const getTransferAccount = (target: string | undefined): string | undefined =>
+  isTransferTarget(target) ? target.slice(TRANSFER.length + 1) || undefined : undefined;
 
 export interface Transaction {
   id: string;
@@ -27,11 +42,15 @@ export interface Transaction {
   label: string;
   /** Positive is money spent, negative is money back. */
   amount: number;
-  /** A plan item, a category or NOT_SPENDING. Unset until it's sorted. */
+  /** A plan item, a category, a transfer or NOT_SPENDING. Unset until it's sorted. */
   target?: string;
   /** What the app it was imported from calls it, such as "Food › Groceries". */
   category?: string;
   note?: string;
+  /** The account it's a line on, when the source says. */
+  account?: string;
+  /** Shared by the lines of one move, such as a card payment leaving one account and reaching another. */
+  link?: string;
 }
 
 export interface SpendingLog {
@@ -40,6 +59,8 @@ export interface SpendingLog {
   rules: Record<string, string>;
   /** Names of targets. Opening a saved plan gives everything new ids. */
   names: Record<string, string[]>;
+  /** What the accounts above are called, by id. */
+  accounts?: Record<string, string>;
   /** What an AI said about them. */
   tags?: SpendingTags;
 }
@@ -59,12 +80,14 @@ export function normalizeSpending(value: unknown): SpendingLog {
       Number.isFinite(raw.amount) &&
       (raw.target === undefined || typeof raw.target === "string") &&
       (raw.category === undefined || typeof raw.category === "string") &&
-      (raw.note === undefined || typeof raw.note === "string"),
+      [raw.note, raw.account, raw.link].every((text) => text === undefined || typeof text === "string"),
   );
   const entries = (raw: unknown) => (isRecord(raw) ? Object.entries(raw) : []);
   const tags = normalizeTags(value.tags);
+  const accounts = entries(value.accounts).filter((entry): entry is [string, string] => typeof entry[1] === "string");
   return {
     ...(tags && { tags }),
+    ...(accounts.length > 0 && { accounts: Object.fromEntries(accounts) }),
     transactions,
     rules: Object.fromEntries(
       entries(value.rules).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
@@ -102,6 +125,9 @@ export function merchantKey(label: string): string {
 
 const CARD_PAYMENT =
   /payment\W+(?:received\W+)?thank you|paiement\W+merci|(?:credit card|visa|master ?card|amex|c\/c)\W+(?:bill )?(?:payment|pymt|pmt)|payment to (?:visa|master ?card|amex)|\btfr-to c\/c\b/i;
+
+/** What a bank calls a card payment. */
+export const isCardPayment = (label: string) => CARD_PAYMENT.test(label);
 
 /** A kind of shop, and what people tend to call it in a plan. */
 const KINDS: [merchant: RegExp, planned: RegExp][] = [
@@ -230,9 +256,12 @@ function placeOf(plan: BudgetPlan, target: string): Place | null {
     : null;
 }
 
-/** Looks targets up in the plan that's open now, by id and then by name. */
+/**
+ * Looks targets up in the plan that's open now, by id and then by name. This alone decides
+ * what counts: NOT_SPENDING covers transfers too, by target or by a transfer category.
+ */
 export function createResolver(plan: BudgetPlan, log: SpendingLog) {
-  const known = new Map<string, Place | null>();
+  const known = new Map<string, Place | null | typeof NOT_SPENDING>();
   let byName: Map<string, string> | null = null;
 
   const findByName = (names: string[]): Place | null => {
@@ -253,10 +282,12 @@ export function createResolver(plan: BudgetPlan, log: SpendingLog) {
   };
 
   return (target: string | undefined): Place | null | typeof NOT_SPENDING => {
-    if (target === undefined || target === NOT_SPENDING) return target ?? null;
+    if (target === undefined) return null;
+    if (target === NOT_SPENDING || isTransferTarget(target)) return NOT_SPENDING;
     let place = known.get(target);
     if (place === undefined) {
       place = placeOf(plan, target) ?? findByName(log.names[target] ?? []);
+      if (place && isTransferCategory(plan, place.categoryId)) place = NOT_SPENDING;
       known.set(target, place);
     }
     return place;
@@ -329,7 +360,8 @@ export function findTwins(rows: BankRow[], known: Transaction[]): Map<BankRow, T
 function chooseTarget(plan: BudgetPlan, log: SpendingLog, row: BankRow): string | undefined {
   const rule = log.rules[merchantKey(row.label)];
   if (rule) return rule;
-  if (row.amount < 0 || CARD_PAYMENT.test(row.label)) return NOT_SPENDING;
+  if (CARD_PAYMENT.test(row.label)) return TRANSFER;
+  if (row.amount < 0) return NOT_SPENDING;
   return guessTarget(plan, row.label);
 }
 
@@ -379,9 +411,11 @@ export function chooseImportedTarget(
 ): string | undefined {
   const rule = log.rules[merchantKey(row.label)];
   if (rule) return rule;
-  if (row.kind !== "spending") return NOT_SPENDING;
-  if (!row.category || !category) return chooseTarget(plan, log, row);
-  return log.rules[categoryKey(category)] ?? matchCategory(plan, row.category);
+  const usual = category && log.rules[categoryKey(category)];
+  if (usual) return usual;
+  if (row.kind !== "spending") return row.kind === "excluded" ? TRANSFER : NOT_SPENDING;
+  if (!row.category) return chooseTarget(plan, log, row);
+  return matchCategory(plan, row.category);
 }
 
 /**
@@ -391,9 +425,9 @@ export function chooseImportedTarget(
 export function syncTransactions(
   log: SpendingLog,
   plan: BudgetPlan,
-  { transactions: rows, transactionPrefix, since, until }: Pick<
+  { transactions: rows, transactionPrefix, since, until, accountNames }: Pick<
     ImportedData,
-    "transactions" | "transactionPrefix" | "since" | "until"
+    "transactions" | "transactionPrefix" | "since" | "until" | "accountNames"
   >,
 ): SpendingLog {
   const resolve = createResolver(plan, log);
@@ -418,7 +452,10 @@ export function syncTransactions(
     }
     const category = row.category?.join(CATEGORY_SEPARATOR);
     const isMoved = known?.category !== undefined && known.category !== category;
-    const kept = !isMoved && known && resolve(known.target) !== null ? known.target : undefined;
+    // Grouped with its other side there, or left out before transfers had a name here.
+    const isNamed = row.kind === "excluded" && (known?.target === NOT_SPENDING || (row.link !== undefined && !known?.link));
+    const kept = !isMoved && !isNamed && known && resolve(known.target) !== null ? known.target : undefined;
+    const link = row.link ?? known?.link;
     const target = kept ?? chooseImportedTarget(plan, log, row, category);
     if (target && target !== NOT_SPENDING && !names[target]) {
       names = withName({ ...log, names }, plan, target);
@@ -431,6 +468,8 @@ export function syncTransactions(
       ...(target ? { target } : {}),
       ...(category ? { category } : {}),
       ...(known?.note ? { note: known.note } : {}),
+      ...(row.account ? { account: row.account } : {}),
+      ...(link ? { link } : {}),
     };
   });
 
@@ -438,7 +477,17 @@ export function syncTransactions(
     ({ id, date }) =>
       !replaced.has(id) && !(id.startsWith(transactionPrefix) && date >= since && date <= until),
   );
-  return { ...log, names, ...(log.tags && { tags: { ...log.tags, own } }), transactions: [...others, ...synced] };
+  const accounts = { ...log.accounts, ...accountNames };
+  const next: SpendingLog = {
+    ...log,
+    names,
+    ...(log.tags && { tags: { ...log.tags, own } }),
+    ...(Object.keys(accounts).length > 0 && { accounts }),
+    transactions: [...others, ...synced],
+  };
+  // One that was here with its account has been looked at, so a pair taken apart stays apart.
+  const seen = new Set(log.transactions.filter(({ account }) => account).map(({ id }) => id));
+  return linkNewTransfers(next, (id) => !seen.has(id));
 }
 
 /** Sort one purchase, or everything from the same merchant and whatever comes later. */
@@ -457,16 +506,23 @@ export function sortTransaction(
   const isIncluded = (transaction: Transaction) =>
     transaction.id === id ||
     (isCategory
-      ? // Only what's waiting: a shop sorted by hand stays where it was put.
-        transaction.category === chosen.category && resolve(transaction.target) === null
+      ? // What's waiting or was beside it: a shop sorted by hand stays where it was put.
+        transaction.category === chosen.category &&
+        (resolve(transaction.target) === null || transaction.target === chosen.target)
       : scope === "merchant" && merchantKey(transaction.label) === key);
+  const sorted = { ...log, names: withName(log, plan, target) };
+  // Half of a move can't be spending, so counting one side takes the two apart.
+  const isMove = createResolver(plan, sorted)(target) === NOT_SPENDING && target !== NOT_SPENDING;
   return {
-    ...log,
-    transactions: log.transactions.map((transaction) =>
-      isIncluded(transaction) ? { ...transaction, target } : transaction,
+    ...sorted,
+    transactions: dropLoneLinks(
+      log.transactions.map((transaction) => {
+        if (!isIncluded(transaction)) return transaction;
+        const { link, ...rest } = transaction;
+        return { ...rest, target, ...(isMove && link && { link }) };
+      }),
     ),
     rules: scope !== "one" ? { ...log.rules, [key]: target } : log.rules,
-    names: withName(log, plan, target),
   };
 }
 
@@ -492,11 +548,12 @@ export function mergeSpending(
     transactions: [...restored.transactions, ...extra],
     rules: { ...current.rules, ...restored.rules },
     names: { ...current.names, ...restored.names },
+    ...((current.accounts ?? restored.accounts) && { accounts: { ...current.accounts, ...restored.accounts } }),
   };
 }
 
 export function removeTransactions(log: SpendingLog, ids: Set<string>): SpendingLog {
-  return { ...log, transactions: log.transactions.filter(({ id }) => !ids.has(id)) };
+  return { ...log, transactions: dropLoneLinks(log.transactions.filter(({ id }) => !ids.has(id))) };
 }
 
 // ---------------------------------------------------------------------------
@@ -530,6 +587,9 @@ export interface MonthSummary {
     total: number;
     transactions: Transaction[];
   }[];
+  /** Moves between the person's own accounts, both sides included. */
+  transfers: Transaction[];
+  /** Pay and whatever else isn't spending. */
   notSpending: Transaction[];
   /** Spent up to the end of each day; the first entry is before day 1. */
   byDay: number[];
@@ -567,7 +627,7 @@ export function summarizeMonth(plan: BudgetPlan, log: SpendingLog, month: string
   const items = [...plan.budgetItems].sort((a, b) => b.amount - a.amount);
   for (const item of items) {
     // Taken off a salary before it's paid, so it never shows up at the bank.
-    if (item.fromPay || isBalanceOnly(item)) continue;
+    if (item.fromPay || isBalanceOnly(item) || isTransferCategory(plan, item.categoryId)) continue;
     const group = groupFor(item.categoryId);
     const line = { id: item.id, label: item.label, planned: toCents(item.amount), actual: 0 };
     lines.set(item.id, line);
@@ -577,6 +637,7 @@ export function summarizeMonth(plan: BudgetPlan, log: SpendingLog, month: string
   }
 
   const unsorted = new Map<string, MonthSummary["unsorted"][number]>();
+  const transfers: Transaction[] = [];
   const notSpending: Transaction[] = [];
   let spent = 0;
   const inMonth = log.transactions
@@ -587,7 +648,7 @@ export function summarizeMonth(plan: BudgetPlan, log: SpendingLog, month: string
     const cents = toCents(transaction.amount);
     const place = resolve(transaction.target);
     if (place === NOT_SPENDING) {
-      notSpending.push(transaction);
+      (transaction.target === NOT_SPENDING ? notSpending : transfers).push(transaction);
       continue;
     }
     if (!place) {
@@ -634,6 +695,7 @@ export function summarizeMonth(plan: BudgetPlan, log: SpendingLog, month: string
     unsorted: [...unsorted.values()]
       .map((entry) => ({ ...entry, total: entry.total / 100 }))
       .sort((a, b) => b.total - a.total),
+    transfers,
     notSpending,
     byDay: spentOn.map((cents) => (running += cents) / 100),
   };

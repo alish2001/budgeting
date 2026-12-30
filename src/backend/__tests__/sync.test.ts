@@ -11,7 +11,8 @@ import { createVault } from "@/backend/vault";
 
 import { applyImport, getImportBase } from "@/lib/account-import";
 import { draftPlan } from "@/lib/plan-draft";
-import { EMPTY_SPENDING, NOT_SPENDING } from "@/lib/spending";
+import { EMPTY_SPENDING, sortTransaction, TRANSFER, transferWith } from "@/lib/spending";
+import { getMoves, unlinkTransaction } from "@/lib/transfers";
 import { createDefaultPlan } from "@/lib/budget-plan";
 import { accountLabel, readLunchMoney } from "@/lib/lunch-money";
 import { describePurchases } from "@/lib/purchases";
@@ -196,7 +197,7 @@ describe("one to one with Lunch Money", () => {
     expect(find(state, 1)).toBeUndefined();
     expect(find(state, 2)?.amount).toBe(30);
     expect(labelOf(state, find(state, 9001)?.target)).toBe("Groceries");
-    expect(find(state, 9002)?.target).toBe(NOT_SPENDING);
+    expect(find(state, 9002)?.target).toBe(TRANSFER);
   });
 
   test("what was sorted, typed or removed here stays that way", async () => {
@@ -263,7 +264,73 @@ describe("one to one with Lunch Money", () => {
     await run(me);
     money.categories = money.categories.map((raw) => (raw.id === 13 ? { ...raw, exclude_from_totals: true } : raw));
     await run(me);
-    expect(find(await read(me), 3)?.target).toBe(NOT_SPENDING);
+    expect(find(await read(me), 3)?.target).toBe(TRANSFER);
+  });
+
+  test("a payment and its other side become one move, and stay apart once taken apart", async () => {
+    const me = await person();
+    money.transactions.push(
+      purchase(8001, 3, "VISA PAYMENT", 640, 15, { plaid_account_id: 1 }),
+      purchase(8002, 2, "PAYMENT RECEIVED - THANK YOU", -640, null),
+    );
+    await connect(me);
+    await save(me, { currentPlan: createDefaultPlan(), spending: EMPTY_SPENDING, savedBudgets: [] }, 0);
+    await run(me);
+    const state = await read(me);
+    const [out, into] = [find(state, 8001)!, find(state, 8002)!];
+    expect([out.target, into.target]).toEqual([TRANSFER, TRANSFER]);
+    expect(out.link).toBeDefined();
+    expect(into.link).toBe(out.link);
+    const [move] = getMoves(state.currentPlan, state.spending, [out, into]);
+    expect(move).toMatchObject({ amount: 640, from: "Chequing", to: "Visa", kind: "Card payments" });
+
+    await save(me, { spending: unlinkTransaction(state.spending, out.id) }, state.revision);
+    money.transactions.push(purchase(8003, 1, "Loblaws", 5, 11));
+    await run(me);
+    const after = await read(me);
+    expect(find(after, 8001)!.link).toBeUndefined();
+    expect(find(after, 8002)).toMatchObject({ target: TRANSFER });
+  });
+
+  test("a transfer grouped there is its two sides here, and other groups stay one", async () => {
+    const me = await person();
+    await connect(me);
+    await save(me, { currentPlan: createDefaultPlan(), spending: EMPTY_SPENDING, savedBudgets: [] }, 0);
+    money.transactions.push(purchase(8101, 4, "To LOC", 300, null, { plaid_account_id: 1 }), purchase(8102, 4, "From chequing", -300, null, { plaid_account_id: 3 }));
+    await run(me);
+    expect(find(await read(me), 8101)!.link).toBeUndefined();
+    money.transactions = money.transactions.map((raw) => ((raw.id as number) > 8100 ? { ...raw, group_parent_id: 8100 } : raw));
+    money.transactions.push(
+      purchase(8100, 4, "To LOC", 0, 15, { is_group_parent: true, plaid_account_id: null }),
+      purchase(8200, 4, "Boots, one pair back", 90, 11, { is_group_parent: true }),
+      purchase(8201, 4, "Boots", 180, 11, { group_parent_id: 8200 }), purchase(8202, 4, "Boots", -90, 11, { group_parent_id: 8200 }),
+    );
+    await run(me);
+    const state = await read(me);
+    expect(find(state, 8100)).toBeUndefined();
+    expect(find(state, 8101)).toMatchObject({ target: TRANSFER, category: "Card payments", link: find(state, 8102)!.link! });
+    expect(find(state, 8200)).toMatchObject({ amount: 90 });
+    expect(find(state, 8201)).toBeUndefined();
+    await run(me);
+    expect(await read(me)).toEqual(state);
+  });
+
+  test("a transfer to an account, and a category of transfers, are still that after saving", async () => {
+    const me = await person();
+    await importInApp(me);
+    await run(me);
+    const state = await read(me);
+    const visa = state.currentPlan.budgetItems.find(({ label }) => label === "Visa")!;
+    const spending = sortTransaction(state.spending, state.currentPlan, "lunchmoney:3", transferWith(visa.id), "merchant");
+    const currentPlan = { ...state.currentPlan, categories: state.currentPlan.categories.map((category) => ({ ...category, kind: "transfer" as const })) };
+    await save(me, { spending, currentPlan }, state.revision);
+    money.transactions.push(purchase(8301, 1, "Pet Valu", 5, 13));
+    await run(me);
+    const after = await read(me);
+    expect(find(after, 3)?.target).toBe(transferWith(visa.id));
+    expect(find(after, 8301)?.target).toBe(transferWith(visa.id));
+    expect(after.currentPlan.categories.every(({ kind }) => kind === "transfer")).toBe(true);
+    expect(describePurchases(after.currentPlan, after.spending)).toBeNull();
   });
 
   test("accounts that are renamed, closed or deleted", async () => {

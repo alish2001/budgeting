@@ -1,12 +1,14 @@
 import type { AssetKind, BudgetLineItem, BudgetPlan, Scenario } from "@/types/budget";
 import { calculate } from "@/lib/assistant/calculate";
 import { flyTo, playInLab, pointAt, setBoard, showInExplore } from "@/lib/assistant/stage";
-import { answerQuery, describeScreen, getShopKeys, Refs, type Answer } from "@/lib/assistant/look";
+import { answerQuery, describeMoves, describeScreen, getShopKeys, Refs, type Answer } from "@/lib/assistant/look";
 import type { ToolInput, ToolName, ToolResult } from "@/lib/assistant/tools";
 import { getNetWorth, getNetWorthOutlook, guessAssetKind } from "@/lib/assets";
 import { localToday } from "@/lib/bank-csv";
 import type { BudgetContextType } from "@/lib/budget-context";
 import { createId, getCategoryPath, getSubtreeCategoryIds, getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
+import { findUntidyMoves } from "@/lib/assistant/moves";
+import { getOwnAccounts, linkTransactions } from "@/lib/transfers";
 import { setCollapsed } from "@/lib/collapsed-sections";
 import { getInterestPlusExtra, suggestDebtCategory } from "@/lib/debt";
 import {
@@ -24,7 +26,7 @@ import {
 import { avoidTints, getStartTint, tintOf } from "@/lib/lab-colors";
 import { getLabBasis, getProjection } from "@/lib/lab-share";
 import { getMonthlyContribution, projectNetWorth } from "@/lib/projection";
-import { CATEGORY_SEPARATOR, createResolver, merchantKey, NOT_SPENDING, removeTransactions, sortTransaction, type SpendingLog, type Transaction } from "@/lib/spending";
+import { CATEGORY_SEPARATOR, createResolver, isTransferTarget, merchantKey, NOT_SPENDING, removeTransactions, sortTransaction, TRANSFER, transferWith, type SpendingLog, type Transaction } from "@/lib/spending";
 import { retag, type OwnTags, type ShopTags } from "@/lib/spending-tags";
 import { openTransactions, setDashboardView, type DashboardView } from "@/lib/url-state";
 import { formatMoney, formatWholeMoney } from "@/lib/utils";
@@ -137,8 +139,13 @@ export function createDriver(host: Host) {
     return sectionOf(findCategory(said));
   };
 
-  function findTarget(said: string): string {
+  function findTarget(said: string, account?: string): string {
     if (/^not spending$/i.test(said.trim())) return NOT_SPENDING;
+    if (/^transfers?$/i.test(said.trim())) {
+      const id = account && (refs.find(account)?.id ?? getOwnAccounts(plan()).find(({ name }) => name.toLowerCase() === account.trim().toLowerCase())?.id);
+      // An account that isn't there is only a detail: it's a transfer all the same
+      return id && getOwnAccounts(plan()).some((own) => own.id === id) ? transferWith(id) : TRANSFER;
+    }
     const found = refs.find(said);
     if (found?.kind === "i") return found.id;
     if (!found) {
@@ -156,7 +163,7 @@ export function createDriver(host: Host) {
   };
 
   const nameOfTarget = (target: string) =>
-    target === NOT_SPENDING ? "Not spending"
+    target === NOT_SPENDING ? "Not spending" : isTransferTarget(target) ? "Transfers"
       : plan().budgetItems.find(({ id }) => id === target)?.label ?? plan().categories.find(({ id }) => id === target)?.name ?? "";
 
   function openSection(categoryId: string | null): void {
@@ -465,7 +472,7 @@ export function createDriver(host: Host) {
       };
     },
 
-    organize({ groups, names = [] }: ToolInput<"organize_purchases">): Job {
+    organize({ groups = [], names = [], links = [], linkTransfers = false }: ToolInput<"organize_purchases">): Job {
       const { transactions } = log();
       const keysByShop = getShopKeys(log());
       const unknown: string[] = [];
@@ -480,18 +487,28 @@ export function createDriver(host: Host) {
         const key = merchantKey(transaction.label);
         byKey.set(key, [...(byKey.get(key) ?? []), transaction]);
       }
-      const ready = groups.map(({ shops = [], purchases = [], to, kind, need, unsure = false }) => {
+      const ready = groups.map(({ shops = [], purchases = [], to, account, kind, need, unsure = false }) => {
         const own = purchases.flatMap((ref) => {
           const found = refs.find(ref);
           if (found?.kind !== "t") unknown.push(ref);
           return found?.kind === "t" ? [found.id] : [];
         });
-        return { keys: [...new Set(shops.flatMap(findKeys))], own, to, target: to ? findTarget(to) : undefined, kind, need, unsure };
+        return { keys: [...new Set(shops.flatMap(findKeys))], own, to, target: to ? findTarget(to, account) : undefined, kind, need, unsure };
       });
+      const moves = linkTransfers ? findUntidyMoves(plan(), log()).sure.map((sides) => sides.map(({ id }) => id)) : [];
+      for (const sides of links) {
+        const ids = sides.flatMap((ref) => {
+          const found = refs.find(ref);
+          if (found?.kind !== "t") unknown.push(ref);
+          return found?.kind === "t" ? [found.id] : [];
+        });
+        if (ids.length > 1) moves.push(ids);
+      }
       const tidy = names.flatMap(({ shop, name }) => findKeys(shop).map((key): [string, string] => [key, name]));
       const tidyNames = new Map(tidy);
-      const isAnything = ready.some(({ keys, own, target, kind, need }) => (keys.length > 0 || own.length > 0) && (target || kind || need)) || tidy.length > 0;
+      const isAnything = ready.some(({ keys, own, target, kind, need }) => (keys.length > 0 || own.length > 0) && (target || kind || need)) || tidy.length > 0 || moves.length > 0;
       if (!isAnything) {
+        if (linkTransfers) throw new Problem("No two sides fit each other without a doubt, so there’s nothing to link.");
         throw new Problem(unknown.length > 0
           ? `There’s nothing called ${unknown.slice(0, 5).join(", ")}. Use references like h1 from query_purchases with group shop.`
           : "Give each group its shops, and where they go (to) or what they are (kind).");
@@ -505,10 +522,12 @@ export function createDriver(host: Host) {
       const did = [
         sorted > 0 && `Sorted ${plural(sorted, "purchase")}${sorting.length === 1 ? ` into ${nameOfTarget(sorting[0].target!)}` : ` into ${sorting.length} places`}`,
         described > 0 && `${sorted > 0 ? "described" : "Described"} ${plural(described, "shop")}`,
-        sorted === 0 && described === 0 && `Tidied ${plural(tidy.length, "name")}`,
+        moves.length > 0 && `${sorted + described > 0 ? "linked" : "Linked"} ${plural(moves.length, "transfer")}`,
+        sorted + described + moves.length === 0 && `Tidied ${plural(tidy.length, "name")}`,
       ].filter(Boolean).join(" and ");
+      const moved = new Set(moves.flat());
       const places = new Set(sorting.flatMap(({ keys, own }) => [...keys.flatMap((key) => byKey.get(key)?.map(({ date }) => date) ?? []),
-        ...transactions.filter(({ id }) => own.includes(id)).map(({ date }) => date)]));
+        ...transactions.filter(({ id }) => own.includes(id)).map(({ date }) => date)]).concat(transactions.filter(({ id }) => moved.has(id)).map(({ date }) => date)));
       const latest = [...places].sort().at(-1);
 
       /** What an AI says about these shops, on top of what's known. */
@@ -535,13 +554,18 @@ export function createDriver(host: Host) {
         }));
       });
       return {
-        page: sorted > 0 && latest ? () => openTransactions(latest.slice(0, 7)) : goTo("explore"),
-        question: `${did.replace(/^Sorted/, "Sort").replace(/^Described/, "Describe").replace(/^Tidied/, "Tidy").replace(" and described", " and describe")}?`,
+        page: sorted + moves.length > 0 && latest ? () => openTransactions(latest.slice(0, 7)) : goTo("explore"),
+        question: `${did.replace(/^Sorted/, "Sort").replace(/^Described/, "Describe").replace(/^Tidied/, "Tidy").replace(/^Linked/, "Link").replace(" and linked", " and link").replace(" and described", " and describe")}?`,
         lines: [
           ...ready.map((group) => [
             `${plural(countOf(group), "purchase")}${group.keys.length > 0 ? ` from ${group.keys.length === 1 ? tidyNames.get(group.keys[0]) ?? byKey.get(group.keys[0])?.[0].label : `${group.keys.length} shops`}` : ""}`,
             group.target && `to ${nameOfTarget(group.target)}`, group.kind?.join(CATEGORY_SEPARATOR), group.need,
           ].filter(Boolean).join(", ")),
+          ...moves.slice(0, 12).map((ids) => {
+            const sides = transactions.filter(({ id }) => ids.includes(id));
+            return `${formatMoney(Math.abs(sides[0]?.amount ?? 0))}: ${sides.map(({ label, date }) => `${label.trim()}, ${date}`).join(" with ")}`;
+          }),
+          ...(moves.length > 12 ? [`and ${plural(moves.length - 12, "more transfer")}`] : []),
           ...(tidy.length > 0 ? [`${plural(tidy.length, "name")} tidied up`] : []),
         ],
         steps: [
@@ -560,6 +584,11 @@ export function createDriver(host: Host) {
             const seen = group.own[0] ?? byKey.get(group.keys[0] ?? "")?.find(({ date }) => date.startsWith(latest?.slice(0, 7) ?? ""))?.id;
             return seen && sorted > 0 ? `[data-transaction="${seen}"]` : null;
           }),
+          ...(moves.length > 0 ? [() => {
+            change((before) => moves.reduce((next, ids) => linkTransactions(next, ids), before));
+            const seen = transactions.find(({ id, date }) => moved.has(id) && date.startsWith(latest?.slice(0, 7) ?? ""))?.id;
+            return seen ? `[data-transaction="${seen}"]` : null;
+          }] : []),
           ...(tidy.length > 0 ? [() => change((before) => {
             const shops = tidy.flatMap(([key, name]): [string, ShopTags][] => {
               const known = before.tags?.shops[key];
@@ -756,8 +785,9 @@ export function createDriver(host: Host) {
     };
   }
 
-  async function ask({ queries }: ToolInput<"query_purchases">): Promise<ToolResult> {
+  async function ask({ queries = [], transfers }: ToolInput<"query_purchases">): Promise<ToolResult> {
     if (log().transactions.length === 0) throw new Problem("There are no purchases yet. They come from Lunch Money or a bank file: Transactions has both.");
+    if (queries.length === 0 && !transfers) throw new Problem("Give at least one question, or transfers.");
     const answers = queries.map((query) => answerQuery(plan(), log(), query, refs, localToday()));
     const problem = answers.find((answer) => "problem" in answer);
     if (problem && "problem" in problem) throw new Problem(problem.problem);
@@ -768,7 +798,7 @@ export function createDriver(host: Host) {
       host.apply(() => setBoard({ id: createId(), answer: shown, about: queries[ready.indexOf(shown)].text }));
       await flyTo("[data-assistant-board]");
     }
-    return { did: `Looked through ${plural(log().transactions.length, "purchase")}`, answers: ready };
+    return { did: `Looked through ${plural(log().transactions.length, "purchase")}`, answers: ready, ...(transfers && { transfers: describeMoves(plan(), log(), refs) }) };
   }
 
   async function carryOutTool(name: ToolName, input: unknown): Promise<ToolResult> {

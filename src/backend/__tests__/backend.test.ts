@@ -6,7 +6,8 @@ import { readLunchMoneyData, type LunchMoneyData } from "@/backend/imports/lunch
 import { findAssets, saveRecords, writeBatch } from "@/backend/imports/write";
 import { migrate } from "@/backend/migrations";
 import { addPerson } from "@/backend/people";
-import { hasMovedOn, loadState, RevisionConflict, saveState, toUuid, type AppState } from "@/backend/plan-store";
+import { hasMovedOn, loadState, RevisionConflict, saveState, type AppState } from "@/backend/plan-store";
+import { toUuid } from "@/backend/ids";
 import { bankOfCanada, refreshMarketPrices } from "@/backend/prices/market";
 import { loanBalancesSince, pricesBetween, refreshEstimates } from "@/backend/prices/estimates";
 import { addPastPurchase, getHoldings, getSpendingByTag, getWorthHistory } from "@/backend/queries";

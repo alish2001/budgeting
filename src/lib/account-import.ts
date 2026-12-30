@@ -21,6 +21,8 @@ export interface ImportedData {
   /** Holdings the source had no price for. */
   unpriced: string[];
   transactions: ImportedTransaction[];
+  /** What the accounts that purchases are in are called, by id. */
+  accountNames?: Record<string, string>;
   /** The period the purchases cover in full, inclusive. */
   since: string;
   until: string;
@@ -48,6 +50,10 @@ export interface ImportedTransaction {
   category?: string[];
   /** Excluded is for transfers and whatever else the source leaves out of totals. */
   kind: "spending" | "income" | "excluded";
+  /** The id of the account it's in. */
+  account?: string;
+  /** Shared by lines the source says are one move. */
+  link?: string;
 }
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();

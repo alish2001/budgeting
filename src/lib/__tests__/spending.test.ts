@@ -163,7 +163,8 @@ describe("a month against the plan", () => {
     expect(month.planned).toBe(3524);
     expect(month.spent).toBe(1890.3);
     expect(month.unsorted.map(({ label, total }) => [label, total])).toEqual([["ACME WIDGETS", 40]]);
-    expect(month.notSpending.map(({ label }) => label).sort()).toEqual(["PAYROLL", "VISA PAYMENT"]);
+    expect(month.notSpending.map(({ label }) => label)).toEqual(["PAYROLL"]);
+    expect(month.transfers.map(({ label }) => label)).toEqual(["VISA PAYMENT"]);
     expect(month.groups.find(({ label }) => label === "Savings")!.actual).toBe(700);
     expect(month.byDay).toHaveLength(32);
     expect(month.byDay[31]).toBe(1890.3);

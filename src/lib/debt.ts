@@ -1,5 +1,5 @@
 import type { BudgetLineItem, BudgetPlan, DebtDetails, Repayment } from "@/types/budget";
-import { getCategoriesInTreeOrder, isSavingsCategory } from "@/lib/budget-plan";
+import { getCategoriesInTreeOrder, isSavingsCategory, isTransferCategory } from "@/lib/budget-plan";
 import { getMonthlyContribution, type ProjectionInput } from "@/lib/projection";
 import { addMonths, monthName, monthsBetween, toMonthKey } from "@/lib/lab";
 import { loanPayoff, loanSchedule, type Loan } from "@/lib/loan";
@@ -100,7 +100,7 @@ const PAYMENT_FITS: [debt: RegExp, category: RegExp][] = [
 export function suggestDebtCategory(plan: BudgetPlan, name: string): string | null {
   const spending = getCategoriesInTreeOrder(plan)
     .map(({ category }) => category)
-    .filter((category) => !isSavingsCategory(plan, category.id));
+    .filter((category) => !isSavingsCategory(plan, category.id) && !isTransferCategory(plan, category.id));
   for (const [debt, fits] of PAYMENT_FITS) {
     const match = debt.test(name || " ") && spending.find((category) => fits.test(category.name));
     if (match) return match.id;

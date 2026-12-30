@@ -46,7 +46,9 @@ export interface ImportBatch {
     units: number;
     /** What the source says that is in the person's own currency, when it isn't in it. */
     baseUnits?: number;
-    kind: "spending" | "income" | "transfer" | "trade" | "interest" | "fee" | "opening";
+    kind: "spending" | "income" | "transfer" | "trade" | "interest" | "fee" | "opening" | "other";
+    /** Shared by lines that are one event, such as both sides of a transfer. */
+    link?: string;
     label: string;
     unitPrice?: number;
     /** From the broadest to the narrowest. */

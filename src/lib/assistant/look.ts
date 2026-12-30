@@ -13,6 +13,8 @@ import {
 } from "@/lib/budget-plan";
 import { getDebts } from "@/lib/debt";
 import { CATEGORY_SEPARATOR, createResolver, merchantKey, NOT_SPENDING, type Place, type SpendingLog, type Transaction } from "@/lib/spending";
+import { findUntidyMoves } from "@/lib/assistant/moves";
+import { getOwnAccounts } from "@/lib/transfers";
 import type { ToolInput } from "@/lib/assistant/tools";
 import { getUsualMonth, type UsualMonth } from "@/lib/usual-month";
 
@@ -134,7 +136,7 @@ export function describePlace(plan: BudgetPlan, place: Place | null | typeof NOT
   return [...path, ...(item ? [item] : [])].join(" › ") || "No category";
 }
 
-type Query = ToolInput<"query_purchases">["queries"][number];
+type Query = NonNullable<ToolInput<"query_purchases">["queries"]>[number];
 
 /** Kinds already in use, the most common first. */
 export function listKinds(log: SpendingLog): string[] {
@@ -373,5 +375,26 @@ export function toBriefAnswer({ rows, usual, title, undescribed, leftOut, notSho
         : group === "month" ? [name, total, count]
         : [name, total, perMonth, count, planned ?? ""]).join(" | ")),
     ...(notShown > 0 && { notShown }),
+  };
+}
+
+const MOST_MOVES = 40;
+
+/** Moves between own accounts, as short lines. The certain ones only as examples: they're linked all at once. */
+export function describeMoves(plan: BudgetPlan, log: SpendingLog, refs: Refs): Record<string, unknown> {
+  const { sure, unsure, unmarked, alone, linked } = findUntidyMoves(plan, log);
+  const names = new Map([...Object.entries(log.accounts ?? {}), ...getOwnAccounts(plan).map(({ id, name }): [string, string] => [id, name])]);
+  const line = (transaction: Transaction) =>
+    [refs.of("t", transaction.id), transaction.date, transaction.amount < 0 ? `${round(-transaction.amount)} in` : `${round(transaction.amount)} out`,
+      transaction.label.trim().slice(0, 50), transaction.account && names.get(transaction.account)].filter(Boolean).join(" | ");
+  // Every month's card payment looks the same: one line for each shop is enough to mark them all
+  const byShop = Map.groupBy(unmarked, ({ label }) => merchantKey(label));
+  return {
+    linkedAlready: linked,
+    fitForSure: { count: sure.length, examples: sure.slice(0, 5).map(([one, other]) => `${line(one)} with ${line(other)}`) },
+    couldBeMoves: unsure.slice(0, MOST_MOVES).map(({ transaction, others }) => `${line(transaction)}. Other side may be: ${others.map(line).join("; ")}`),
+    lookLikeMovesNotMarked: [...byShop.values()].slice(0, MOST_MOVES).map((list) =>
+      `${refs.of("h", nameShop(log, list[0]).toLowerCase())} | ${nameShop(log, list[0]).slice(0, 50)} | ${list.length} times | ${round(list.reduce((sum, { amount }) => sum + amount, 0))}`),
+    markedWithoutOtherSide: alone,
   };
 }

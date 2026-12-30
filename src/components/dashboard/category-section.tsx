@@ -6,6 +6,7 @@ import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import {
   ArrowDown,
+  ArrowLeftRight,
   ArrowUp,
   Check,
   CornerDownRight,
@@ -48,6 +49,7 @@ import {
   areTargetsShown,
   hasChildTargetOverflow,
   isSavingsCategory,
+  isTransferCategory,
 } from "@/lib/budget-plan";
 import { getCategoryIcon } from "@/lib/category-icons";
 import { setCollapsed, useCollapsedSections } from "@/lib/collapsed-sections";
@@ -187,6 +189,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
   const showsTargets = areTargetsShown(state);
   const target = showsTargets ? getEffectiveTargetForCategory(category.id) : 0;
   const isSavings = isSavingsCategory(state, category.id);
+  const isTransfer = isTransferCategory(state, category.id);
   const gap = (target / 100) * income - total;
   const isOnTarget = Math.abs(gap) < income * 0.01;
   // Only overspending is a problem; savings still to go is just progress.
@@ -217,6 +220,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
   });
 
   const statusText =
+    isTransfer ||
     target <= 0 || income <= 0
       ? null
       : isOnTarget
@@ -407,6 +411,12 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
                   <PiggyBank className="size-4" /> Counts as savings
                   {isSavings && <Check className="ml-auto size-4" aria-label="On" />}
                 </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => setCategoryKind(category.id, isTransfer ? "spend" : "transfer")}
+                >
+                  <ArrowLeftRight className="size-4" /> Counts as transfers
+                  {isTransfer && <Check className="ml-auto size-4" aria-label="On" />}
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 {/* Nothing to move by hand while amounts decide the order. */}
                 {!isRanked && (
@@ -436,7 +446,7 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
             isHeading
             bar={barFor(total)}
             color={`linear-gradient(90deg, ${color}, ${getGradientEnd(color)})`}
-            percent={formatPercent(percentOf(total))}
+            percent={isTransfer ? "" : formatPercent(percentOf(total))}
             target={barFor((target / 100) * income)}
           >
             <Money
@@ -485,6 +495,12 @@ export function CategorySection({ category, depth = 0, isHighlighted }: Category
               </span>
             )}
           </div>
+        )}
+
+        {category.kind === "transfer" && (
+          <p className="pb-2 pl-(--gutter) pr-4 text-xs text-muted-foreground">
+            Moves between your own accounts, so not part of your totals
+          </p>
         )}
 
         {showsTargets && hasChildTargetOverflow(state, category.id) && (
