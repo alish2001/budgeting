@@ -222,11 +222,13 @@ export function LabFlow({
     },
     [asked, template],
   );
-  const save = () => {
+  const tintFor = (scenario: Scenario) => getTint(initial.tint ?? 0, describeForTint(scenario, initial), takenTints);
+  const tint = tintFor(draft);
+  const save = (finished = draft) => {
     if (isLeaving) return;
     let landed: Box | null = null;
     flushSync(() => {
-      landed = onSave({ ...draft, tint });
+      landed = onSave({ ...finished, tint: tintFor(finished) });
     });
     setLeavingTo(landed ?? origin);
   };
@@ -263,7 +265,6 @@ export function LabFlow({
       setDirection(1);
       setStep(next);
     };
-    await wait(500);
     const order = getSteps(asked, template, scenario);
     for (const at of order) {
       if (isCancelled()) return;
@@ -296,14 +297,16 @@ export function LabFlow({
     await wait(420);
     setIsPlaying(false);
     onShown();
-    if (keep) save();
+    if (keep) save(current);
   });
   useEffect(() => {
     if (!isPlaying) return;
     let isCancelled = false;
-    void play(() => isCancelled);
+    // Once the screen has grown to its full size
+    const timer = window.setTimeout(() => void play(() => isCancelled), 500);
     return () => {
       isCancelled = true;
+      window.clearTimeout(timer);
     };
   }, [isPlaying]);
   const takeOver = () => {
@@ -324,7 +327,6 @@ export function LabFlow({
   }, [step, playedFor]);
 
   const purchase = draft.kind === "cash" ? null : draft;
-  const tint = getTint(initial.tint ?? 0, describeForTint(draft, initial), takenTints);
   const certainty = getCertainty(step, index, steps.length, draft, initial);
   const { designLanguage } = useDesignLanguage();
   const accent = getTintColor(tint, designLanguage);

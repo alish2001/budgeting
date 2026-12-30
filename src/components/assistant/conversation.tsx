@@ -50,7 +50,7 @@ export function AskCard({ asked }: { asked: NonNullable<AssistantState["asked"]>
 interface ConversationProps {
   assistant: AssistantState;
   ideas: string[];
-  /** While it works on a phone: just the latest, so the page can be seen. */
+  /** Just the latest, so the page can be seen. */
   isBrief: boolean;
 }
 
@@ -77,7 +77,7 @@ export function Conversation({ assistant, ideas, isBrief }: ConversationProps) {
       onScroll={({ currentTarget: box }) => {
         isAtEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
       }}
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4"
+      className={cn("min-h-0 overflow-y-auto overscroll-contain px-4", isBrief ? "flex-initial" : "flex-1")}
     >
       <div role="log" aria-label="Conversation" className={cn("mx-auto flex max-w-2xl flex-col gap-4 text-sm leading-relaxed", isBrief ? "py-2" : "min-h-full py-3")}>
         {messages.length === 0 && (

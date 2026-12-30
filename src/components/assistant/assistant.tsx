@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ChevronDown, Maximize2, Minimize2, Minus, SquarePen } from "lucide-react";
+import { ChevronDown, ChevronsUpDown, Maximize2, Minimize2, Minus, SquarePen } from "lucide-react";
 import { Composer } from "@/components/assistant/composer";
 import { Conversation } from "@/components/assistant/conversation";
 import { Eye, type Mood } from "@/components/assistant/eye";
@@ -115,26 +115,26 @@ export function Assistant({ models }: { models: { id: string; name: string }[] }
       };
 
   const mood: Mood = asked ? "asking" : isWorking ? "working" : isBusy ? "thinking" : isListening ? "listening" : "idle";
-  // On a phone the page matters more while something is happening there
-  const isBrief = isPhone && !isLarge && !asked && !visible && (isInLab || (isBusy && messages.length > 0));
+  // While something happens on the page, just a note in the corner
+  const isBrief = assistant.isFolded && !isLarge;
 
-  const open = useCallback(() => {
-    const { right: r, top: t } = settings;
-    setCorner({ isRight: window.innerWidth - r - O_SIZE / 2 > window.innerWidth / 2, isTop: t + O_SIZE / 2 < window.innerHeight / 2 });
+  const open = () => {
+    setCorner({ isRight: left + O_SIZE / 2 > size.width / 2, isTop: top + O_SIZE / 2 < size.height / 2 });
     setIsOpen(true);
-  }, [settings]);
-  const close = useCallback(() => {
+  };
+  const close = () => {
     setIsOpen(false);
     setIsLarge(false);
     setIsListening(false);
     requestAnimationFrame(() => buttonRef.current?.focus({ preventScroll: true }));
-  }, []);
+  };
 
+  const toggle = useEffectEvent(() => (isOpen ? close() : open()));
   useEffect(() => {
-    const handleOpen = () => (isOpen ? close() : open());
+    const handleOpen = () => toggle();
     window.addEventListener(OPEN_ASSISTANT, handleOpen);
     return () => window.removeEventListener(OPEN_ASSISTANT, handleOpen);
-  }, [isOpen, open, close]);
+  }, []);
 
   // Pages scroll what's being changed above the sheet
   useEffect(() => {
@@ -254,9 +254,9 @@ export function Assistant({ models }: { models: { id: string; name: string }[] }
               style={
                 isPhone
                   ? isBrief
-                    ? { maxHeight: "38dvh" }
+                    ? { maxHeight: visible ? visible.height - 8 : "44dvh" }
                     : { height: visible ? Math.min(visible.height - 8, 520) : isLarge ? "92dvh" : "52dvh" }
-                  : { width: panel.width, height: panel.height, transformOrigin: `${corner.isTop ? "top" : "bottom"} ${corner.isRight ? "right" : "left"}` }
+                  : { width: panel.width, ...(isBrief ? { maxHeight: Math.min(340, panel.height) } : { height: panel.height }), transformOrigin: `${corner.isTop ? "top" : "bottom"} ${corner.isRight ? "right" : "left"}` }
               }
             >
               <header
@@ -268,7 +268,9 @@ export function Assistant({ models }: { models: { id: string; name: string }[] }
                   {asked ? "Is this right?" : isWorking ? "On it" : isBusy ? "Thinking" : "Assistant"}
                 </h2>
                 {messages.length > 0 && !isBrief && <IconButton label="New conversation" onClick={startOver}><SquarePen /></IconButton>}
-                {!isBrief && (
+                {isBrief ? (
+                  <IconButton label="Show the conversation" onClick={assistant.unfold}><ChevronsUpDown /></IconButton>
+                ) : (
                   <IconButton label={isLarge ? "Make smaller" : "Make larger"} onClick={() => setIsLarge(!isLarge)}>
                     {isLarge ? <Minimize2 /> : <Maximize2 />}
                   </IconButton>
@@ -276,10 +278,8 @@ export function Assistant({ models }: { models: { id: string; name: string }[] }
                 <IconButton label="Close" onClick={close}>{isPhone ? <ChevronDown /> : <Minus />}</IconButton>
               </header>
               <Conversation assistant={assistant} ideas={ideas} isBrief={isBrief} />
-              {isBrief && !isBusy ? null : (
-                <Composer assistant={assistant} models={models} isFocused={!isPhone} onListening={setIsListening} />
-              )}
-              {!isPhone && !isLarge && (
+              <Composer assistant={assistant} models={models} isFocused={!isPhone} isBrief={isBrief} onListening={setIsListening} />
+              {!isPhone && !isLarge && !isBrief && (
                 <div
                   aria-hidden="true"
                   onPointerDown={resize}

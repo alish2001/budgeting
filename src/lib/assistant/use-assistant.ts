@@ -59,6 +59,8 @@ export function useAssistant() {
   });
   const [asked, setAsked] = useState<Asked | null>(null);
   const [working, setWorking] = useState(0);
+  /** The page is what matters now, so the chat makes room. */
+  const [isFolded, setIsFolded] = useState(false);
   const [isStopped, setIsStopped] = useState(false);
   const stopped = useRef(false);
 
@@ -105,6 +107,7 @@ export function useAssistant() {
       if (toolCall.dynamic) return;
       const { toolName, toolCallId, input } = toolCall;
       setWorking((count) => count + 1);
+      if (toolName !== "find_purchases" && toolName !== "list_shops") setIsFolded(true);
       queue.current = queue.current.then(async () => {
         const output = await getDriver().run(toolName as ToolName, input);
         setWorking((count) => count - 1);
@@ -127,36 +130,36 @@ export function useAssistant() {
     return () => window.clearTimeout(timer);
   }, [isBusy, endRun]);
 
-  const say = useCallback(
-    (text: string) => {
-      const said = text.trim();
-      if (!said || isBusy) return;
-      stopped.current = false;
-      setIsStopped(false);
-      clearError();
-      const run = crypto.randomUUID();
-      beginRun(run, said.length > 40 ? `${said.slice(0, 39).trimEnd()}…` : said);
-      void sendMessage({ text: said, metadata: { screen: getDriver().describeScreen(), run } });
-    },
-    [beginRun, clearError, getDriver, isBusy, sendMessage],
-  );
+  const say = (text: string) => {
+    const said = text.trim();
+    if (!said || isBusy) return;
+    stopped.current = false;
+    setIsStopped(false);
+    clearError();
+    const run = crypto.randomUUID();
+    beginRun(run, said.length > 40 ? `${said.slice(0, 39).trimEnd()}…` : said);
+    void sendMessage({ text: said, metadata: { screen: getDriver().describeScreen(), run } });
+  };
 
-  const halt = useCallback(() => {
+  const halt = () => {
     stopped.current = true;
     setIsStopped(true);
     asked?.answer(false);
     void stop();
-  }, [asked, stop]);
+  };
 
-  const startOver = useCallback(() => {
+  const startOver = () => {
     halt();
+    setIsStopped(false);
+    setIsFolded(false);
     setMessages([]);
     clearError();
-  }, [clearError, halt, setMessages]);
+  };
 
   return {
     messages, isBusy, isWorking: working > 0, asked, say, startOver,
     stop: halt,
+    isFolded, unfold: () => setIsFolded(false),
     isStopped,
     problem: error ? readProblem(error) : null,
   };

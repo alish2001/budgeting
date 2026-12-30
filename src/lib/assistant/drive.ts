@@ -592,7 +592,7 @@ export function createDriver(host: Host) {
     };
   }
 
-  async function use(name: ToolName, input: unknown): Promise<ToolResult> {
+  async function carryOutTool(name: ToolName, input: unknown): Promise<ToolResult> {
     if (name in jobs) return carryOut((jobs[name as keyof typeof jobs] as (input: never) => Job)(input as never));
     switch (name) {
       case "open_page": {
@@ -646,7 +646,7 @@ export function createDriver(host: Host) {
     async run(name: ToolName, input: unknown): Promise<ToolResult> {
       if (host.isStopped()) return { did: "Stopped", problem: "The person stopped it." };
       try {
-        return await use(name, input);
+        return await carryOutTool(name, input);
       } catch (error) {
         if (error instanceof Problem) return { did: "That didn’t work", problem: error.message };
         console.error("Assistant:", error);

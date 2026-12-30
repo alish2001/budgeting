@@ -52,10 +52,11 @@ interface ComposerProps {
   assistant: AssistantState;
   models: { id: string; name: string }[];
   isFocused: boolean;
+  isBrief: boolean;
   onListening: (isListening: boolean) => void;
 }
 
-export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, onListening }: ComposerProps) {
+export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, isBrief, onListening }: ComposerProps) {
   const [text, setText] = useState("");
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const { isManual, model } = useAssistantSettings();
@@ -87,7 +88,7 @@ export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, 
         submit();
       }}
     >
-      <div className="rounded-2xl border border-input bg-background transition-shadow focus-within:ring-2 focus-within:ring-ring/60">
+      <div className={cn(isBrief && "flex items-end", "rounded-2xl border border-input bg-background transition-shadow focus-within:ring-2 focus-within:ring-ring/60")}>
         <textarea
           ref={fieldRef}
           rows={1}
@@ -106,16 +107,16 @@ export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, 
             event.preventDefault();
             submit();
           }}
-          className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-base leading-snug outline-none placeholder:text-muted-foreground md:text-sm"
+          className="block w-full resize-none bg-transparent px-3.5 py-3 text-base leading-snug outline-none placeholder:text-muted-foreground md:text-sm"
         />
         <div className="flex items-center gap-0.5 p-1.5">
-          <Choice
+          {!isBrief && <Choice
             label="Changes"
             value={isManual ? "manual" : "auto"}
             options={PERMISSIONS}
             onChange={(id) => changeSettings({ isManual: id === "manual" })}
-          />
-          {usedModel && models.length > 1 && (
+          />}
+          {!isBrief && usedModel && models.length > 1 && (
             <Choice label="Model" value={usedModel.id} options={models} onChange={(id) => changeSettings({ model: id })} />
           )}
           <span className="flex-1" />
