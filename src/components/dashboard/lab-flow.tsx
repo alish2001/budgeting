@@ -21,6 +21,8 @@ import {
   HOLDS,
   SHARES_HELD,
   formatPrice,
+  getGrantOutcome,
+  getLatestGrant,
   getSharesOutcome,
   isPurchase,
   withGross,
@@ -40,13 +42,19 @@ import {
 } from "@/lib/lab";
 import { getTint, type Description } from "@/lib/lab-colors";
 import { findCounted, pickSalary, type LabOwn } from "@/lib/lab-own";
+import {
+  countShares, describeMonths, formatSharePrice, getPriceInCad, USUAL_USD_RATE,
+} from "@/lib/stock";
+import { withSchedule } from "@/components/dashboard/vesting-fields";
 import { useStage, type LabRequest } from "@/lib/assistant/stage";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { useVisibleArea } from "@/lib/use-visible-area";
 import { cn, formatPercent, formatWholeMoney } from "@/lib/utils";
-import type { PayScenario, PurchaseScenario, Scenario, ScenarioLoan, SharesHeld, SharesScenario } from "@/types/budget";
+import type {
+  GrantScenario, PayScenario, PurchaseScenario, Scenario, ScenarioLoan, SharesHeld, SharesScenario, Vesting,
+} from "@/types/budget";
 
-type Step = "name" | "count" | "cost" | "amount" | "pay" | "loan" | "living" | "when" | "result";
+type Step = "name" | "count" | "cost" | "amount" | "vesting" | "pay" | "loan" | "living" | "when" | "result";
 
 function getSteps(asked: ScenarioTemplate, template: ScenarioTemplate, draft: Scenario): Step[] {
   const name: Step[] = asked === "purchase" || asked === "monthly" ? ["name"] : [];
@@ -66,17 +74,26 @@ function getSteps(asked: ScenarioTemplate, template: ScenarioTemplate, draft: Sc
       const cost: Step[] = draft.kind === "shares" && HOLDS[draft.holds].cost ? ["cost"] : [];
       return ["name", "count", ...cost, "amount", "when", "result"];
     }
+    case "grant": {
+      // More of what the salary already comes with needs no name or price
+      const isMore = draft.kind === "grant" && getLatestGrant(draft.pay) !== undefined;
+      return isMore
+        ? ["count", "vesting", "when", "result"]
+        : ["name", "count", "amount", "vesting", "when", "result"];
+    }
   }
 }
 
 function getAmount(scenario: Scenario): number {
   if (scenario.kind === "cash") return Math.abs(scenario.amount);
+  if (scenario.kind === "grant") return scenario.vesting.price;
   return scenario.kind === "pay" ? scenario.gross : scenario.price;
 }
 
 /** The other way round. Money that goes out stays going out. */
 function withAmount(scenario: Scenario, amount: number, isOut: boolean): Scenario {
   if (scenario.kind === "cash") return { ...scenario, amount: isOut ? -amount : amount };
+  if (scenario.kind === "grant") return { ...scenario, vesting: { ...scenario.vesting, price: amount } };
   return scenario.kind === "pay" ? withGross(scenario, amount) : { ...scenario, price: amount };
 }
 
@@ -94,6 +111,10 @@ function describeForTint(said: Scenario, initial: Scenario): Description {
     if (draft.monthlyCosts !== initial.monthlyCosts) details.push(`costs ${draft.monthlyCosts}`);
   }
   if (draft.kind === "shares") details.push(draft.holds, `count ${draft.count}`, `cost ${draft.cost}`);
+  if (draft.kind === "grant") {
+    const { shares, months, every, cliff } = draft.vesting;
+    details.push(`count ${shares}`, `vests ${months} ${every} ${cliff}`);
+  }
   if (draft.startMonth !== initial.startMonth) details.push(draft.startMonth);
   return {
     name: draft.label === initial.label ? "" : draft.label,
@@ -121,14 +142,17 @@ function getQuestion(step: Step, asked: ScenarioTemplate, template: ScenarioTemp
   const name = draft.label.trim().replace(/^(an?|the|my|some)\s+/i, "");
   switch (step) {
     case "name":
-      if (template === "shares") return "Which company?";
+      if (template === "shares" || template === "grant") return "Which company?";
       return template === "monthly" ? "What’s the new cost?" : "What do you want to buy?";
     case "count":
-      return "How many do you have?";
+      return template === "grant" ? "How many shares would you get?" : "How many do you have?";
+    case "vesting":
+      return "How would they vest?";
     case "cost":
       return (draft.kind === "shares" && HOLDS[draft.holds].cost) || "";
     case "amount":
       if (template === "shares") return "What price do they reach?";
+      if (template === "grant") return "What’s one share worth today?";
       if (draft.kind === "pay") return "What would you make?";
       if (template === "pay") return "How much would your pay change each month?";
       if (template === "monthly") return `How much is ${name || "it"} a month?`;
@@ -143,6 +167,7 @@ function getQuestion(step: Step, asked: ScenarioTemplate, template: ScenarioTemp
       return "What changes each month?";
     case "when":
       if (template === "shares") return "When do they get there?";
+      if (template === "grant") return "When would it start?";
       return template === "pay" || template === "monthly" ? "When would it start?" : "When?";
     case "result":
       return "The result";
@@ -155,6 +180,7 @@ const FIELD: Record<Step, { opacity: number; y: string }> = {
   count: { opacity: 0.8, y: "-9%" },
   cost: { opacity: 0.8, y: "-9%" },
   amount: { opacity: 0.8, y: "-9%" },
+  vesting: { opacity: 0.4, y: "-36%" },
   pay: { opacity: 0, y: "-20%" },
   loan: { opacity: 0.4, y: "-36%" },
   living: { opacity: 0.4, y: "-34%" },
@@ -239,7 +265,7 @@ export function LabFlow({
     step === "name"
       ? draft.label.trim() !== ""
       : step === "count"
-        ? draft.kind === "shares" && draft.count > 0
+        ? (draft.kind === "shares" && draft.count > 0) || (draft.kind === "grant" && draft.vesting.shares > 0)
         : step !== "amount" || hasAmount(draft);
 
   // Straight away, so a phone still counts the tap when the next field takes
@@ -536,6 +562,14 @@ export function LabFlow({
                       <CountStep draft={draft} color={color} isTypedFor={isPlaying} onChange={setDraft} />
                     )}
 
+                    {step === "count" && draft.kind === "grant" && (
+                      <GrantCountStep draft={draft} color={color} isTypedFor={isPlaying} onChange={setDraft} />
+                    )}
+
+                    {step === "vesting" && draft.kind === "grant" && (
+                      <VestingStep draft={draft} onChange={setDraft} />
+                    )}
+
                     {step === "cost" && draft.kind === "shares" && (
                       <CostStep draft={draft} color={color} isTypedFor={isPlaying} onChange={setDraft} />
                     )}
@@ -676,6 +710,11 @@ function describeAmount(draft: Scenario, template: ScenarioTemplate, income: num
     if (value === 0) return `Below the ${formatPrice(draft.cost)} exercise price`;
     return `${formatWholeMoney(value - exercise)} before tax`;
   }
+  if (draft.kind === "grant") {
+    const { shares, currency, rate } = draft.vesting;
+    const inCad = shares * getPriceInCad({ price: amount, currency, rate });
+    return `${formatWholeMoney(inCad)}${currency === "USD" ? " Canadian" : ""} before tax`;
+  }
   if (template === "pay") {
     return income > 0 ? `${formatPercent((amount / income) * 100)} of what you bring in` : "";
   }
@@ -726,6 +765,22 @@ function AmountStep({
               ...draft,
               label: way === "in" ? "Raise" : "Pay cut",
               amount: Math.abs(draft.amount) * (way === "in" ? 1 : -1),
+            })
+          }
+        />
+      )}
+      {draft.kind === "grant" && (
+        <Segmented
+          label="In"
+          value={draft.vesting.currency}
+          options={[
+            { value: "CAD", label: "Canadian dollars" },
+            { value: "USD", label: "US dollars" },
+          ]}
+          onChange={(currency) =>
+            onChange({
+              ...draft,
+              vesting: { ...draft.vesting, currency, rate: currency === "USD" ? USUAL_USD_RATE : undefined },
             })
           }
         />
@@ -879,6 +934,113 @@ function CostStep({ draft, color, isTypedFor, onChange }: SharesStepProps) {
             : "What you’d pay for each share."}
       </p>
     </>
+  );
+}
+
+/** As shares or as what they're worth today: offers come either way. */
+function GrantCountStep({
+  draft,
+  color,
+  isTypedFor,
+  onChange,
+}: {
+  draft: GrantScenario;
+  color: string;
+  isTypedFor: boolean;
+  onChange: (draft: Scenario) => void;
+}) {
+  const { vesting, pay } = draft;
+  const [worth, setWorth] = useState<number | null>(null);
+  const each = getPriceInCad(vesting);
+  const latest = getLatestGrant(pay);
+  const setShares = (shares: number) => onChange({ ...draft, vesting: { ...vesting, shares } });
+  return (
+    <>
+      {latest && (
+        <Segmented
+          label="Say it as"
+          value={worth === null ? "shares" : "worth"}
+          options={[
+            { value: "shares", label: "Shares" },
+            { value: "worth", label: "What it’s worth" },
+          ]}
+          onChange={(way) => setWorth(way === "shares" ? null : Math.round(vesting.shares * each))}
+        />
+      )}
+      <BigAmount
+        key={`${isTypedFor} ${worth === null}`}
+        isTypedFor={isTypedFor}
+        label={worth === null ? "How many" : "Worth"}
+        unit={worth === null ? "count" : "money"}
+        value={worth ?? vesting.shares}
+        color={color}
+        onChange={(value) => {
+          if (worth === null) return setShares(value);
+          setWorth(value);
+          // Part of a share still counts as one
+          setShares(Math.ceil(value / each));
+        }}
+      />
+      <p className={HINT}>
+        {!latest
+          ? "In all, over the whole grant."
+          : vesting.shares === 0
+            ? `At ${formatSharePrice(vesting)} each, like the ${latest.name} you already get`
+            : worth === null
+              ? `${formatWholeMoney(vesting.shares * each)}${vesting.currency === "USD" ? " Canadian" : ""} before tax, at ${formatSharePrice(vesting)} each`
+              : `About ${countShares(vesting.shares)} at ${formatSharePrice(vesting)} each`}
+      </p>
+    </>
+  );
+}
+
+const VEST_LENGTHS = [12, 24, 36, 48];
+
+function VestingStep({ draft, onChange }: { draft: GrantScenario; onChange: (draft: Scenario) => void }) {
+  const { vesting } = draft;
+  const { months, every, cliff } = vesting;
+  const { after, payouts } = getGrantOutcome(draft);
+  const set = (patch: Partial<Vesting>) => onChange({ ...draft, vesting: withSchedule(vesting, patch) });
+  return (
+    <div className={SPLIT}>
+      <div className={SPLIT_FIGURE}>
+        <BigMoney value={after / Math.max(1, months / 12)} share={16} />
+        <p className="mt-2 text-balance text-base tabular-nums text-muted-foreground sm:text-xl beside:mt-1 beside:text-lg snug:mt-0 snug:text-sm squat:mt-1 squat:text-sm">
+          a year after tax, in {payouts.length} {payouts.length === 1 ? "part" : "parts"}
+        </p>
+      </div>
+      <div className={cn(SPLIT_CONTROLS, "space-y-3 sm:space-y-4 beside:space-y-2 snug:space-y-1.5 squat:space-y-1")}>
+        <Chips
+          label="Over"
+          value={months}
+          options={[...new Set([...VEST_LENGTHS, months])]
+            .sort((a, b) => a - b)
+            .map((value) => ({ value, label: describeMonths(value).replace(/ years?/, " yr").replace(/ months?/, " mo") }))}
+          onChange={(next) => set({ months: next })}
+        />
+        <Chips
+          label="How often"
+          value={every}
+          options={[
+            { value: 1, label: "Monthly" },
+            { value: 3, label: "Quarterly" },
+            { value: 12, label: "Yearly" },
+            ...([1, 3, 12].includes(every) ? [] : [{ value: every, label: `Every ${describeMonths(every)}` }]),
+          ]}
+          onChange={(next) => set({ every: next })}
+        />
+        <Chips
+          label="First shares"
+          value={cliff}
+          options={[
+            { value: 0, label: "No cliff" },
+            { value: 12, label: "1 year cliff" },
+            ...([0, 12].includes(cliff) ? [] : [{ value: cliff, label: `${describeMonths(cliff)} cliff` }]),
+          ]}
+          onChange={(next) => set({ cliff: next })}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -1124,7 +1286,14 @@ function ResultStep({
       ? { label: "What if it were", value: draft.gross, step: 500, format: formatWholeMoney }
       : draft.kind === "shares"
         ? { label: "What if they reached", value: draft.price, step: stepFor(dialMax), format: formatPrice }
-        : null;
+        : draft.kind === "grant"
+          ? {
+              label: "What if a share were worth",
+              value: draft.vesting.price,
+              step: stepFor(dialMax),
+              format: (price: number) => formatSharePrice({ ...draft.vesting, price }),
+            }
+          : null;
 
   return (
     <div className={SPLIT}>

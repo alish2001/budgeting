@@ -7,6 +7,7 @@ import { AmountSlider, MonthField, NumberField, SelectField, TextField } from "@
 import { Reveal } from "@/components/dashboard/reveal";
 import { Segmented } from "@/components/dashboard/segmented";
 import { Button } from "@/components/ui/button";
+import { PriceFields, ScheduleFields, withSchedule } from "@/components/dashboard/vesting-fields";
 import { Slider } from "@/components/ui/slider";
 import { REGIONS, type RegionCode } from "@/lib/canada-tax";
 import { DEFAULT_LOAN, hasAmount, HOLDS, SHARES_HELD, withGross } from "@/lib/lab";
@@ -14,7 +15,7 @@ import { pickSalary, type LabOwn } from "@/lib/lab-own";
 import { estimateGross } from "@/lib/pay";
 import { formatPercent, formatWholeMoney } from "@/lib/utils";
 import type {
-  CashScenario, PayScenario, PurchaseScenario, Scenario, ScenarioLoan, SharesScenario,
+  CashScenario, GrantScenario, PayScenario, PurchaseScenario, Scenario, ScenarioLoan, SharesScenario, Vesting,
 } from "@/types/budget";
 
 interface ScenarioEditorProps {
@@ -74,6 +75,8 @@ export function ScenarioEditor({
         <PayFields scenario={scenario} own={own} color={color} thisMonth={thisMonth} onChange={onChange} />
       ) : scenario.kind === "shares" ? (
         <SharesFields scenario={scenario} own={own} color={color} thisMonth={thisMonth} onChange={onChange} />
+      ) : scenario.kind === "grant" ? (
+        <GrantFields scenario={scenario} own={own} color={color} thisMonth={thisMonth} onChange={onChange} />
       ) : (
         <PurchaseFields scenario={scenario} color={color} thisMonth={thisMonth} onChange={onChange} />
       )}
@@ -179,7 +182,7 @@ function SalarySource({
   own,
   onChange,
 }: {
-  scenario: PayScenario | SharesScenario;
+  scenario: PayScenario | SharesScenario | GrantScenario;
   own: LabOwn;
   onChange: (scenario: Scenario) => void;
 }) {
@@ -345,6 +348,61 @@ function SharesFields({
             }}
           />
         )}
+        <SalarySource scenario={scenario} own={own} onChange={onChange} />
+      </div>
+    </>
+  );
+}
+
+function GrantFields({
+  scenario,
+  own,
+  color,
+  thisMonth,
+  onChange,
+}: {
+  scenario: GrantScenario;
+  own: LabOwn;
+  color: string;
+  thisMonth: string;
+  onChange: (scenario: Scenario) => void;
+}) {
+  const { vesting } = scenario;
+  const set = (patch: Partial<Vesting>) => onChange({ ...scenario, vesting: withSchedule(vesting, patch) });
+  return (
+    <>
+      <div className={PAIR}>
+        <TextField
+          label="Name"
+          value={scenario.label}
+          placeholder="Refresher, new job…"
+          onChange={(label) => onChange({ ...scenario, label })}
+        />
+        <NumberField
+          label="Shares in all"
+          unit="count"
+          value={vesting.shares}
+          placeholder="0"
+          onChange={(shares) => set({ shares })}
+        />
+      </div>
+      <AmountSlider
+        label="Shares slider"
+        value={vesting.shares}
+        atLeast={100}
+        color={color}
+        onChange={(shares) => set({ shares })}
+      />
+      <div className={PAIR}>
+        <PriceFields value={vesting} onChange={set} />
+        <ScheduleFields value={vesting} onChange={set}>
+          <MonthField
+            label="Starting"
+            value={scenario.startMonth}
+            thisMonth={thisMonth}
+            onChange={(startMonth) => onChange({ ...scenario, startMonth })}
+          />
+        </ScheduleFields>
         <SalarySource scenario={scenario} own={own} onChange={onChange} />
       </div>
     </>

@@ -23,6 +23,7 @@ import {
   type SimulationInput,
 } from "@/lib/lab";
 import { tintOf } from "@/lib/lab-colors";
+import { getStockIn } from "@/lib/stock";
 import { getScenarios } from "@/lib/lab-own";
 import type { Loan } from "@/lib/loan";
 import {
@@ -106,6 +107,8 @@ interface LabShare {
     annualInflation: number;
     holdings: Holding[];
     debts: Loan[];
+    /** What vests after tax, by month from now. No shares, prices or names. */
+    stock?: [month: number, amount: number][];
     keepsUnplanned: boolean;
     hasCash: boolean;
   };
@@ -142,6 +145,7 @@ export function encodeLabShare(
   }));
   const share: LabShare = { v: 1, month, ...getMonthTotals(plan), scenarios };
   if (includesWorth) {
+    const stock = getStockIn(plan, month).map(([at, amount]): [number, number] => [at, Math.round(amount)]);
     share.worth = {
       start: netWorth.start,
       monthly: netWorth.monthly,
@@ -151,6 +155,7 @@ export function encodeLabShare(
       holdings: mergeHoldings(netWorth.holdings ?? []),
       debts: getDebts(plan)
         .map((item) => toLoan(item, month)),
+      ...(stock.length > 0 && { stock }),
       keepsUnplanned: plan.settings.keepUnplanned !== false,
       hasCash: hasCash(plan),
     };
@@ -199,6 +204,17 @@ function readWorth(raw: unknown, left: number): LabWorth | null {
     payment: normalizeAmount(debt.payment) ?? 0,
     ...readTerms(debt),
   }));
+  const loans = projectLoans(debts, {
+    months: LONGEST_PROJECTION,
+    annualInflation,
+    unplanned: left,
+    keepsUnplanned: raw.keepsUnplanned !== false,
+  });
+  const stock = new Map(
+    (Array.isArray(raw.stock) ? raw.stock.slice(0, LONGEST_PROJECTION) : []).flatMap((vest) =>
+      Array.isArray(vest) ? [[toNumber(vest[0]), normalizeAmount(vest[1]) ?? 0] as const] : [],
+    ),
+  );
   return {
     hasCash: raw.hasCash === true,
     projection: {
@@ -213,12 +229,8 @@ function readWorth(raw: unknown, left: number): LabWorth | null {
         annualRate: Math.min(1200, Math.max(-1200, toNumber(holding.annualRate))),
         isReachable: holding.isReachable === true,
       })),
-      ...projectLoans(debts, {
-        months: LONGEST_PROJECTION,
-        annualInflation,
-        unplanned: left,
-        keepsUnplanned: raw.keepsUnplanned !== false,
-      }),
+      owedAt: loans.owedAt,
+      extraIn: (month) => loans.extraIn(month) + (stock.get(month) ?? 0),
     },
   };
 }

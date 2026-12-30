@@ -1,4 +1,4 @@
-import type { BudgetPlan, CountedAsset, PayScenario, Scenario, SharesScenario } from "@/types/budget";
+import type { BudgetPlan, CountedAsset, GrantScenario, PayScenario, Scenario, SharesScenario } from "@/types/budget";
 import { getAssets, toHolding } from "@/lib/assets";
 import { guessRegion, toSalary, type Salary } from "@/lib/pay";
 
@@ -44,18 +44,21 @@ export function pickSalary({ incomeId, pay, isEstimated }: Salary): Pick<PayScen
   return { incomeId, pay, isEstimated };
 }
 
+/** "Shopify" and "Shopify shares". */
+export function isSameCompany(a: string, b: string): boolean {
+  const words = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  return words(a).includes(words(b)) || words(b).includes(words(a));
+}
+
 /** The investment that a company's name points at: "Shopify" is "Shopify shares". */
 export function findCounted(name: string, { investments }: LabOwn): CountedAsset | undefined {
   const said = name.trim().toLowerCase();
   if (said.length < 3) return undefined;
-  const words = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
-  const found = investments.find(
-    ({ label }) => words(label).includes(words(said)) || words(said).includes(words(label)),
-  );
+  const found = investments.find(({ label }) => isSameCompany(label, said));
   return found && { assetId: found.assetId, value: found.value, annualRate: found.annualRate };
 }
 
-function refresh<Tied extends PayScenario | SharesScenario>(scenario: Tied, plan: BudgetPlan): Tied {
+function refresh<Tied extends PayScenario | SharesScenario | GrantScenario>(scenario: Tied, plan: BudgetPlan): Tied {
   const next = { ...scenario };
   const income = plan.incomeItems.find(({ id }) => id === scenario.incomeId);
   if (income) Object.assign(next, pickSalary(toSalary(income, scenario.pay.region)));
@@ -71,6 +74,8 @@ function refresh<Tied extends PayScenario | SharesScenario>(scenario: Tied, plan
 /** The plan's scenarios, going by today's salaries and assets rather than those of the day they were made. */
 export function getScenarios(plan: BudgetPlan): Scenario[] {
   return (plan.scenarios ?? []).map((scenario) =>
-    scenario.kind === "pay" || scenario.kind === "shares" ? refresh(scenario, plan) : scenario,
+    scenario.kind === "pay" || scenario.kind === "shares" || scenario.kind === "grant"
+      ? refresh(scenario, plan)
+      : scenario,
   );
 }

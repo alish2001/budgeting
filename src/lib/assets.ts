@@ -8,6 +8,7 @@ import {
   type Holding,
   type ProjectionInput,
 } from "@/lib/projection";
+import { getStockIn } from "@/lib/stock";
 
 /** In the order they're listed, from easiest to spend to hardest. */
 export const ASSET_KINDS: Record<AssetKind, { label: string; examples: string }> = {
@@ -133,7 +134,10 @@ export function getNetWorthOutlook(plan: BudgetPlan, months: number): NetWorthOu
     annualReturn = DEFAULT_ANNUAL_RETURN,
     annualInflation = DEFAULT_ANNUAL_INFLATION,
   } = plan.settings;
-  const { owedAt, extraIn } = getDebtProjection(plan, months, annualInflation);
+  const { owedAt, extraIn: freedAt } = getDebtProjection(plan, months, annualInflation);
+  // Stock counts from the day it vests, which is also when it becomes something you own
+  const stock = new Map(getStockIn(plan));
+  const extraIn = (month: number) => freedAt(month) + (stock.get(month) ?? 0);
   const monthly = getMonthlyContribution(plan).total;
   // RRSP contributions from a salary are saved, but not somewhere you can get at.
   const lockedIn = plan.budgetItems.reduce((sum, item) => sum + (item.fromPay ? item.amount : 0), 0);

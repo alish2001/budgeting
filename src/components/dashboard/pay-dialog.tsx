@@ -3,10 +3,11 @@
 import { useId, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { ChevronDown } from "lucide-react";
-import type { PayDetails } from "@/types/budget";
+import type { PayDetails, StockGrant } from "@/types/budget";
 import { SelectField, SHEET_CLASS, TextField } from "@/components/dashboard/form-fields";
 import { Reveal } from "@/components/dashboard/reveal";
 import { Money } from "@/components/dashboard/money";
+import { finishGrants, StockPay } from "@/components/dashboard/stock-pay";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -18,8 +19,10 @@ import {
 import { useBudget } from "@/lib/budget-context";
 import { getSortedIncomeItems } from "@/lib/budget-plan";
 import { isRegionCode, REGIONS, TAX_YEAR, type RegionCode } from "@/lib/canada-tax";
+import { toMonthKey } from "@/lib/lab";
 import { parseAmount, parseYearlyAmount } from "@/lib/money-input";
 import { getMonthlyPay, getRrspExcess, getYearlyPay, getYearlyRrsp, guessRegion } from "@/lib/pay";
+import { countShares, getStockThisYear } from "@/lib/stock";
 import { cn, formatMoney, formatPercent, formatWholeMoney } from "@/lib/utils";
 
 interface PayDialogProps {
@@ -76,11 +79,15 @@ function PayForm({ incomeId, onClose }: { incomeId: string | null; onClose: () =
     () => replaceable.find((item) => LOOKS_LIKE_SALARY.test(item.label))?.id ?? ADD_NEW,
   );
   const [showsRrsp, setShowsRrsp] = useState(ownText !== "" || employerText !== "");
+  const [grants, setGrants] = useState<StockGrant[]>(() => editing?.pay?.grants ?? []);
+  const [showsStock, setShowsStock] = useState(grants.length > 0);
   const [showsDetails, setShowsDetails] = useState(false);
 
   const gross = parseYearlyAmount(grossText);
   const ownPercent = parsePercent(ownText);
   const employerPercent = parsePercent(employerText);
+  const finished = finishGrants(grants);
+  const listed = finished ?? grants.filter(({ shares }) => shares > 0);
   const pay: PayDetails | null =
     gross !== null && gross > 0 && ownPercent !== null && employerPercent !== null
       ? {
@@ -89,12 +96,13 @@ function PayForm({ incomeId, onClose }: { incomeId: string | null; onClose: () =
           gross,
           ownRrspPercent: ownPercent,
           employerRrspPercent: employerPercent,
+          ...(listed.length > 0 && { grants: listed }),
         }
       : null;
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!pay) return;
+    if (!pay || !finished) return;
     const id = editing?.id ?? (replacing === ADD_NEW ? null : replacing);
     setSalary(id, label.trim() || "Salary", pay);
     onClose();
@@ -162,6 +170,21 @@ function PayForm({ incomeId, onClose }: { incomeId: string | null; onClose: () =
         <RrspNote pay={pay} />
       </Disclosure>
 
+      <Disclosure
+        label="Company stock"
+        summary={
+          listed.length > 1
+            ? `${listed.length} grants`
+            : listed.length === 1
+              ? `${listed[0].name.trim() || "Company stock"}, ${countShares(listed[0].shares)}`
+              : "Add RSUs that vest over time"
+        }
+        isOpen={showsStock}
+        onToggle={() => setShowsStock((shows) => !shows)}
+      >
+        <StockPay grants={grants} pay={pay} onChange={setGrants} />
+      </Disclosure>
+
       {pay && (
         <Result
           pay={pay}
@@ -198,7 +221,7 @@ function PayForm({ incomeId, onClose }: { incomeId: string | null; onClose: () =
             Remove
           </Button>
         )}
-        <Button type="submit" disabled={!pay} className="pointer-coarse:h-11">
+        <Button type="submit" disabled={!pay || !finished} className="pointer-coarse:h-11">
           {editing ? "Save" : "Add to plan"}
         </Button>
       </div>
@@ -229,6 +252,7 @@ function Result({
   const monthly = getMonthlyPay(pay);
   const yearly = getYearlyPay(pay);
   const rrsp = getYearlyRrsp(pay);
+  const stock = getStockThisYear(pay, toMonthKey(new Date()));
   const isQuebec = pay.region === "QC";
   const deductions = yearly.federalTax + yearly.regionalTax + yearly.pension + yearly.insurance;
 
@@ -261,6 +285,15 @@ function Result({
                 className="text-xl font-semibold tabular-nums tracking-tight text-positive"
               />
               <span className="text-sm text-muted-foreground">a month</span>
+            </p>
+          </div>
+        )}
+        {stock >= 0.5 && (
+          <div>
+            <p className="text-xs text-muted-foreground">Stock, after tax</p>
+            <p className="mt-0.5 flex items-baseline gap-1.5">
+              <Money whole value={stock} className="text-xl font-semibold tabular-nums tracking-tight text-positive" />
+              <span className="text-sm text-muted-foreground">in the next year</span>
             </p>
           </div>
         )}

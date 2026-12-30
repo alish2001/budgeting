@@ -61,6 +61,35 @@ export interface PayDetails {
   /** RRSP contributions, as a percentage of gross. */
   ownRrspPercent: number;
   employerRrspPercent: number;
+  /** Stock on top of the salary. Not part of the income's amount: it comes in lumps, and ends. */
+  grants?: StockGrant[];
+}
+
+/** Shares promised over time, such as RSUs. Taxed as pay on the day they vest. */
+export interface Vesting {
+  /** In all, those that already vested included. */
+  shares: number;
+  /** What one is worth today, in `currency`. */
+  price: number;
+  currency: "CAD" | "USD";
+  /** Canadian dollars for one US dollar. Only with USD. */
+  rate?: number;
+  /** From the start until the last ones vest. */
+  months: number;
+  /** Months between two vests. */
+  every: number;
+  /** Months before the first vest, which brings everything earned until then. 0 for none. */
+  cliff: number;
+}
+
+export interface StockGrant extends Vesting {
+  id: string;
+  /** A company or a ticker. */
+  name: string;
+  /** The month vesting began, as "YYYY-MM". */
+  start: string;
+  /** A private company's: nothing to sell yet, so no projection counts it. */
+  isPrivate?: true;
 }
 
 export interface IncomeItem {
@@ -176,7 +205,7 @@ export interface BudgetPlanSettings {
  * A decision being tried out in the Lab. It never touches the plan's own
  * figures. Private: never part of a share link.
  */
-export type Scenario = CashScenario | PurchaseScenario | PayScenario | SharesScenario;
+export type Scenario = CashScenario | PurchaseScenario | PayScenario | SharesScenario | GrantScenario;
 
 interface ScenarioBase {
   id: string;
@@ -197,6 +226,15 @@ export interface CashScenario extends ScenarioBase {
   repeats: "once" | "monthly";
   /** Saved each month on top of `amount`, out of reach. Only a shared raise has it. */
   intoRrsp?: number;
+  /** Comes in parts instead of all at once, such as stock that vests. Only a shared grant has it. */
+  parts?: CashPart[];
+}
+
+export interface CashPart {
+  /** Months after the scenario starts. */
+  after: number;
+  /** Of `amount`, from 0 to 1. */
+  share: number;
 }
 
 /** A new salary. Tax decides what it does to a month. */
@@ -229,6 +267,16 @@ export interface SharesScenario extends ScenarioBase {
   isEstimated?: boolean;
   /** The asset that already counts them, so they aren't counted twice. */
   counted?: CountedAsset;
+}
+
+/** More stock that vests, on top of whatever the salary already comes with. */
+export interface GrantScenario extends ScenarioBase {
+  kind: "grant";
+  vesting: Vesting;
+  /** What the tax comes on top of, its own grants included. */
+  pay: PayDetails;
+  incomeId?: string;
+  isEstimated?: boolean;
 }
 
 export interface CountedAsset {

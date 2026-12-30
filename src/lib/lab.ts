@@ -1,10 +1,14 @@
 import type {
-  CashScenario, PayScenario, PurchaseScenario, Scenario, ScenarioLoan, SharesHeld, SharesScenario,
+  CashScenario, GrantScenario, PayDetails, PayScenario, PurchaseScenario, Scenario, ScenarioLoan, SharesHeld,
+  SharesScenario, StockGrant,
 } from "@/types/budget";
 import { loanBalances, loanPayment } from "@/lib/loan";
-import { pickSalary } from "@/lib/lab-own";
+import { isSameCompany, pickSalary } from "@/lib/lab-own";
 import { getMonthlyPay, getTaxOnShares, getYearlyPay, getYearlyRrsp, type Salary } from "@/lib/pay";
 import { projectNetWorth, type ProjectionInput } from "@/lib/projection";
+import {
+  formatSharePrice, getAddedPayouts, getPayouts, USUAL_VESTING, type Payout,
+} from "@/lib/stock";
 import { formatMoney, formatWholeMoney } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
@@ -31,6 +35,7 @@ const UNTITLED: Record<Scenario["kind"], string> = {
   cash: "Untitled change",
   pay: "Change in pay",
   shares: "Company stock",
+  grant: "Stock grant",
   purchase: "Untitled purchase",
   home: "Untitled purchase",
 };
@@ -184,9 +189,43 @@ export function getSharesOutcome({ holds, count, cost, price, pay }: SharesScena
   return { value, exercise, tax, after: value - exercise - tax };
 }
 
+export interface GrantOutcome {
+  /** What all of it is worth at today's price. */
+  value: number;
+  tax: number;
+  after: number;
+  /** What it adds, month by month. */
+  payouts: Payout[];
+}
+
+/** A new grant, on top of the salary and the stock that already comes with it. */
+export function getGrantOutcome({ id, label, startMonth, vesting, pay }: GrantScenario): GrantOutcome {
+  const payouts = getAddedPayouts(pay, startMonth, { ...vesting, id, name: label, start: startMonth });
+  const value = payouts.reduce((sum, payout) => sum + payout.value, 0);
+  const after = payouts.reduce((sum, payout) => sum + payout.after, 0);
+  return { value, tax: value - after, after, payouts };
+}
+
+/** The stock someone gets now, to go by when there's more. The latest, when there are several. */
+export function getLatestGrant(pay: PayDetails): StockGrant | undefined {
+  return (pay.grants ?? [])
+    .filter(({ isPrivate, price }) => !isPrivate && price > 0)
+    .reduce<StockGrant | undefined>((latest, grant) => (latest && latest.start >= grant.start ? latest : grant), undefined);
+}
+
+/** What the plan already expects from unvested stock that a what-if sells at another price. */
+export function getExpectedVests({ holds, label, count, pay }: SharesScenario, thisMonth: string): number {
+  if (holds !== "units" || !label.trim()) return 0;
+  const ids = new Set((pay.grants ?? []).filter(({ name }) => isSameCompany(name, label)).map(({ id }) => id));
+  const coming = getPayouts(pay, thisMonth).filter(({ grantId }) => ids.has(grantId));
+  const shares = coming.reduce((sum, payout) => sum + payout.shares, 0);
+  if (shares === 0) return 0;
+  return coming.reduce((sum, { after }) => sum + after, 0) * Math.min(1, count / shares);
+}
+
 /** Pay and stock come down to money in or out, which is all a simulation or a link needs. */
 export function toMoney(
-  scenario: CashScenario | PayScenario | SharesScenario,
+  scenario: CashScenario | PayScenario | SharesScenario | GrantScenario,
   { thisMonth, annualInflation = 0 }: Pick<SimulationInput, "thisMonth" | "annualInflation">,
 ): CashScenario {
   if (scenario.kind === "cash") return scenario;
@@ -196,13 +235,22 @@ export function toMoney(
     const { monthlyTakeHome, monthlyRrsp } = getPayChange(scenario);
     return { ...base, amount: monthlyTakeHome, repeats: "monthly", ...(monthlyRrsp !== 0 && { intoRrsp: monthlyRrsp }) };
   }
+  if (scenario.kind === "grant") {
+    const { after: amount, payouts } = getGrantOutcome(scenario);
+    const parts = payouts.map(({ month, after }) => ({
+      after: monthsBetween(startMonth, month),
+      share: amount === 0 ? 0 : after / amount,
+    }));
+    return { ...base, amount, repeats: "once", parts };
+  }
   const { counted } = scenario;
   // What the plan already expects them to be worth by then
   const expected = counted
     ? counted.value *
       ((1 + counted.annualRate / 1200) / (1 + annualInflation / 100) ** (1 / 12)) ** getStart(scenario, thisMonth)
     : 0;
-  return { ...base, amount: getSharesOutcome(scenario).after - expected, repeats: "once" };
+  const amount = getSharesOutcome(scenario).after - expected - getExpectedVests(scenario, thisMonth);
+  return { ...base, amount, repeats: "once" };
 }
 
 export interface BreakdownLine {
@@ -211,7 +259,7 @@ export interface BreakdownLine {
 }
 
 /** Where a raise or a sale goes, from the whole of it to what reaches you. */
-export function getBreakdown(scenario: PayScenario | SharesScenario): BreakdownLine[] {
+export function getBreakdown(scenario: PayScenario | SharesScenario | GrantScenario): BreakdownLine[] {
   const lines = (all: BreakdownLine[]) => all.filter(({ amount }, index) => index === 0 || Math.abs(amount) >= 0.5);
   if (scenario.kind === "pay") {
     const { gross, deductions, ownRrsp, takeHome, employerRrsp } = getPayChange(scenario);
@@ -223,6 +271,15 @@ export function getBreakdown(scenario: PayScenario | SharesScenario): BreakdownL
       ]),
       { label: "Take-home a year", amount: takeHome },
       ...(Math.abs(employerRrsp) >= 0.5 ? [{ label: "Employer’s RRSP match, on top", amount: employerRrsp }] : []),
+    ];
+  }
+  if (scenario.kind === "grant") {
+    const { vesting } = scenario;
+    const { value, tax, after } = getGrantOutcome(scenario);
+    return [
+      { label: `${vesting.shares.toLocaleString("en-US")} at ${formatSharePrice(vesting)}`, amount: value },
+      { label: "Tax, as they vest", amount: -tax },
+      { label: "Reaches you", amount: after },
     ];
   }
   const { value, exercise, tax, after } = getSharesOutcome(scenario);
@@ -245,6 +302,8 @@ export interface Timeline {
   start: number;
   /** Paid (negative) or received once, in the first month. */
   once: number;
+  /** Received in parts, on top of `once`, such as stock that vests. */
+  parts: number[];
   /** Regular money in or out, as you'd see it in your account. */
   recurring: number[];
   /** The same in today's dollars. */
@@ -269,12 +328,16 @@ export function getTimeline(
     Array.from({ length: months + 1 }, (_, month) => (month < start ? 0 : valueAt(month - start)));
 
   if (!isPurchase(scenario)) {
-    const { amount, repeats, intoRrsp = 0 } = toMoney(scenario, { thisMonth, annualInflation });
+    const { amount, repeats, intoRrsp = 0, parts } = toMoney(scenario, { thisMonth, annualInflation });
     const isMonthly = repeats === "monthly";
     const recurring = byMonth(() => (isMonthly ? amount : 0));
+    const isSplit = !isMonthly && parts !== undefined;
     return {
       start,
-      once: isMonthly ? 0 : amount,
+      once: isMonthly || isSplit ? 0 : amount,
+      parts: byMonth((since) =>
+        isSplit ? parts.reduce((sum, { after, share }) => (after === since ? sum + amount * share : sum), 0) : 0,
+      ),
       recurring,
       realRecurring: recurring,
       equity: byMonth(() => 0),
@@ -304,6 +367,7 @@ export function getTimeline(
   return {
     start,
     once: -(summary ? price - summary.borrowed : price),
+    parts: byMonth(() => 0),
     recurring: byMonth((since) => running - paymentAt(since)),
     realRecurring: byMonth((since) => running - paymentAt(since) / inflated(since)),
     equity: byMonth((since) => {
@@ -380,7 +444,7 @@ export function simulate(input: SimulationInput): Simulation {
     timelines.reduce((sum, timeline) => sum + timeline.recurring[month], 0);
   const cashAt = (month: number) =>
     timelines.reduce(
-      (sum, timeline) => sum + (timeline.start === month ? timeline.once : 0),
+      (sum, timeline) => sum + (timeline.start === month ? timeline.once : 0) + timeline.parts[month],
       0,
     ) + timelines.reduce((sum, timeline) => sum + timeline.realRecurring[month], 0);
   const lockedInAt = (month: number) =>
@@ -609,7 +673,18 @@ export function getAnswer(
   }
   const stock = active.filter((scenario) => scenario.kind === "shares").map(getSharesOutcome);
   const isStockOnly = stock.length === active.length;
-  const received = stock.reduce((sum, { after }) => sum + after, 0) + once;
+  const grants = active.filter((scenario) => scenario.kind === "grant").map(getGrantOutcome);
+  const vested = grants.reduce((sum, { after }) => sum + after, 0);
+  if (grants.length > 0 && grants.length === active.length) {
+    const last = grants.flatMap(({ payouts }) => payouts.map(({ month }) => month)).sort().at(-1);
+    return {
+      label: `${would} get after tax`,
+      amount: vested,
+      detail: `${formatWholeMoney(grants.reduce((sum, { value }) => sum + value, 0))} before it${last ? `, vesting until ${monthName(last)}` : ""}`,
+      isShort: false,
+    };
+  }
+  const received = stock.reduce((sum, { after }) => sum + after, 0) + once + vested;
   if (stock.length > 0 && isStockOnly) {
     const value = stock.reduce((sum, outcome) => sum + outcome.value, 0);
     const tax = stock.reduce((sum, outcome) => sum + outcome.tax, 0);
@@ -624,7 +699,9 @@ export function getAnswer(
     };
   }
   if (received > 0.5 && Math.abs(monthlyChange) < 0.5) {
-    return { label: `${would} get`, amount: received, detail: "Once, on top of a normal month", isShort: false };
+    const isSplit = active.some((scenario) => scenario.kind === "grant" || (scenario.kind === "cash" && scenario.parts));
+    const detail = isSplit ? "In parts, on top of a normal month" : "Once, on top of a normal month";
+    return { label: `${would} get`, amount: received, detail, isShort: false };
   }
   const then = left + monthlyChange;
   const isShort = then < -0.5;
@@ -643,7 +720,7 @@ export function getAnswer(
 // Starting points
 // ---------------------------------------------------------------------------
 
-export type ScenarioTemplate = "purchase" | "car" | "home" | "pay" | "monthly" | "shares";
+export type ScenarioTemplate = "purchase" | "car" | "home" | "pay" | "monthly" | "shares" | "grant";
 
 /** Typical Canadian rates, December 2026. Only a starting point: all editable. */
 const CAR_LOAN_RATE = 6.5;
@@ -702,6 +779,20 @@ export function createScenario(
         price: 50,
         ...pickSalary(salary ?? NO_SALARY),
       };
+    case "grant": {
+      const tied = pickSalary(salary ?? NO_SALARY);
+      const { name, shares = 1_000, ...now } = getLatestGrant(tied.pay) ?? {};
+      const { price = 40, currency = "CAD", rate, ...schedule } = { ...USUAL_VESTING, ...now };
+      const { months, every, cliff } = schedule;
+      return {
+        ...base,
+        kind: "grant",
+        // Theirs already, so it isn't a suggestion
+        label: name ? `${name} refresher` : "",
+        vesting: { shares, price, currency, ...(rate !== undefined && { rate }), months, every, cliff },
+        ...tied,
+      };
+    }
     case "pay":
       if (salary && salary.pay.gross > 0) {
         return {
@@ -730,6 +821,10 @@ export function createBlankScenario(...args: Parameters<typeof createScenario>):
   if (scenario.kind === "cash") return { ...scenario, amount: 0 };
   if (scenario.kind === "pay") return { ...scenario, gross: 0 };
   if (scenario.kind === "shares") return { ...scenario, count: 0, price: 0 };
+  if (scenario.kind === "grant") {
+    const price = getLatestGrant(scenario.pay)?.price ?? 0;
+    return { ...scenario, vesting: { ...scenario.vesting, shares: 0, price } };
+  }
   const { loan } = scenario;
   return { ...scenario, price: 0, ...(loan && { loan: { ...loan, downPayment: 0 } }) };
 }
@@ -755,6 +850,8 @@ export function hasAmount(scenario: Scenario): boolean {
       return scenario.gross > 0;
     case "shares":
       return scenario.count > 0 && scenario.price > 0;
+    case "grant":
+      return scenario.vesting.shares > 0 && scenario.vesting.price > 0;
     default:
       return scenario.price > 0;
   }

@@ -2,7 +2,7 @@
 
 import { useId, useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChartLine, ChevronDown, Car, House, Repeat, ShoppingBag, TrendingDown, TrendingUp } from "lucide-react";
+import { CalendarClock, ChartLine, ChevronDown, Car, House, Repeat, ShoppingBag, TrendingDown, TrendingUp } from "lucide-react";
 import { Money } from "@/components/dashboard/money";
 import { getCategoryColorByIndex, getGradientEnd, type DesignLanguage } from "@/lib/design-language";
 import { VOICES, type Voice } from "@/lib/lab";
@@ -40,6 +40,7 @@ export function getTintColor(tint: number, designLanguage: DesignLanguage): stri
 export function getScenarioIcon(scenario: Scenario) {
   if (scenario.kind === "home") return House;
   if (scenario.kind === "shares") return ChartLine;
+  if (scenario.kind === "grant") return CalendarClock;
   if (scenario.kind === "pay") return scenario.gross < scenario.pay.gross ? TrendingDown : TrendingUp;
   if (scenario.kind !== "cash") {
     return /\b(car|truck|suv|van)\b/i.test(scenario.label) ? Car : ShoppingBag;

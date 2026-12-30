@@ -26,6 +26,8 @@ import {
   addMonths,
   getAmortization,
   getBreakdown,
+  getExpectedVests,
+  getGrantOutcome,
   getPayChange,
   getSharesOutcome,
   isPurchase,
@@ -46,9 +48,10 @@ import {
 import { tintOf } from "@/lib/lab-colors";
 import { REGIONS, TAX_YEAR } from "@/lib/canada-tax";
 import type { LabOwn } from "@/lib/lab-own";
+import { countShares, describeMonths } from "@/lib/stock";
 import { getProjection, type LabBasis } from "@/lib/lab-share";
 import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
-import type { PayScenario, PurchaseScenario, Scenario, ScenarioLoan, SharesScenario } from "@/types/budget";
+import type { GrantScenario, PayScenario, PurchaseScenario, Scenario, ScenarioLoan, SharesScenario } from "@/types/budget";
 
 const HORIZONS = ["1", "3", "5", "10", "20", "30"] as const;
 export type Horizon = (typeof HORIZONS)[number];
@@ -192,7 +195,9 @@ export function LabBoard({
     (scenario): scenario is PurchaseScenario & { loan: ScenarioLoan } =>
       isPurchase(scenario) && scenario.loan !== undefined,
   );
-  const taxed = active.filter((scenario) => scenario.kind === "pay" || scenario.kind === "shares");
+  const taxed = active.filter(
+    (scenario) => scenario.kind === "pay" || scenario.kind === "shares" || scenario.kind === "grant",
+  );
   // Only known along with what there is to spend
   const shortfall = basis.worth ? result.shortfall : null;
 
@@ -368,7 +373,7 @@ export function LabBoard({
                 />
               ))}
               {taxed.map((scenario) => (
-                <Breakdown key={scenario.id} scenario={scenario} />
+                <Breakdown key={scenario.id} scenario={scenario} thisMonth={thisMonth} />
               ))}
               {/* Everyday spending doesn't need this. Only what takes more than a month's spare money */}
               {basis.worth && result.opportunityCost > 0.5 && result.spent > Math.max(0, leftNow) && (
@@ -435,6 +440,10 @@ function toLane(scenario: Scenario, thisMonth: string, months: number): Omit<Lan
   const from = getStart(scenario, thisMonth);
   const on = (month: number) => monthName(addMonths(thisMonth, month), "short");
   const base = { id: scenario.id, name: nameOf(scenario), from };
+  if (scenario.kind === "grant") {
+    const to = from + scenario.vesting.months;
+    return { ...base, to, detail: `vested ${on(to)}` };
+  }
   if (!isPurchase(scenario)) {
     return scenario.kind === "pay" || (scenario.kind === "cash" && scenario.repeats === "monthly")
       ? { ...base, to: months, detail: `from ${on(from)}` }
@@ -449,6 +458,7 @@ function toLane(scenario: Scenario, thisMonth: string, months: number): Omit<Lan
 function describeCost(scenario: Scenario): string {
   if (scenario.kind === "pay") return `${signed(getPayChange(scenario).takeHome)}/yr`;
   if (scenario.kind === "shares") return signed(getSharesOutcome(scenario).after);
+  if (scenario.kind === "grant") return signed(getGrantOutcome(scenario).after);
   if (scenario.kind !== "cash") {
     return formatWholeMoney(scenario.kind === "home" ? scenario.price : getCost(scenario).total);
   }
@@ -462,9 +472,13 @@ function describe(scenario: Scenario, thisMonth: string): string {
     const { count, holds } = scenario;
     return `${count.toLocaleString("en-US")} ${holds === "units" ? "RSUs" : holds}, sold ${startsAt}, after tax`;
   }
+  if (scenario.kind === "grant") {
+    const { shares, months } = scenario.vesting;
+    return `${countShares(shares)} over ${describeMonths(months)} from ${startsAt}, after tax`;
+  }
   if (scenario.kind === "cash") {
     const amount = signed(scenario.amount, formatMoney);
-    return scenario.repeats === "monthly" ? `${amount}/mo from ${startsAt}` : `${amount} in ${startsAt}`;
+    return scenario.repeats === "monthly" ? `${amount}/mo from ${startsAt}` : `${amount} ${scenario.parts ? "in parts from" : "in"} ${startsAt}`;
   }
   if (!scenario.loan) return `${formatWholeMoney(scenario.price)} in ${startsAt}`;
   return `${formatWholeMoney(summarizeLoan(scenario, scenario.loan).payment)}/mo from ${startsAt}`;
@@ -555,9 +569,16 @@ function Figure({
 }
 
 /** What tax leaves of a raise or a sale. */
-function Breakdown({ scenario }: { scenario: PayScenario | SharesScenario }) {
+function Breakdown({
+  scenario,
+  thisMonth,
+}: {
+  scenario: PayScenario | SharesScenario | GrantScenario;
+  thisMonth: string;
+}) {
   const lines = getBreakdown(scenario);
   const { pay, isEstimated } = scenario;
+  const expected = scenario.kind === "shares" ? getExpectedVests(scenario, thisMonth) : 0;
   const isOptions = scenario.kind === "shares" && scenario.holds === "options";
   return (
     <div className="py-3">
@@ -581,10 +602,14 @@ function Breakdown({ scenario }: { scenario: PayScenario | SharesScenario }) {
           An estimate with {TAX_YEAR} rates for {REGIONS[pay.region].name}, on top of{" "}
           {isEstimated ? "about " : ""}
           {formatWholeMoney(pay.gross)} a year before tax.
+          {scenario.kind === "grant" &&
+            ` Taxed as pay in the year each part vests${pay.grants ? ", after the stock you already get" : ""}, at today’s price.`}
           {scenario.kind === "shares" &&
             " As if everything were sold in one month. Alternative minimum tax, which can apply to a large sale, isn’t included."}
           {scenario.kind === "shares" && scenario.counted &&
             ` The chart takes off the ${formatWholeMoney(scenario.counted.value)} your plan already counts for them.`}
+          {expected >= 0.5 &&
+            ` The chart takes off the ${formatWholeMoney(expected)} after tax that your salary’s own grant was going to bring.`}
           {isOptions &&
             ` Assumes the deduction for employee stock options, which most qualify for${pay.region === "QC" ? " (25% in Quebec)" : ""}.`}
         </p>

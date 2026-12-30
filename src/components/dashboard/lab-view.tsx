@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
-import { Car, ChartLine, ChevronRight, House, Plus, Repeat, ShoppingBag, TrendingDown } from "lucide-react";
+import { CalendarClock, Car, ChartLine, ChevronRight, House, Plus, Repeat, ShoppingBag, TrendingDown } from "lucide-react";
 import { EmptyView } from "@/components/dashboard/flow-view";
 import { focusRow, LabBoard, type Horizon } from "@/components/dashboard/lab-board";
 import { NumberField } from "@/components/dashboard/lab-fields";
@@ -36,6 +36,7 @@ const TEMPLATES: { id: ScenarioTemplate; title: string; Icon: typeof Car }[] = [
   { id: "pay", title: "Change in pay", Icon: TrendingDown },
   { id: "monthly", title: "New monthly cost", Icon: Repeat },
   { id: "shares", title: "Company stock", Icon: ChartLine },
+  { id: "grant", title: "More stock that vests", Icon: CalendarClock },
 ];
 
 const NO_SCENARIOS: Scenario[] = [];

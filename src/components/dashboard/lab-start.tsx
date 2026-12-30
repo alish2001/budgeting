@@ -13,6 +13,7 @@ import {
   addMonths,
   createScenario,
   describeInLeftover,
+  getGrantOutcome,
   getPayChange,
   getSharesOutcome,
   isPurchase,
@@ -31,7 +32,7 @@ interface Idea {
   verb?: "got" | "sold";
   /** How it's paid for, when that isn't in full. */
   terms?: string;
-  template?: "car" | "home" | "pay" | "shares";
+  template?: "car" | "home" | "pay" | "shares" | "grant";
   price?: number;
 }
 
@@ -44,6 +45,7 @@ const IDEAS: Idea[] = [
   { item: "a home?", terms: "$700,000 over 25 years, 20% down", template: "home" },
   { item: "a mattress?", price: 4_500 },
   { item: "my shares?", verb: "sold", terms: "1,000 of them at $50, after tax", template: "shares" },
+  { item: "more stock?", verb: "got", terms: "After tax, as it vests over time", template: "grant" },
   { item: "an island?", price: 1_200_000 },
   { item: "an e-bike?", price: 3_000 },
   { item: "a T. rex?", price: 8_000_000 },
@@ -67,6 +69,8 @@ function getFigure(scenario: Scenario): number {
       return getPayChange(scenario).monthlyTakeHome;
     case "shares":
       return getSharesOutcome(scenario).after;
+    case "grant":
+      return getGrantOutcome(scenario).after;
     default:
       return scenario.loan ? summarizeLoan(scenario, scenario.loan).payment : scenario.price;
   }
