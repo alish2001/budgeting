@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from "react";
 import { localToday } from "@/lib/bank-csv";
-import { HAS_BACKEND } from "@/lib/has-backend";
 import {
   clearSharedFromUrl,
   getBudgetCodeFromUrl,
@@ -21,7 +20,7 @@ function subscribe(onChange: () => void) {
 
 function readView(): DashboardView {
   const view = new URLSearchParams(window.location.search).get("view");
-  if (view === "transactions" || view === "explore" || (HAS_BACKEND && view === "settings")) return view;
+  if (view === "transactions" || view === "explore" || view === "settings") return view;
   return DASHBOARD_VIEWS.find((candidate) => candidate === view) ?? "plan";
 }
 
