@@ -18,7 +18,6 @@ import { Button } from "@/components/ui/button";
 import { readStoredPlanHasData, useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
 import { isSamplePlan } from "@/lib/sample-plan";
-import { readStoredLens } from "@/lib/lens-storage";
 import { signOut } from "@/lib/account";
 import { hasSeenTour, markTourSeen } from "@/lib/tour-storage";
 import { loadLater } from "@/lib/load-later";
@@ -124,7 +123,7 @@ export function Dashboard() {
 
   /** Straight out, unless something would be lost. */
   const leave = useCallback(async () => {
-    if (readStoredLens() || (await signOut()) !== "done") setDialog("sign-out");
+    if ((await signOut()) !== "done") setDialog("sign-out");
   }, []);
 
   useEffect(() => {

@@ -56,9 +56,59 @@ test("reads a file, keeps it, and never puts it in the address", async ({ page }
   await page.locator('[data-bubble="Food"]').click();
   await expect(total(page)).toHaveText("$150");
   expect(page.url()).toMatch(/\/\?view=explore$/);
-  await page.getByRole("button", { name: "Remove" }).click();
-  await page.getByRole("button", { name: "Put back what I removed" }).click();
-  await expect(total(page)).toHaveText("$150");
+});
+
+/** Purchases as a sync leaves them, with nothing described yet. */
+const SYNCED = {
+  transactions: [
+    { id: "lunchmoney:1", date: "2026-01-02", label: "Slice Theory", amount: 20, category: "Dining › Restaurants" },
+    { id: "lunchmoney:2", date: "2026-01-09", label: "Slice Theory", amount: 30, category: "Dining › Restaurants" },
+    { id: "lunchmoney:3", date: "2026-01-05", label: "Green Basket", amount: 100, category: "Groceries" },
+    { id: "lunchmoney:4", date: "2026-01-20", label: "Green Basket", amount: 40, category: "Groceries" },
+    { id: "lunchmoney:5", date: "2026-01-21", label: "Card payment", amount: 900, target: "skip" },
+  ],
+  rules: {},
+  names: {},
+};
+
+test("shows synced purchases by themselves, and a file only describes them", async ({ page }) => {
+  await page.addInitScript((spending) => {
+    localStorage.setItem("oversight-tour-seen", "true");
+    if (!localStorage.getItem("oversight-spending-v1")) localStorage.setItem("oversight-spending-v1", spending);
+  }, JSON.stringify(SYNCED));
+  await page.goto("/?view=explore");
+  await expect(total(page)).toHaveText("$190");
+  await expect(page.locator('[data-bubble="Dining"]')).toBeVisible();
+
+  await page.getByRole("button", { name: "Describe with AI…" }).click();
+  await page.getByLabel("Tagged spending file").setInputFiles({
+    name: "oversight-spending.json", mimeType: "application/json", buffer: Buffer.from(FILE),
+  });
+  // January is here already, so the Mystery Shop doesn't join it. The later Green Basket is described too.
+  await expect(page.getByText("1 purchase in the file didn’t match any of yours")).toBeVisible();
+  await expect(total(page)).toHaveText("$190");
+  await list(page).filter({ hasText: "Food" }).click();
+  await expect(list(page).filter({ hasText: "Groceries" })).toContainText("$140");
+
+  await page.getByRole("button", { name: "Back to All spending" }).click();
+  await page.getByRole("button", { name: "Remove tags" }).click();
+  await expect(page.locator('[data-bubble="Dining"]')).toBeVisible();
+  await page.getByRole("banner").getByRole("button", { name: "Undo" }).click();
+  await expect(page.locator('[data-bubble="Food"]')).toBeVisible();
+});
+
+test("a file from before tags were stored with purchases moves over once", async ({ page }) => {
+  await page.addInitScript((file) => {
+    localStorage.setItem("oversight-tour-seen", "true");
+    if (!sessionStorage.getItem("seeded")) localStorage.setItem("oversight-lens-v1", file);
+    sessionStorage.setItem("seeded", "true");
+  }, FILE);
+  await page.goto("/?view=explore");
+  await expect(total(page)).toHaveText("$200");
+  expect(await page.evaluate(() => localStorage.getItem("oversight-lens-v1"))).toBeNull();
+  await page.reload();
+  await expect(total(page)).toHaveText("$200");
+  await expect(page.locator('[data-bubble="Food"]')).toBeVisible();
 });
 
 test("goes into bubbles and back out, by click, button and browser", async ({ page }) => {
