@@ -139,11 +139,13 @@ test.describe("trust", () => {
     await savings.fill("Fund 500");
     await savings.press("Enter");
     await page.getByRole("radio", { name: "Future", exact: true }).first().click();
+    await page.getByRole("button", { name: /what this assumes/i }).click();
     await expect(page.getByText("$500/mo")).toBeVisible();
     await page.getByRole("checkbox", { name: /keep what’s left over/i }).uncheck();
     await page.getByLabel("Yearly return").fill("0");
     await page.getByLabel("Yearly inflation").fill("0");
-    await page.getByRole("radio", { name: "1Y" }).click();
+    await page.getByRole("slider", { name: "How far ahead" }).press("Home");
+    await page.getByRole("slider", { name: "How far ahead" }).press("PageUp");
     await expect(headline(page)).toHaveText("$6,000");
   });
 
@@ -154,6 +156,11 @@ test.describe("trust", () => {
     await page.getByRole("radio", { name: "Future", exact: true }).first().click();
     const milestone = page.getByRole("listitem").filter({ hasText: "Work is optional" });
     const inflation = page.getByLabel("Yearly inflation");
+    const unfold = async () => {
+      await page.getByRole("button", { name: /milestones/i }).click();
+      await page.getByRole("button", { name: /what this assumes/i }).click();
+    };
+    await unfold();
     await expect(inflation).toHaveValue("2.1%");
     const before = await milestone.innerText();
     await inflation.fill("4");
@@ -162,6 +169,7 @@ test.describe("trust", () => {
     const after = await milestone.innerText();
     await page.waitForTimeout(600);
     await page.reload();
+    await unfold();
     await expect(inflation).toHaveValue("4%");
     await expect(milestone).toHaveText(after, { useInnerText: true });
   });

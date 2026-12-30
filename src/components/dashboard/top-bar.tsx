@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import { useTheme } from "next-themes";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -25,6 +26,8 @@ import {
 } from "lucide-react";
 import { AccountMenu } from "@/components/account/account-menu";
 import { InlineField } from "@/components/dashboard/category-section";
+import { LogoMark } from "@/components/dashboard/logo-mark";
+import type { LogoPlace } from "@/components/dashboard/ring-menu";
 import { Money } from "@/components/dashboard/money";
 import { Segmented } from "@/components/dashboard/segmented";
 import { Button } from "@/components/ui/button";
@@ -38,6 +41,7 @@ import {
 import { useBudget } from "@/lib/budget-context";
 import { HAS_BACKEND } from "@/lib/has-backend";
 import { hasPlanData } from "@/lib/budget-plan";
+import { getLogoState } from "@/lib/ring-shapes";
 import { summarizePlan } from "@/lib/plan-summary";
 import {
   openTransactions,
@@ -76,9 +80,22 @@ interface TopBarProps {
   onRenamingChange: (isRenaming: boolean) => void;
   onOpen: (dialog: DashboardDialog) => void;
   onOpenPalette: () => void;
+  /** Grows out of the logo, so it needs to know where that is. */
+  onOpenMenu: (origin: LogoPlace) => void;
   onDownloadBackup: () => void;
   onStartTour: () => void;
   onSignOut: () => void;
+}
+
+function getLogoPlace(button: HTMLElement): LogoPlace {
+  const turnOf = (ring: string) => {
+    const element = button.querySelector(ring);
+    return element ? (parseFloat(getComputedStyle(element).rotate) || 0) / 360 : 0;
+  };
+  return {
+    rect: button.querySelector("svg")!.getBoundingClientRect(),
+    turns: [turnOf(".logo-mark-outer"), turnOf(".logo-mark-inner")],
+  };
 }
 
 export function TopBar({
@@ -87,6 +104,7 @@ export function TopBar({
   onRenamingChange,
   onOpen,
   onOpenPalette,
+  onOpenMenu,
   onDownloadBackup,
   onStartTour,
   onSignOut,
@@ -108,6 +126,7 @@ export function TopBar({
   const period = usePeriod();
   const { spending: planned, leftover } = summarizePlan(state, period);
   const hasData = hasPlanData(state);
+  const logo = useMemo(() => getLogoState(state), [state]);
   // With an account button beside them, Redo and Share give way on medium screens
   const isDark = resolvedTheme === "dark";
 
@@ -119,7 +138,18 @@ export function TopBar({
       )}
     >
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:px-6 md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-        <div className="relative flex h-full min-w-0 flex-1 items-center">
+        <div className="@container relative flex h-full min-w-0 flex-1 items-center">
+          <button
+            type="button"
+            aria-label="Oversight menu"
+            aria-haspopup="dialog"
+            title="Menu (O)"
+            data-logo=""
+            onClick={(event) => onOpenMenu(getLogoPlace(event.currentTarget))}
+            className="-ml-2.5 mr-0.5 flex size-11 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <LogoMark logo={logo} className="size-6" />
+          </button>
           <AnimatePresence mode="popLayout" initial={false}>
             {showSummary && hasData && !isRenaming ? (
               <motion.div
@@ -128,11 +158,12 @@ export function TopBar({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 14 }}
                 transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="flex items-baseline gap-4 whitespace-nowrap"
+                // What doesn't fit wraps out of sight, so it never runs into the buttons
+                className="flex h-7 min-w-0 flex-wrap items-baseline gap-x-4 overflow-hidden whitespace-nowrap"
               >
                 <span className="flex items-baseline gap-1.5">
                   <Money whole value={planned} className="text-lg font-semibold tracking-tight tabular-nums" />
-                  <span className="text-xs text-muted-foreground">spent</span>
+                  <span className="text-xs text-muted-foreground @max-[16rem]:sr-only">spent</span>
                 </span>
                 <span className="flex items-baseline gap-1.5">
                   <Money
@@ -143,7 +174,7 @@ export function TopBar({
                       leftover < 0 ? "text-negative" : "text-positive",
                     )}
                   />
-                  <span className="text-xs text-muted-foreground">{leftover < 0 ? "over" : "left"}</span>
+                  <span className="text-xs text-muted-foreground @max-[16rem]:sr-only">{leftover < 0 ? "over" : "left"}</span>
                 </span>
               </motion.div>
             ) : (
@@ -155,7 +186,7 @@ export function TopBar({
                 transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                 className="flex min-w-0 items-center gap-2"
               >
-                <span className={cn("delight-serif-display text-lg font-semibold tracking-tight", hasData && "max-sm:sr-only")}>
+                <span data-wordmark="" className={cn("delight-serif-display text-lg font-semibold tracking-tight", hasData && "max-sm:sr-only")}>
                   Oversight
                 </span>
                 {hasData && (

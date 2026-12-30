@@ -15,7 +15,9 @@ export function BootShell() {
       <div aria-hidden="true">
         <div data-boot-in="plan empty flow future lab bare" className="border-b border-transparent pt-[env(safe-area-inset-top)]">
           <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:px-6 md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-            <div className="flex-1">
+            <div className="flex flex-1 items-center">
+              {/* The logo draws itself in here */}
+              <div className="-ml-2.5 mr-0.5 h-11 w-11 shrink-0" />
               <Wordmark className="boot-wordmark" />
               <div className="boot-plan-name h-3.5 w-24 rounded bg-muted" />
             </div>
@@ -88,7 +90,11 @@ export function BootShell() {
             numbers first.
           </p>
 
-          <div data-boot-in="future shared-lab">
+          <div data-boot-in="future">
+            <Figure className="w-[4.4em] text-[clamp(1.75rem,8vw,4.5rem)]" />
+            <Figure className="w-[3.6em] text-[clamp(3.25rem,16vw,9rem)] sm:-mt-4" />
+          </div>
+          <div data-boot-in="shared-lab">
             <Block className="h-5 w-48" />
             <Figure className="mt-3 w-[2.6em] text-[clamp(3rem,13vw,6.5rem)]" />
           </div>
