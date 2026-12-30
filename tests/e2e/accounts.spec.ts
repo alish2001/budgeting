@@ -266,7 +266,7 @@ test("Explore shows the account's purchases and tags on another device", async (
   await expect.poll(() => stored(page)).toEqual(["oversight-tour-seen"]);
 });
 
-test("a legacy owner keeps the browser copy through a failed migration and can recover it from the database", async ({ page }) => {
+test("an existing session discards stale browser finances after loading the account", async ({ page }) => {
   await signUp(page, newEmail());
   await addItem(page, "Pottery 85");
   await expect.poll(() => stored(page)).not.toContain("oversight-unsaved");
@@ -276,21 +276,13 @@ test("a legacy owner keeps the browser copy through a failed migration and can r
     ], rules: {}, names: {} }));
     localStorage.setItem("oversight-synced", JSON.stringify({ revision: 1, seen: { car: 75 } }));
   });
-  await page.route("**/api/state/recovery", route => route.fulfill({ status: 413 }));
-  await page.reload();
-  await expect(page.getByText("Too much data to save at once")).toBeVisible();
-  expect(await stored(page)).toContain("oversight-spending-v1");
-  await page.unroute("**/api/state/recovery");
-  await page.getByRole("button", { name: "Try again", exact: true }).click();
-  await expect.poll(() => stored(page)).not.toContain("oversight-spending-v1");
-  expect(await stored(page)).not.toContain("oversight-synced");
-  const data = await page.evaluate(async () => {
-    const { token } = await (await fetch("/api/auth/token")).json();
-    const headers = { authorization: "Bearer " + token };
-    const path = "/api/state/recovery";
-    const [copy] = await (await fetch(path, { headers })).json();
-    return (await (await fetch(path + "?snapshot=" + copy.snapshot + "&part=0", { headers })).json()).payload;
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.url().includes("/api/state") && request.method() !== "GET") writes.push(request.url());
   });
-  expect(data).toContain("Legacy tea");
+  await page.reload();
   await expect(page.getByText("Pottery").first()).toBeVisible();
+  expect(await stored(page)).not.toContain("oversight-spending-v1");
+  expect(await stored(page)).not.toContain("oversight-synced");
+  expect(writes).toEqual([]);
 });

@@ -91,7 +91,6 @@ export function hasUnsaved(): boolean {
   return window.localStorage.getItem(UNSAVED_KEY) !== null;
 }
 
-export const GUEST_KEY = "oversight-entering";
 export const isAwaitingAccount = (): boolean => readOwner() !== null;
 
 // Only a fresh signed-out session can write a guest plan. An expired tab

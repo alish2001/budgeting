@@ -61,7 +61,7 @@ import {
   normalizeSavedBudget,
 } from "@/lib/budget-normalize";
 import { HAS_BACKEND } from "@/lib/has-backend";
-import { GUEST_KEY, SYNCED_KEY, usesAccountStorage, isDeviceForgotten } from "@/lib/device";
+import { SYNCED_KEY, usesAccountStorage, isDeviceForgotten } from "@/lib/device";
 import { isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
 import { syncPay, withSavingsCategory } from "@/lib/pay";
 import {
@@ -393,14 +393,9 @@ function parsePersistedMeta(raw: string | null): PersistedMetaV3 | null {
 const financialKeys = [CURRENT_PLAN_STORAGE_KEY, SAVED_PLANS_STORAGE_KEY, SPENDING_STORAGE_KEY,
   LEGACY_CURRENT_BUDGET_KEY, LEGACY_SAVED_BUDGETS_KEY, APP_STATE_META_STORAGE_KEY, SYNCED_KEY, "oversight-lens-v1"];
 
-export function legacyBudget() {
-  const entries = financialKeys.filter(key => localStorage.getItem(key) !== null).map(key => [key, localStorage.getItem(key)]);
-  return entries.length ? JSON.stringify(Object.fromEntries(entries)) : null;
-}
-
 export function clearLegacyBudget() {
   if (isDeviceForgotten()) return;
-  for (const key of [...financialKeys, GUEST_KEY]) localStorage.removeItem(key);
+  for (const key of financialKeys) localStorage.removeItem(key);
 }
 
 const inAccount = () => HAS_BACKEND && usesAccountStorage();

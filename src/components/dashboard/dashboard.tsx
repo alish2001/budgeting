@@ -20,7 +20,6 @@ import { readStoredPlanHasData, useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
 import { isSamplePlan } from "@/lib/sample-plan";
 import { signOut, useOwner } from "@/lib/account";
-import { browserCopies } from "@/lib/browser-recovery";
 import { readAccount } from "@/lib/account-read";
 import { readOwner } from "@/lib/device";
 import { finishSaving } from "@/lib/sync-status";
@@ -135,12 +134,11 @@ export function Dashboard() {
     if (HAS_BACKEND && readOwner()) {
       // Never export only the month that happens to be open.
       const full = await finishSaving() && await readAccount("all").catch(() => null);
-      const copies = full && await browserCopies().catch(() => null);
-      if (!full || full instanceof Response || !copies) {
+      if (!full || full instanceof Response) {
         window.alert("Couldn’t download the full backup. Check your connection and try again.");
         return;
       }
-      backup = JSON.stringify({ ...JSON.parse(createBackup()), spending: full.spending, ...(copies.length && { browserRecovery: copies }) }, null, 2);
+      backup = JSON.stringify({ ...JSON.parse(createBackup()), spending: full.spending }, null, 2);
     }
     const url = URL.createObjectURL(new Blob([backup], { type: "application/json" }));
     const link = document.createElement("a");

@@ -24,4 +24,4 @@ A production Next.js build with an authenticated synthetic account and 50,000 pu
 | Change one amount | 234 B | 14 B |
 | Check after saving, HTTP 304 | 0 B | 0 B |
 
-The dashboard keeps visited months in tab memory. A new revision invalidates previously loaded months. Explore, Wrapped, exports and assistant purchase tools can request all pages, 1,000 rows at a time. A tab reload starts fresh. The first upgrade of a previously signed-in browser also uploads a recovery copy in bounded chunks. Recovery copies are included only on backup download.
+The dashboard keeps visited months in tab memory. A new revision invalidates previously loaded months. Explore, Wrapped, exports and assistant purchase tools can request all pages, 1,000 rows at a time. A tab reload starts fresh.

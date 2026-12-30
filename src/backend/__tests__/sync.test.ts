@@ -189,9 +189,6 @@ describe("starting over", () => {
     await importInApp(other);
     await run(me);
     await run(other);
-    await database.asUser(me, (db, space) => db.query(
-      "insert into browser_recovery (space_id,snapshot,part,parts,payload) values ($1,'old',0,1,'private')", [space]));
-    expect(await database.asUser(other, db => db.query("select payload from browser_recovery"))).toEqual([]);
     const [before, theirs] = [await read(me), await countAll(other)];
 
     await startOver(database, me, { keepKey: true, today: TODAY });

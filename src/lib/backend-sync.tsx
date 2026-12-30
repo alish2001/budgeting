@@ -7,20 +7,17 @@ import { fetchPerson, useOwner } from "@/lib/account";
 import { callApi } from "@/lib/api";
 import { useDashboardView, useTransactionsMonth } from "@/lib/url-state";
 import { readAccount, setAccountCount, setHistoryLoader } from "@/lib/account-read";
-import { preserveBrowser } from "@/lib/browser-recovery";
-import { clearLegacyBudget, legacyBudget, useBudget } from "@/lib/budget-context";
+import { clearLegacyBudget, useBudget } from "@/lib/budget-context";
 import { getWorths } from "@/lib/assets";
-import { isRecord, normalizePlan } from "@/lib/budget-normalize";
+import { normalizePlan } from "@/lib/budget-normalize";
 import {
   allowGuestStorage,
-  GUEST_KEY,
   forgetDevice,
   hasUnsaved,
   isDeviceForgotten,
   readOwner,
   setOwner,
   setUnsaved,
-  SYNCED_KEY,
   watchOwner,
 } from "@/lib/device";
 import { getLunchMoneySync, setLunchMoneySync, useLunchMoneySync } from "@/lib/lunch-money-sync";
@@ -41,20 +38,6 @@ const SAVE_TRIES = 12;
 const SAVE_WAIT_MS = 200;
 const NOTE_CLASS =
   "fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] left-4 z-40 inline-flex h-9 items-center gap-2 rounded-full border border-border bg-popover px-3 text-xs text-muted-foreground md:bottom-4";
-
-interface Synced {
-  revision: number;
-  seen: Record<string, number>;
-}
-
-function readSynced(): Synced | null {
-  try {
-    const value: unknown = JSON.parse(window.localStorage.getItem(SYNCED_KEY) ?? "null");
-    return isRecord(value) && typeof value.revision === "number" && isRecord(value.seen) ? (value as unknown as Synced) : null;
-  } catch {
-    return null;
-  }
-}
 
 const seenIn = (plan: BudgetPlan) => Object.fromEntries(getWorths(plan).map(({ id, value }) => [id, value]));
 const isSame = (a: Partial<Rebased>, b: Rebased) =>
@@ -117,7 +100,6 @@ export function BackendSync() {
     const owner = readOwner();
     if (person === null) {
       if (!agreed.current) {
-        if (owner && !legacyBudget()) localStorage.setItem(GUEST_KEY, owner.id);
         allowGuestStorage(true);
       }
       return setStatus("signed-out");
@@ -128,9 +110,7 @@ export function BackendSync() {
       return window.location.reload();
     }
     allowGuestStorage(false);
-    if (!owner) localStorage.setItem(GUEST_KEY, person.id);
     setOwner(person);
-    const synced = readSynced();
     const requested = wanted.current;
     const changing = !loaded.current.has(requested) && !loaded.current.has("all");
     const result = await readAccount(requested, changing ? undefined : revision.current).catch(() => new Response(null, { status: 503 }));
@@ -143,24 +123,10 @@ export function BackendSync() {
 
     const stored = result;
     setAccountCount(stored?.total ?? 0);
-    if (stored?.freshFrom && (synced || agreed.current) && (synced?.revision ?? revision.current) < stored.freshFrom) {
+    if (stored?.freshFrom && agreed.current && revision.current < stored.freshFrom) {
       // They started over on another device, so what's here is what they wiped
       forgetDevice();
       return window.location.reload();
-    }
-    // A legacy owner may have unsaved edits even when its dirty flag is
-    // missing. Protect the exact bytes before replacing anything. A fresh
-    // guest entering an existing account never uploads its plan.
-    if (!agreed.current) {
-      const data = legacyBudget();
-      const guest = localStorage.getItem(GUEST_KEY) === person.id;
-      // A multi-request first save could be interrupted after the first batch.
-      const large = !stored && (latest.current.spending.transactions.length > 1000 || (data && data.length > 120000));
-      if (data && (!guest || large)) {
-        const error = await preserveBrowser(data, synced?.revision).catch(() => new Response(null, { status: 503 }));
-        if (error) return fail(error);
-        if (isDeviceForgotten() || legacyBudget() !== data) return fail();
-      }
     }
     if (!stored) {
       if (agreed.current?.plan) return fail();
@@ -236,7 +202,7 @@ export function BackendSync() {
     if (!isRetry) setStatus("saving");
     try {
       const creating = !agreed.current.plan;
-      const seen = agreed.current.plan ? seenIn(agreed.current.plan) : readSynced()?.seen;
+      const seen = agreed.current.plan ? seenIn(agreed.current.plan) : undefined;
       const { spending, ...plans } = changes;
       const delta = spending && spendingPatch(agreed.current.spending ?? EMPTY_SPENDING, spending);
       let first = true;
