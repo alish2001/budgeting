@@ -16,6 +16,7 @@ const leftOver = (page: Page) => page.getByRole("region", { name: "Your month" }
 /** The plan keeps $3,000 a month. No inflation, so the sums are easy to follow. */
 async function openLab(page: Page) {
   await page.keyboard.press("3");
+  await page.getByRole("button", { name: /what this assumes/i }).click();
   await page.getByLabel("Yearly inflation").fill("0");
   await page.getByLabel("Yearly inflation").blur();
   await page.keyboard.press("4");

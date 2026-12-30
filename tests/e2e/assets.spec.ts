@@ -45,8 +45,9 @@ test("listing an asset takes it out of the net worth typed in earlier", async ({
   await page.keyboard.press("3");
   await page.getByLabel("Net worth today").fill("40000");
   await page.getByLabel("Net worth today").press("Enter");
+  await page.getByRole("button", { name: /milestones/i }).click();
   // All of it could be cash, so the emergency fund is there.
-  await expect(page.getByRole("listitem").filter({ hasText: "3 months of expenses" })).toContainText("Already there");
+  await expect(page.getByRole("listitem").filter({ hasText: "3 months of expenses" })).toContainText("You’re there");
 
   await page.getByRole("button", { name: "Add asset" }).click();
   const dialog = page.getByRole("dialog");
@@ -62,7 +63,7 @@ test("listing an asset takes it out of the net worth typed in earlier", async ({
   await expect(today.getByRole("button", { name: /^Edit asset RRSP: \$40,000/ })).toBeVisible();
   await expect(today).not.toContainText("Not listed yet");
   // Money locked in an RRSP isn't an emergency fund.
-  await expect(page.getByRole("listitem").filter({ hasText: "3 months of expenses" })).not.toContainText("Already there");
+  await expect(page.getByRole("listitem").filter({ hasText: "3 months of expenses" })).not.toContainText("You’re there");
 });
 
 test("an asset can be changed, removed and brought back", async ({ page }) => {
