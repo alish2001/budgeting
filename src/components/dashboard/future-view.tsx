@@ -42,6 +42,15 @@ const SEARCH_MONTHS = 720;
 
 /** Where today's plan leads, and what changing it would do. */
 export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
+  const { state } = useBudget();
+  // Apart, because the path measures its place once, when it first appears
+  if (!hasPlanData(state) && (state.settings.assets?.length ?? 0) === 0) {
+    return <EmptyView text="Add some income and spending to see where it leads." />;
+  }
+  return <Path heroRef={heroRef} />;
+}
+
+function Path({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
   const { state, updateSettings } = useBudget();
   const { openAsset, openDebt } = useDetailDialogs();
   const [index, setIndex] = useState(FIRST_LOOK);
@@ -146,10 +155,6 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
     else return;
     event.preventDefault();
   };
-
-  if (!hasPlanData(state) && !hasAssets) {
-    return <EmptyView text="Add some income and spending to see where it leads." />;
-  }
 
   return (
     <>

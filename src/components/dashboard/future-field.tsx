@@ -114,6 +114,7 @@ export function FutureField({ className, ...props }: FutureFieldProps) {
       const nice = [1, 2, 2.5, 5, 10].map((unit) => unit * power).find((unit) => unit >= rough)!;
       context.lineWidth = 1;
       context.textBaseline = "alphabetic";
+      const amounts: { text: string; y: number }[] = [];
       for (let amount = 0; amount <= now.top * 1.05; amount += nice) {
         const y = Math.round(yAt(amount)) + 0.5;
         const isUnderHeadline = y < headroom + 26;
@@ -122,11 +123,7 @@ export function FutureField({ className, ...props }: FutureFieldProps) {
         context.moveTo(isUnderHeadline && !narrow ? left() + goal.current.contentWidth * 0.62 : left(), y);
         context.lineTo(left() + goal.current.contentWidth, y);
         if (amount === 0 || !isUnderHeadline || !narrow) context.stroke();
-        if (amount > 0 && !isUnderHeadline) {
-          context.fillStyle = css(ink, 0.5);
-          context.textAlign = "left";
-          context.fillText(formatCompactMoney(amount), left(), y - 6);
-        }
+        if (amount > 0 && !isUnderHeadline) amounts.push({ text: formatCompactMoney(amount), y: y - 6 });
       }
       // Years along the bottom
       const year = new Date().getFullYear();
@@ -238,6 +235,15 @@ export function FutureField({ className, ...props }: FutureFieldProps) {
         context.fillStyle = css(ink, isPast ? 1 : 0.6);
         context.textAlign = alignsLeft ? "left" : "right";
         context.fillText(marker.label, alignsLeft ? x + 7 : x - 7, textY);
+      }
+
+      // An amount gives way to a milestone's name in the same spot
+      context.fillStyle = css(ink, 0.5);
+      context.textAlign = "left";
+      for (const { text, y } of amounts) {
+        const to = left() + context.measureText(text).width + 6;
+        if (taken.some((name) => name.from < to && Math.abs(name.y - y) < 16)) continue;
+        context.fillText(text, left(), y);
       }
 
       // Where you are
