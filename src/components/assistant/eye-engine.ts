@@ -19,7 +19,7 @@ const PUPIL = 0.25;
 
 /** The O's rings around the pupil, thinner towards the middle: flat, cut off square, and always centred on it. */
 const RINGS = [
-  { radius: 0.492, width: 0.116, gaps: [0, 0.62], speed: 1, colors: ["#2cc4ff", "#6f7bff", "#c86bff", "#ff5f9f", "#2cc4ff"] },
+  { radius: 0.492, width: 0.116, gaps: [0, 0.62], speed: 1, colors: ["#fff", "#fff"] },
   { radius: 0.373, width: 0.062, gaps: [0.3], speed: -1.5, colors: ["#ff5f8f", "#ff9a45", "#ffd95a", "#ff9a45", "#ff5f8f"] },
   { radius: 0.3, width: 0.026, gaps: [0.75], speed: 2, colors: ["#4ee3a1", "#2cc4ff", "#4ee3a1"] },
 ];
