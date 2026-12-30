@@ -7,6 +7,7 @@ import loginTokens from "./0005_login_tokens.sql" with { type: "text" };
 import keepInSync from "./0006_keep_in_sync.sql" with { type: "text" };
 import transfers from "./0009_transfers.sql" with { type: "text" };
 import tagAngles from "./0007_tag_angles.sql" with { type: "text" };
+import startOver from "./0010_start_over.sql" with { type: "text" };
 
 /** In order. Never edit one that has run anywhere that matters; add another. */
 const MIGRATIONS: Record<string, string> = {
@@ -19,6 +20,7 @@ const MIGRATIONS: Record<string, string> = {
   "0007_tag_angles": tagAngles,
   // 0008 belongs to the assistant. Either can come first.
   "0009_transfers": transfers,
+  "0010_start_over": startOver,
 };
 
 /** Brings a database up to date, and does nothing to one that already is. */

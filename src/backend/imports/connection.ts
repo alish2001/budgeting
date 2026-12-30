@@ -4,7 +4,8 @@ import { syncLunchMoney } from "@/backend/imports/sync";
 import { findAssets, saveRecords, type ImportCounts } from "@/backend/imports/write";
 import { bankOfCanada, refreshMarketPrices } from "@/backend/prices/market";
 import type { Vault } from "@/backend/vault";
-import { LunchMoneyError, type LunchMoneyFailure } from "@/lib/lunch-money";
+import type { ImportedData } from "@/lib/account-import";
+import { LunchMoneyError, readLunchMoney, type LunchMoneyFailure } from "@/lib/lunch-money";
 import type { LunchMoneyConnection } from "@/lib/lunch-money-connection";
 
 /** Long enough for years of purchases, short enough for any host to allow. */
@@ -19,6 +20,7 @@ export function getConnection(database: Database, userId: string, vault: Vault |
   return find(database, userId).then((row) => ({
     canSave: vault !== null,
     isSaved: row?.sealed != null,
+    isPaused: row?.sealed != null && row.is_paused,
     lastSyncedAt: row?.sealed != null && row.last_synced_at ? new Date(row.last_synced_at).toISOString() : null,
     problem: row?.sealed != null ? (row.problem as LunchMoneyFailure | null) : null,
   }));
@@ -30,33 +32,37 @@ interface Row {
   last_synced_at: string | Date | null;
   reads_since: string | null;
   problem: string | null;
+  is_paused: boolean;
 }
 
 /** As the person first, so only their own connection is ever looked up as the system. */
 async function find(database: Database, userId: string): Promise<Row | null> {
   const [row] = await database.asUser(userId, (db) =>
-    db.query<Omit<Row, "sealed">>("select id, last_synced_at, reads_since, problem from connections where source = $1 and external_id = ''", [LUNCH_MONEY]));
+    db.query<Omit<Row, "sealed">>("select id, last_synced_at, reads_since, problem, is_paused from connections where source = $1 and external_id = ''", [LUNCH_MONEY]));
   if (!row) return null;
   const [key] = await database.asSystem((db) => db.query<{ sealed: string }>("select sealed from connection_keys where connection_id = $1", [row.id]));
   return { ...row, sealed: key?.sealed ?? null };
 }
 
 export interface SaveKey {
-  key: string;
+  /** Null goes on with the one that's saved. */
+  key: string | null;
   /** The first day to keep up with. Null keeps the one from before. */
   since: string | null;
   /** App ids of accounts the person chose not to bring in. */
   leftOut: string[];
 }
 
-/** Tries a key, then keeps it. Throws a LunchMoneyError for one that doesn't work. */
-export async function saveKey(database: Database, userId: string, vault: Vault, { key, since, leftOut }: SaveKey): Promise<void> {
+/** Tries a key, then keeps it, and starts syncing if that was paused. Throws a LunchMoneyError for one that doesn't work. */
+export async function saveKey(database: Database, userId: string, vault: Vault, { key: newKey, since, leftOut }: SaveKey): Promise<void> {
+  const key = newKey ?? (await readKey(database, userId, vault));
+  if (!key) throw new LunchMoneyError("key");
   const me = await askWhoseKey({ key, signal: AbortSignal.timeout(TIME_LIMIT_MS), wait });
   const currency = typeof me.primary_currency === "string" ? me.primary_currency.toUpperCase() : "CAD";
   const id = await database.asUser(userId, async (db, spaceId) => {
     const [connection] = await db.query<{ id: string }>(
       `insert into connections (space_id, source, reads_since) values ($1, $2, $3)
-       on conflict (space_id, source, external_id) do update set reads_since = coalesce(excluded.reads_since, connections.reads_since), problem = null, last_synced_at = null
+       on conflict (space_id, source, external_id) do update set reads_since = coalesce(excluded.reads_since, connections.reads_since), problem = null, last_synced_at = null, is_paused = false
        returning id`, [spaceId, LUNCH_MONEY, since]);
     // Pointing at nothing is how an account that isn't wanted is remembered.
     await saveRecords(db, spaceId, connection.id, "account",
@@ -102,10 +108,23 @@ export type SyncResult = { counts: ImportCounts } | { problem: LunchMoneyFailure
 /** Its rates are only worth a short wait. */
 const centralBank = bankOfCanada((url) => fetch(url, { signal: AbortSignal.timeout(5000) }));
 
-/** Null when there is no key saved. A sync that fails changes nothing but `problem`. */
+async function readKey(database: Database, userId: string, vault: Vault): Promise<string | null> {
+  const row = await find(database, userId);
+  return row?.sealed ? open(vault, row.sealed, row.id) : null;
+}
+
+/** For the in-app importer, when the person has a key saved: their browser can't have it back. */
+export async function readWithSavedKey(database: Database, userId: string, vault: Vault, since: string, until: string): Promise<ImportedData | null> {
+  const key = await readKey(database, userId, vault);
+  return key
+    ? readLunchMoney({ key, since, until, signal: AbortSignal.timeout(TIME_LIMIT_MS), onProgress: () => {}, wait, api: process.env.LUNCH_MONEY_API })
+    : null;
+}
+
+/** Null when there is no key saved, or it's paused. A sync that fails changes nothing but `problem`. */
 export async function sync(database: Database, userId: string, vault: Vault, today: string, prices = [centralBank]): Promise<SyncResult> {
   const row = await find(database, userId);
-  if (!row?.sealed) return null;
+  if (!row?.sealed || row.is_paused) return null;
   try {
     const key = open(vault, row.sealed, row.id);
     const [data] = await Promise.all([
@@ -113,7 +132,7 @@ export async function sync(database: Database, userId: string, vault: Vault, tod
       // Never a reason to fail: the last rate still stands.
       refreshMarketPrices(database, prices, today).catch(() => null),
     ]);
-    return { counts: await syncLunchMoney(database, userId, data, today) };
+    return { counts: await syncLunchMoney(database, userId, data, today, row.id) };
   } catch (error) {
     const problem = error instanceof LunchMoneyError ? error.reason : "failed";
     // Never the error itself for one of Lunch Money's: its reason says enough.

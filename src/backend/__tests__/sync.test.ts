@@ -3,7 +3,10 @@ import { randomBytes } from "node:crypto";
 import type { Database } from "@/backend/db";
 import { answer, FAKE_KEY, madeUpMoney, purchase } from "@/backend/__tests__/fake-lunch-money";
 import { createInPage } from "@/backend/in-page";
-import { getConnection, removeKey, saveKey, sync } from "@/backend/imports/connection";
+import { getConnection, readWithSavedKey, removeKey, saveKey, sync } from "@/backend/imports/connection";
+import { fetchLunchMoney } from "@/backend/imports/lunch-money";
+import { syncLunchMoney } from "@/backend/imports/sync";
+import { startOver } from "@/backend/start-over";
 import { migrate } from "@/backend/migrations";
 import { addPerson } from "@/backend/people";
 import { loadState, saveState, type AppState, type StoredState } from "@/backend/plan-store";
@@ -114,7 +117,7 @@ describe("the saved key", () => {
     const me = await person();
     expect((await getConnection(database, me, vault)).isSaved).toBe(false);
     await connect(me);
-    expect(await getConnection(database, me, vault)).toEqual({ canSave: true, isSaved: true, lastSyncedAt: null, problem: null });
+    expect(await getConnection(database, me, vault)).toEqual({ canSave: true, isSaved: true, isPaused: false, lastSyncedAt: null, problem: null });
     const [row] = await database.asSystem((db) => db.query<{ sealed: string }>("select sealed from connection_keys order by created_at desc limit 1"));
     expect(row.sealed).not.toContain(FAKE_KEY);
     expect(Buffer.from(row.sealed.split(".")[1], "base64").toString("latin1")).not.toContain(FAKE_KEY);
@@ -123,7 +126,7 @@ describe("the saved key", () => {
     await run(me);
     const before = await accountsOf(me);
     await removeKey(database, me);
-    expect(await getConnection(database, me, vault)).toEqual({ canSave: true, isSaved: false, lastSyncedAt: null, problem: null });
+    expect(await getConnection(database, me, vault)).toEqual({ canSave: true, isSaved: false, isPaused: false, lastSyncedAt: null, problem: null });
     expect(await sync(database, me, vault, TODAY, [])).toBeNull();
     expect(await accountsOf(me)).toEqual(before);
   });
@@ -163,6 +166,75 @@ describe("the saved key", () => {
     money.key = FAKE_KEY;
     await run(me);
     expect((await getConnection(database, me, vault)).problem).toBeNull();
+  });
+});
+
+describe("starting over", () => {
+  const spaceTables = `select c.relname as name from pg_class c join pg_attribute a on a.attrelid = c.oid
+    where a.attname = 'space_id' and c.relkind = 'r' and c.relnamespace = 'public'::regnamespace`;
+  const countAll = (me: string) =>
+    database.asUser(me, async (db, space) => {
+      const counts: Record<string, number> = {};
+      for (const { name } of await db.query<{ name: string }>(spaceTables)) {
+        counts[name] = (await db.query(`select 1 from ${name} where space_id = $1`, [space])).length;
+      }
+      return counts;
+    });
+
+  test("wipes one person's data, keeps their key unused, and brings back only what they import again", async () => {
+    const [me, other] = [await person(), await person()];
+    await importInApp(me);
+    await importInApp(other);
+    await run(me);
+    await run(other);
+    const [before, theirs] = [await read(me), await countAll(other)];
+
+    await startOver(database, me, { keepKey: true, today: TODAY });
+    const blank = await read(me);
+    expect(blank.spending.transactions).toEqual([]);
+    expect([blank.currentPlan.budgetItems, blank.currentPlan.incomeItems, blank.currentPlan.settings.assets]).toEqual([[], [], undefined]);
+    // Everything but the blank plan and the connection, whatever tables are added later.
+    const { plans, connections, categories, plan_categories, app_ids, members, ...rest } = await countAll(me);
+    expect([plans, connections, categories, plan_categories, members]).toEqual([1, 1, 3, 3, 1]);
+    expect(app_ids).toBeLessThanOrEqual(3);
+    expect(Object.entries(rest).filter(([, count]) => count > 0)).toEqual([]);
+    expect(await countAll(other)).toEqual(theirs);
+
+    // A device that was away can neither save what it had nor mistake it for the newest.
+    expect(save(me, { currentPlan: before.currentPlan }, before.revision)).rejects.toThrow();
+    expect(before.revision).toBeLessThan(blank.freshFrom!);
+    expect(blank.revision).toBeGreaterThanOrEqual(blank.freshFrom!);
+
+    expect(await getConnection(database, me, vault)).toMatchObject({ isSaved: true, isPaused: true, lastSyncedAt: null });
+    expect(await sync(database, me, vault, TODAY, [])).toBeNull();
+    const data = await readWithSavedKey(database, me, vault, SINCE, TODAY);
+    expect(data?.transactions.length).toBe(before.spending.transactions.length);
+    expect((await read(me)).spending.transactions).toEqual([]);
+
+    await saveKey(database, me, vault, { key: null, since: SINCE, leftOut: [] });
+    expect((await getConnection(database, me, vault)).isPaused).toBe(false);
+    await run(me);
+    expect((await read(me)).spending.transactions).toHaveLength(before.spending.transactions.length);
+  });
+
+  test("removes the key when asked, and a sync that was under way stores nothing", async () => {
+    for (const keepKey of [true, false]) {
+      const me = await person();
+      await importInApp(me);
+      const [{ id }] = await database.asUser(me, (db) => db.query<{ id: string }>("select id from connections"));
+      const data = await fetchLunchMoney({ key: FAKE_KEY, since: SINCE, until: TODAY, signal: new AbortController().signal });
+      await startOver(database, me, { keepKey, today: TODAY });
+      expect((await getConnection(database, me, vault)).isSaved).toBe(keepKey);
+      await syncLunchMoney(database, me, data, TODAY, id);
+      expect((await read(me)).spending.transactions).toEqual([]);
+      expect(await accountsOf(me)).toEqual({});
+    }
+  });
+
+  test("works before anything was saved", async () => {
+    const me = await person();
+    await startOver(database, me, { keepKey: true, today: TODAY });
+    expect((await read(me)).currentPlan.budgetItems).toEqual([]);
   });
 });
 

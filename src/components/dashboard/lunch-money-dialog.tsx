@@ -19,12 +19,14 @@ import {
   applyImport,
   getImportBase,
   isInPlan,
+  needsRate,
   type ImportedAccount,
   type ImportedData,
 } from "@/lib/account-import";
 import { ASSET_KINDS, getUnlisted } from "@/lib/assets";
 import { localToday } from "@/lib/bank-csv";
 import { useBudget } from "@/lib/budget-context";
+import { guessRate } from "@/lib/debt-rates";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import {
   LunchMoneyError,
@@ -32,17 +34,20 @@ import {
   type LunchMoneyFailure,
   type LunchMoneyProgress,
 } from "@/lib/lunch-money";
-import { requestSync, useLunchMoneySync } from "@/lib/lunch-money-sync";
+import { readWithSavedKey, requestSync, useLunchMoneySync } from "@/lib/lunch-money-sync";
 import { parseAmount } from "@/lib/money-input";
 import {
   draftPlan,
   getUsualArrangement,
   headingFor,
   INCOME_HEADING,
+  USUAL_MONTHS,
   type Arrangement,
   type DraftRow,
   type PlanDraft,
+  type PlannedRow,
 } from "@/lib/plan-draft";
+import { plainName } from "@/lib/spending";
 import { openTransactions, setDashboardView } from "@/lib/url-state";
 import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
 import type { BudgetPlan } from "@/types/budget";
@@ -64,8 +69,8 @@ type Stage =
   | { name: "connected" }
   | { name: "key"; error?: string }
   | { name: "reading"; progress: LunchMoneyProgress }
-  /** With the key, when it's to be kept. */
-  | { name: "review"; data: ImportedData; keep: { key: string; since: string } | null };
+  /** With the key, when it's to be kept, or null for the one that is. */
+  | { name: "review"; data: ImportedData; keep: { key: string | null; since: string } | null };
 
 interface LunchMoneyDialogProps {
   open: boolean;
@@ -99,9 +104,12 @@ function formatDay(date: string): string {
 
 function LunchMoneyImport({ onClose }: { onClose: () => void }) {
   const { connection } = useLunchMoneySync();
-  const [stage, setStage] = useState<Stage>(connection?.isSaved ? { name: "connected" } : { name: "key" });
+  const [stage, setStage] = useState<Stage>(connection?.isSaved && !connection.isPaused ? { name: "connected" } : { name: "key" });
   const [isKept, setIsKept] = useState(true);
   const canKeep = connection?.canSave ?? false;
+  const hasKey = connection?.isSaved ?? false;
+  const [isOtherKey, setIsOtherKey] = useState(false);
+  const usesSaved = hasKey && !isOtherKey;
   const [key, setKey] = useState("");
   const [months, setMonths] = useState(12);
   const running = useRef<AbortController | null>(null);
@@ -111,16 +119,18 @@ function LunchMoneyImport({ onClose }: { onClose: () => void }) {
   const start = async (event: React.FormEvent) => {
     event.preventDefault();
     const trimmed = key.trim();
-    if (!trimmed) return setStage({ name: "key", error: "Paste your key first." });
+    if (!usesSaved && !trimmed) return setStage({ name: "key", error: "Paste your key first." });
     // Anything outside plain ASCII can't go in a request header, and no key has it.
-    if (!/^[\x21-\x7e]+$/.test(trimmed)) return setStage({ name: "key", error: FAILURES.key });
+    if (!usesSaved && !/^[\x21-\x7e]+$/.test(trimmed)) return setStage({ name: "key", error: FAILURES.key });
 
     const since = monthsAgo(months);
     const controller = new AbortController();
     running.current = controller;
     setStage({ name: "reading", progress: { transactions: 0, isDone: false } });
     try {
-      const data = await readLunchMoney({
+      const data = usesSaved
+        ? await readWithSavedKey(since, controller.signal)
+        : await readLunchMoney({
         key: trimmed,
         since,
         until: localToday(),
@@ -130,7 +140,7 @@ function LunchMoneyImport({ onClose }: { onClose: () => void }) {
         },
       });
       setKey("");
-      setStage({ name: "review", data, keep: canKeep && isKept ? { key: trimmed, since } : null });
+      setStage({ name: "review", data, keep: usesSaved ? { key: null, since } : canKeep && isKept ? { key: trimmed, since } : null });
     } catch (error) {
       if (controller.signal.aborted) return;
       const reason = error instanceof LunchMoneyError ? error.reason : "failed";
@@ -155,7 +165,14 @@ function LunchMoneyImport({ onClose }: { onClose: () => void }) {
       {stage.name === "connected" && <LunchMoneyConnection onImport={() => setStage({ name: "key" })} />}
       {stage.name === "key" && (
         <form onSubmit={start} noValidate className="grid grid-cols-[minmax(0,1fr)] gap-4">
-          <TextField
+          {usesSaved ? (
+            <div className="flex items-center justify-between gap-3 border-y border-border py-2 text-sm">
+              Using your saved key
+              <Button type="button" variant="ghost" className="-mr-3 text-muted-foreground pointer-coarse:h-11" onClick={() => setIsOtherKey(true)}>
+                Use another
+              </Button>
+            </div>
+          ) : <TextField
             label="API key"
             type="password"
             name="lunch-money-key"
@@ -167,7 +184,7 @@ function LunchMoneyImport({ onClose }: { onClose: () => void }) {
             autoFocus
             aria-invalid={stage.error !== undefined}
             aria-describedby="lunch-money-error"
-          />
+          />}
           <p id="lunch-money-error" role="alert" className="-mt-2 text-sm text-negative empty:hidden">
             {stage.error}
           </p>
@@ -182,7 +199,7 @@ function LunchMoneyImport({ onClose }: { onClose: () => void }) {
               </option>
             ))}
           </SelectField>
-          {canKeep && (
+          {canKeep && !usesSaved && (
             <div className="border-y border-border">
               <CheckRow
                 isChecked={isKept}
@@ -193,7 +210,7 @@ function LunchMoneyImport({ onClose }: { onClose: () => void }) {
             </div>
           )}
           <p className="text-xs text-muted-foreground">
-            {canKeep && isKept
+            {usesSaved || (canKeep && isKept)
               ? "The key is encrypted and saved to your account. It’s only used to read, and you can remove it here."
               : "The key goes from this browser straight to Lunch Money and isn’t saved, so you’ll paste it again next time."}
           </p>
@@ -267,7 +284,7 @@ const plural = (count: number, noun: string) =>
 
 interface ReviewProps {
   data: ImportedData;
-  keep: { key: string; since: string } | null;
+  keep: { key: string | null; since: string } | null;
   onClose: () => void;
 }
 
@@ -294,17 +311,25 @@ function Review({ data, keep, onClose }: ReviewProps) {
   const [withTransactions, setWithTransactions] = useState(data.transactions.length > 0);
   const [replacesUnlisted, setReplacesUnlisted] = useState(true);
 
-  const draft = useMemo(() => draftPlan(base, data), [base, data]);
+  const [over, setOver] = useState(USUAL_MONTHS);
+  const draft = useMemo(() => draftPlan(base, data, over), [base, data, over]);
   const [arrangement, setArrangement] = useState(() => getUsualArrangement(draft));
   const [planned, setPlanned] = useState<ReadonlySet<string>>(() => {
     // Once most of it is in the plan, the rest was probably left out on purpose.
-    if (draft.planned >= draft.rows.length) return new Set();
+    if (draft.planned.length >= draft.rows.length) return new Set();
     const hasIncome = base.incomeItems.some(({ amount }) => amount > 0);
     return new Set(draft.rows.filter(({ isIncome }) => !(isIncome && hasIncome)).map(({ key }) => key));
   });
   const [amounts, setAmounts] = useState<Record<string, string>>({});
 
+  const [rates, setRates] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      accounts.filter((account) => needsRate(base, account)).map((account) => [account.id, String(guessRate(account, data.currency)?.rate ?? "")]),
+    ),
+  );
+
   const picked = accounts.filter(({ id }) => chosen.has(id));
+  const isRatesReadable = picked.every(({ id }) => readRate(rates[id]) !== null);
   const items = draft.rows
     .filter(({ key }) => planned.has(key))
     .map((row) => ({ ...row, amount: parseAmount(amounts[row.key] ?? String(row.amount)) }));
@@ -316,6 +341,9 @@ function Review({ data, keep, onClose }: ReviewProps) {
       accountIds: chosen,
       withTransactions,
       replacesUnlisted,
+      rates: Object.fromEntries(
+        picked.map((account) => [account.id, account.isCard ? (guessRate(account, data.currency)?.rate ?? 0) : (readRate(rates[account.id]) ?? 0)]),
+      ),
       draft: { rows: readable, arrangement, designLanguage },
     });
     const parts = [
@@ -348,6 +376,8 @@ function Review({ data, keep, onClose }: ReviewProps) {
           accounts={accounts}
           chosen={chosen}
           onToggle={(id) => setChosen((current) => toggled(current, id))}
+          rates={rates}
+          onRateChange={(id, rate) => setRates((current) => ({ ...current, [id]: rate }))}
           withTransactions={withTransactions}
           onWithTransactionsChange={setWithTransactions}
           replacesUnlisted={replacesUnlisted}
@@ -358,6 +388,7 @@ function Review({ data, keep, onClose }: ReviewProps) {
           draft={draft}
           arrangement={arrangement}
           onArrangementChange={setArrangement}
+          onOverChange={setOver}
           planned={planned}
           onToggle={(key) => setPlanned((current) => toggled(current, key))}
           amounts={amounts}
@@ -376,13 +407,13 @@ function Review({ data, keep, onClose }: ReviewProps) {
           </Button>
         )}
         {step === "accounts" && hasPlanStep ? (
-          <Button className="pointer-coarse:h-11" onClick={() => setStep("plan")}>
+          <Button className="pointer-coarse:h-11" disabled={!isRatesReadable} onClick={() => setStep("plan")}>
             Next: your plan
           </Button>
         ) : (
           <Button
             className="pointer-coarse:h-11"
-            disabled={isNothing || readable.length < items.length}
+            disabled={isNothing || !isRatesReadable || readable.length < items.length}
             onClick={submit}
           >
             Import
@@ -399,6 +430,13 @@ function toggled(current: ReadonlySet<string>, id: string): ReadonlySet<string> 
   return next;
 }
 
+/** Nothing typed is no rate, and null is something that isn't one. */
+function readRate(text = ""): number | null {
+  if (!text.trim()) return 0;
+  const rate = parseAmount(text.replace(/%\s*$/, ""));
+  return rate !== null && rate <= 100 ? rate : null;
+}
+
 const LIST_CLASS = "-mx-2 max-h-[min(20rem,36dvh)] overflow-y-auto overscroll-contain px-2";
 const LIST_HEADING_CLASS =
   "flex justify-between gap-4 border-b border-border pb-2 text-sm font-semibold";
@@ -410,6 +448,9 @@ interface AccountsStepProps {
   accounts: ImportedAccount[];
   chosen: ReadonlySet<string>;
   onToggle: (id: string) => void;
+  /** As typed, by account, for the debts that need one. */
+  rates: Record<string, string>;
+  onRateChange: (id: string, rate: string) => void;
   withTransactions: boolean;
   onWithTransactionsChange: (isOn: boolean) => void;
   replacesUnlisted: boolean;
@@ -423,6 +464,8 @@ function AccountsStep({
   accounts,
   chosen,
   onToggle,
+  rates,
+  onRateChange,
   withTransactions,
   onWithTransactionsChange,
   replacesUnlisted,
@@ -470,9 +513,17 @@ function AccountsStep({
                       isChecked={chosen.has(account.id)}
                       onChange={() => onToggle(account.id)}
                       label={account.label}
-                      detail={side === "own" ? ASSET_KINDS[account.kind].label : account.isCard ? "Credit card" : undefined}
+                      detail={side === "own" ? ASSET_KINDS[account.kind].label : account.isCard ? "Credit card, paid in full" : undefined}
                       value={formatMoney(account.value)}
                     />
+                    {chosen.has(account.id) && rates[account.id] !== undefined && (
+                      <RateRow
+                        label={account.label}
+                        guess={guessRate(account, data.currency)}
+                        rate={rates[account.id]}
+                        onChange={(rate) => onRateChange(account.id, rate)}
+                      />
+                    )}
                   </li>
                 ))}
               </ul>
@@ -506,7 +557,7 @@ function AccountsStep({
         {isSampleReplaced && <li>This starts your own plan in place of the sample.</li>}
         {added.length > 0 && (
           <li>
-            {added.some(({ isCard }) => isCard) && "Credit cards are assumed paid every statement. "}
+            {added.some(({ isCard }) => isCard) && "Credit cards are assumed paid every statement, so without interest. "}
             Open a debt to set how it’s repaid.
           </li>
         )}
@@ -521,10 +572,14 @@ const ARRANGEMENTS: { value: Arrangement; label: string }[] = [
   { value: "starters", label: "Needs and wants" },
 ];
 
+const AVERAGES = [3, 6, USUAL_MONTHS, 24];
+
 interface PlanStepProps {
   draft: PlanDraft;
   arrangement: Arrangement;
   onArrangementChange: (arrangement: Arrangement) => void;
+  /** How many months to average. */
+  onOverChange: (months: number) => void;
   planned: ReadonlySet<string>;
   onToggle: (key: string) => void;
   amounts: Record<string, string>;
@@ -538,47 +593,78 @@ function PlanStep({
   draft,
   arrangement,
   onArrangementChange,
+  onOverChange,
   planned,
   onToggle,
   amounts,
   onAmountChange,
   items,
 }: PlanStepProps) {
-  const total = (rows: DraftRow[]) => rows.reduce((sum, { amount }) => sum + amount, 0);
-  const income = total(items.filter(({ isIncome }) => isIncome));
-  const hasGroups = draft.rows.some(({ path, isIncome }) => !isIncome && path.length > 1);
+  const total = (rows: (DraftRow | PlannedRow)[]) =>
+    [...new Map(rows.map((row) => ["itemId" in row ? row.itemId : row.key, row.amount])).values()].reduce((sum, amount) => sum + amount, 0);
+  // In the source's own groups everything keeps its place there. Otherwise the plan's own order says more.
+  const placeOf = (row: DraftRow | PlannedRow) =>
+    "under" in row && row.under && !row.isIncome && arrangement === "starters" ? row.under : headingFor(row, arrangement);
+  const spending = total([...items, ...draft.planned].filter(({ isIncome }) => !isIncome));
+  const income = total([...items, ...draft.planned].filter(({ isIncome }) => isIncome));
+  const added = total(items.filter(({ isIncome }) => !isIncome));
+  const hasGroups = [...draft.rows, ...draft.planned].some(({ path, isIncome }) => !isIncome && path.length > 1);
+  const averages = AVERAGES.filter((months) => months < draft.monthsAvailable);
+  averages.push(Math.max(1, draft.monthsAvailable));
+  const { monthly, thisMonth } = draft.uncategorized;
 
-  const headings = new Map<string, DraftRow[]>();
+  const headings = new Map<string, (DraftRow | PlannedRow)[]>();
   for (const heading of [INCOME_HEADING, ...(arrangement === "starters" ? ["Needs", "Wants", "Savings"] : [])]) {
     headings.set(heading, []);
   }
-  for (const row of draft.rows) {
-    const heading = headingFor(row, arrangement);
+  for (const row of [...draft.rows, ...draft.planned].sort((a, b) => b.amount - a.amount)) {
+    const heading = placeOf(row);
     headings.set(heading, [...(headings.get(heading) ?? []), row]);
   }
 
   return (
     <>
       <div>
-        <p className="text-sm text-muted-foreground">A typical month, to add to your plan</p>
-        <Money
-          whole
-          value={total(items) - income}
-          className="display-number mt-1 block text-5xl font-semibold"
-        />
+        <p className="text-sm text-muted-foreground">A typical month</p>
+        <Money whole value={spending} className="display-number mt-1 block text-5xl font-semibold" />
         <p className="mt-1 text-sm tabular-nums text-muted-foreground">
           {income > 0 && `${formatWholeMoney(income)} coming in. `}
-          Averages over {plural(draft.months, "month")}.
+          {draft.planned.length > 0 && added > 0 && `${formatWholeMoney(added)} is new to your plan. `}
         </p>
+        <label className="mt-1.5 flex w-fit items-center gap-2 text-sm text-muted-foreground">
+          {draft.monthsAvailable === 0 ? "This month so far" : "Averages over"}
+          {draft.monthsAvailable === 0 ? null : averages.length > 1 ? (
+            <select
+              value={draft.months}
+              onChange={(event) => onOverChange(Number(event.target.value))}
+              className="rounded-md border border-input bg-background px-1.5 py-0.5 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-sm pointer-coarse:h-11"
+            >
+              {averages.map((months) => (
+                <option key={months} value={months}>
+                  {months === draft.monthsAvailable ? `all ${months} months` : `the last ${months} months`}
+                </option>
+              ))}
+            </select>
+          ) : (
+            draft.months === 1 ? "last month" : `the last ${draft.months} months`
+          )}
+        </label>
       </div>
 
       {hasGroups && (
-        <Segmented
-          label="Arrange by"
-          options={ARRANGEMENTS}
-          value={arrangement}
-          onChange={onArrangementChange}
-        />
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
+          <Segmented
+            label="Arrange by"
+            options={ARRANGEMENTS}
+            value={arrangement}
+            onChange={onArrangementChange}
+          />
+          <p className="text-xs text-muted-foreground">
+            {arrangement === "groups"
+              ? "The same groups and categories as in Lunch Money."
+              : "Sorted by name: rent, groceries and bills are needs, savings are savings, and the rest are wants. Move any of them later."}
+          </p>
+        </div>
       )}
 
       <div className={LIST_CLASS}>
@@ -588,11 +674,12 @@ function PlanStep({
               <h3 className={LIST_HEADING_CLASS}>
                 <span className="min-w-0 truncate">{heading}</span>
                 <span className="pr-3 tabular-nums">
-                  {formatWholeMoney(total(items.filter((item) => headingFor(item, arrangement) === heading)))}
+                  {formatWholeMoney(total([...items, ...draft.planned].filter((item) => placeOf(item) === heading)))}
                 </span>
               </h3>
               <ul>
                 {rows.map((row) => {
+                  if ("under" in row) return <InPlanRow key={row.key} row={row} heading={heading} />;
                   const amount = amounts[row.key] ?? String(row.amount);
                   return (
                     <li key={row.key} className="flex items-center gap-3">
@@ -620,23 +707,70 @@ function PlanStep({
             </section>
           ),
         )}
+        {(monthly > 0 || thisMonth > 0) && (
+          <section aria-label="Uncategorized" className="mb-3 border-t border-dashed border-border pt-2">
+            <h3 className="flex justify-between gap-4 text-sm font-semibold">
+              Uncategorized {monthly > 0 && <span className="pr-3 tabular-nums">{formatWholeMoney(monthly)}</span>}
+            </h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Not in your plan. {thisMonth > 0 && `${formatWholeMoney(thisMonth)} so far this month, to sort in Transactions.`}
+            </p>
+          </section>
+        )}
       </div>
-
-      <ul className="grid gap-1 text-xs text-muted-foreground empty:hidden">
-        {draft.planned > 0 && (
-          <li>
-            {draft.planned === 1 ? "1 category is" : `${draft.planned} categories are`} in your plan already and
-            won’t change.
-          </li>
-        )}
-        {draft.uncategorized > 0 && (
-          <li>
-            Another {formatWholeMoney(draft.uncategorized)} a month has no category in Lunch Money, so it isn’t
-            here.
-          </li>
-        )}
-      </ul>
     </>
+  );
+}
+
+/** Here already, so the import leaves it alone. */
+function InPlanRow({ row, heading }: { row: PlannedRow; heading: string }) {
+  const isRenamed = row.plannedAs.toLowerCase() !== row.label.toLowerCase();
+  const isElsewhere = row.under !== null && plainName(row.under) !== plainName(heading);
+  return (
+    <li className="flex min-h-11 items-center gap-3 py-1.5 text-sm text-muted-foreground">
+      <Check className="size-4 shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{row.label}</span>
+        <span className="block text-xs">
+          Already in your plan{isRenamed && ` as ${row.plannedAs}`}{isElsewhere && `, under ${row.under}`}. Won’t be added twice
+        </span>
+      </span>
+      <span className="shrink-0 pr-3 tabular-nums">{formatWholeMoney(row.amount)}</span>
+    </li>
+  );
+}
+
+interface RateRowProps {
+  label: string;
+  guess: ReturnType<typeof guessRate>;
+  rate: string;
+  onChange: (rate: string) => void;
+}
+
+/** No source says what a debt costs, so this asks, starting from what's usual. */
+function RateRow({ label, guess, rate, onChange }: RateRowProps) {
+  const isGuess = guess !== null && readRate(rate) === guess.rate;
+  return (
+    <div className="-mt-1 flex items-center gap-3 pb-2 pl-7 text-xs text-muted-foreground">
+      <span className="min-w-0 flex-1">
+        {isGuess ? `Our guess for a ${guess.what}. Change it to yours` : "Interest a year. Leave it empty if you’re not sure"}
+      </span>
+      <span className="flex shrink-0 items-center gap-1.5">
+        <input
+          aria-label={`${label} interest a year, in percent`}
+          value={rate}
+          onChange={(event) => onChange(event.target.value)}
+          inputMode="decimal"
+          autoComplete="off"
+          aria-invalid={readRate(rate) === null}
+          className={cn(
+            "h-9 w-18 rounded-md border border-input bg-transparent px-2 text-right text-base tabular-nums text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 aria-invalid:border-negative md:text-sm pointer-coarse:h-11",
+            isGuess && "border-dashed text-muted-foreground",
+          )}
+        />
+        %
+      </span>
+    </div>
   );
 }
 

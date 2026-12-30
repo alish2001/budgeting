@@ -42,7 +42,7 @@ export function SettingsView({ onOpen, onDownloadBackup, onSignOut }: SettingsVi
         {connection?.isSaved ? (
           <section aria-label="Lunch Money" className="grid gap-3 py-5">
             <h3 className="font-medium">Lunch Money</h3>
-            <LunchMoneyConnection />
+            <LunchMoneyConnection onImport={() => onOpen("lunch-money")} />
           </section>
         ) : (
           <Row
@@ -84,6 +84,9 @@ export function SettingsView({ onOpen, onDownloadBackup, onSignOut }: SettingsVi
         <Row title="Your data" hint="Plans and transactions, as a file">
           <Button variant="outline" className={BUTTON_CLASS} onClick={onDownloadBackup}>Download</Button>
           <Button variant="outline" className={BUTTON_CLASS} onClick={() => onOpen("import")}>Restore…</Button>
+        </Row>
+        <Row title="Start over" hint="Erase your plan, accounts and transactions">
+          <Button variant="outline" className={BUTTON_CLASS} onClick={() => onOpen("start-over")}>Start over…</Button>
         </Row>
         {person && (
           <Row title="Sign out" hint="Your plan stays in your account and leaves this browser">

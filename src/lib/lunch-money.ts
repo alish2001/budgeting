@@ -42,12 +42,11 @@ interface ReadOptions {
   onProgress: (progress: LunchMoneyProgress) => void;
   /** Swapped out in tests. */
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
-}
-
-interface AskOptions extends Pick<ReadOptions, "key" | "signal" | "wait"> {
   /** Another address to ask, for tests. */
   api?: string;
 }
+
+type AskOptions = Pick<ReadOptions, "key" | "signal" | "wait" | "api">;
 
 const pause = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
@@ -148,6 +147,7 @@ function readAccount(raw: Record<string, unknown>, source: "manual" | "plaid"): 
     side: isOwed ? "owe" : "own",
     kind: OWED.has(type) ? "cash" : kindOf(type, `${label} ${name} ${text(raw.subtype)}`),
     value: isClosed ? 0 : Math.abs(balance),
+    ...(isOwed && OWED.has(type) ? { owedAs: type } : {}),
     // Lines of credit are reported as credit too, and those aren't cleared every month.
     ...(isOwed && type === "credit" && guessRepayment(`${label} ${name} ${text(raw.subtype)}`) !== "interest"
       ? { isCard: true }

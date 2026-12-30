@@ -71,7 +71,8 @@ export type DashboardDialog =
   | "asset"
   | "bank"
   | "lunch-money"
-  | "sign-out";
+  | "sign-out"
+  | "start-over";
 
 interface TopBarProps {
   /** The hero has scrolled away, so keep its figures in reach here. */

@@ -253,6 +253,7 @@ export function Dashboard() {
         dialog={dialog}
         detailId={detailId}
         onDialogChange={setDialog}
+        onDownloadBackup={downloadBackup}
         isTouring={isTouring}
         onStartTour={startTour}
         onEndTour={endTour}

@@ -59,7 +59,7 @@ function readTags(raw: Record<string, unknown>, angles: LensAngle[]): Partial<Le
   const result: Partial<LensTags> = {};
   if (Array.isArray(raw.path)) {
     const path = raw.path.map(readText).filter(Boolean).slice(0, MAX_LEVELS);
-    if (path.length > 0) result.path = path;
+    if (path.length > 0) result.path = path[0] === OLD_UNSORTED ? [UNSORTED] : path;
   }
   if (isRecord(raw.tags)) {
     const given = raw.tags;
@@ -157,7 +157,9 @@ export function serializeLens(lens: Lens): string {
 // The tree
 // ---------------------------------------------------------------------------
 
-export const UNSORTED = "Not sorted yet";
+export const UNSORTED = "Uncategorized";
+/** What it was called in files made before. */
+const OLD_UNSORTED = "Not sorted yet";
 
 export interface LensNode {
   id: string;

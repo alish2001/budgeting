@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { applyImport, type ImportedData } from "@/lib/account-import";
+import { applyImport, needsRate, type ImportedData } from "@/lib/account-import";
+import { guessRate } from "@/lib/debt-rates";
 import { getNetWorth } from "@/lib/assets";
 import { draftPlan, getUsualArrangement, headingFor } from "@/lib/plan-draft";
 import { normalizeDebt } from "@/lib/budget-normalize";
@@ -428,7 +429,7 @@ describe("importing it", () => {
     test("averages whole months, by category", async () => {
       const draft = draftPlan(createDefaultPlan(), await loadHistory());
       expect(draft.months).toBe(2);
-      expect(draft.uncategorized).toBe(15);
+      expect(draft.uncategorized).toEqual({ monthly: 15, thisMonth: 0 });
       expect(draft.rows.map(({ label, amount, isIncome }) => [label, amount, isIncome])).toEqual([
         ["Pay", 5000, true],
         ["Groceries", 600, false],
@@ -436,6 +437,31 @@ describe("importing it", () => {
         ["Restaurants", 0, false],
       ]);
       expect(draft.rows.map((row) => headingFor(row, "starters"))).toEqual(["Income", "Needs", "Needs", "Wants"]);
+    });
+
+    test("averages the last year unless told otherwise, and says how much there is", async () => {
+      serveAccount(Array.from({ length: 24 }, (_, index) => {
+        const month = `${2025 + Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
+        return purchase(index + 1, `${month}-02`, "Loblaws", index < 11 ? 100 : 400, { category_id: 11 });
+      }).concat(purchase(90, "2026-12-03", "Who knows", 70)));
+      const data = await readLunchMoney({
+        key: "secret-key", since: "2025-01-01", until: "2026-12-29", signal: new AbortController().signal, onProgress: () => {},
+      });
+      const averages = [undefined, 3, 23].map((over) => {
+        const { months, rows } = draftPlan(createDefaultPlan(), data, over);
+        return [months, rows[0].amount];
+      });
+      expect(averages).toEqual([[12, 400], [3, 400], [23, 257]]);
+      expect(draftPlan(createDefaultPlan(), data)).toMatchObject({ monthsAvailable: 23, uncategorized: { monthly: 0, thisMonth: 70 } });
+      // It stays without a place, instead of going by its name.
+      const { log } = applyImport(plan, EMPTY_SPENDING, { ...data, transactions: [{ id: "lunchmoney:1", date: "2026-12-03", label: "LOBLAWS", amount: 5, kind: "spending" }] }, everything(data));
+      expect(log.transactions[0].target).toBeUndefined();
+    });
+
+    test("a group called Needs or Wants decides, before any name does", () => {
+      const row = (...path: string[]) => ({ key: "", path, label: path.at(-1)!, isIncome: false, amount: 1 });
+      expect([row("🎉 Wants", "Phone"), row("Wants", "Phone"), row("needs", "Tech"), row("Tech")].map((each) => headingFor(each, "starters")))
+        .toEqual(["Wants", "Wants", "Needs", "Wants"]);
     });
 
     test("categories arrive as they were, with every purchase in its own", async () => {
@@ -455,7 +481,7 @@ describe("importing it", () => {
       // Again changes nothing and offers nothing.
       const again = draftPlan(made, data);
       expect(again.rows).toHaveLength(0);
-      expect(again.planned).toBe(4);
+      expect(again.planned.map(({ label, amount }) => [label, amount])).toEqual([["Pay", 5000], ["Groceries", 600], ["Pets", 120], ["Restaurants", 0]]);
       expect(applyImport(made, log, data, everything(data)).log.transactions).toEqual(log.transactions);
     });
 
@@ -474,6 +500,21 @@ describe("importing it", () => {
       expect(result.plan.budgetItems.find(({ label }) => label === "Groceries")?.amount).toBe(520);
       expect(result.plan.categories.map(({ name }) => name)).toEqual(plan.categories.map(({ name }) => name));
     });
+  });
+
+  test("debts start with a usual rate for their kind, and an entered one stays", async () => {
+    const data = await load();
+    const owed = data.accounts.filter((account) => needsRate(plan, account));
+    expect(owed.map(({ label }) => label)).toEqual(["Owed to Sam", "Overdrawn"]);
+    const guess = (label: string, owedAs = "loan", currency = "CAD") => guessRate({ label, owedAs }, currency)?.rate ?? null;
+    expect([guess("Condo mortgage"), guess("RBC Line of Credit", "credit"), guess("Honda car loan"), guess("Thing"), guess("OSAP"), guess("Sam", "other liability"), guess("Loan", "loan", "USD")])
+      .toEqual([4.7, 8.4, 6.5, 7.5, null, null, null]);
+
+    const [sam] = owed;
+    const first = applyImport(plan, EMPTY_SPENDING, data, { ...everything(data), rates: { [sam.id]: 3 } }).plan;
+    const again = applyImport(first, EMPTY_SPENDING, data, { ...everything(data), rates: { [sam.id]: 9 } }).plan;
+    expect(getDebts(again).find(({ label }) => label === sam.label)?.debt.annualRate).toBe(3);
+    expect(needsRate(first, sam)).toBe(false);
   });
 
   test("one undo takes back the accounts and the purchases", async () => {
