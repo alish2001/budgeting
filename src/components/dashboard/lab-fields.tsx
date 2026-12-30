@@ -74,7 +74,7 @@ export function NumberField({
   label: string;
   /** 0 shows as empty when there is a placeholder. */
   value: number;
-  unit?: "money" | "percent";
+  unit?: "money" | "percent" | "count";
   allowNegative?: boolean;
   placeholder?: string;
   /** Called with every readable amount; an emptied field counts as 0. */
@@ -92,7 +92,11 @@ export function NumberField({
     return parsed === null ? null : isNegative ? -parsed : parsed;
   };
   const shown =
-    value === 0 && placeholder ? "" : unit === "percent" ? `${value}%` : formatMoney(value);
+    value === 0 && placeholder ? "" : unit === "percent"
+        ? `${value}%`
+        : unit === "count"
+          ? value.toLocaleString("en-US")
+          : formatMoney(value);
 
   return (
     <Field label={label} htmlFor={id} className={className}>

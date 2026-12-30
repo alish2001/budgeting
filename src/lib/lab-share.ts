@@ -16,11 +16,14 @@ import {
   monthName,
   addMonths,
   nameOf,
+  isPurchase,
   saveUpFor,
   simulate,
+  toMoney,
   type SimulationInput,
 } from "@/lib/lab";
 import { tintOf } from "@/lib/lab-colors";
+import { getScenarios } from "@/lib/lab-own";
 import type { Loan } from "@/lib/loan";
 import {
   getMonthlyContribution,
@@ -126,17 +129,19 @@ export function encodeLabShare(
   { includesWorth }: { includesWorth: boolean },
 ): string {
   const all = plan.scenarios ?? [];
+  const { netWorth, lockedIn } = getNetWorthOutlook(plan, 0);
+  const { annualInflation } = netWorth;
   const scenarios = getShareable(plan).map((scenario) => ({
-    ...scenario,
+    // A salary and what someone holds stay here: only what they come to goes in
+    ...(isPurchase(scenario) ? scenario : toMoney(scenario, { thisMonth: month, annualInflation })),
     id: undefined,
     isOff: undefined,
     label: nameOf(scenario),
     // Its place in the list may be what gave it its colour
-    tint: Math.round(tintOf(scenario, all.indexOf(scenario)) * 1000) / 1000,
+    tint: Math.round(tintOf(scenario, all.findIndex(({ id }) => id === scenario.id)) * 1000) / 1000,
   }));
   const share: LabShare = { v: 1, month, ...getMonthTotals(plan), scenarios };
   if (includesWorth) {
-    const { netWorth, lockedIn } = getNetWorthOutlook(plan, 0);
     share.worth = {
       start: netWorth.start,
       monthly: netWorth.monthly,
@@ -246,7 +251,7 @@ export function decodeLabShare(code: string): SharedLab | null {
 /** Someone else's scenario as one of your own: saving up for it goes by your money. */
 export function adoptScenario(scenario: Scenario, left: number, thisMonth: string): Scenario {
   const own = { ...scenario, id: createId() };
-  if (own.kind === "cash" || !own.savingUp) return own;
+  if (!isPurchase(own) || !own.savingUp) return own;
   const now = buyNow(own);
   return left > 0 ? saveUpFor(now, left, thisMonth, own.savingUp.share) : now;
 }
@@ -264,7 +269,7 @@ export function nameAll(scenarios: Scenario[]): string {
 
 /** Whether there is anything to share. */
 export function getShareable(plan: BudgetPlan): Scenario[] {
-  return (plan.scenarios ?? []).filter((scenario) => !scenario.isOff && hasAmount(scenario));
+  return getScenarios(plan).filter((scenario) => !scenario.isOff && hasAmount(scenario));
 }
 
 /** The simulation as a message you could text to a friend. */

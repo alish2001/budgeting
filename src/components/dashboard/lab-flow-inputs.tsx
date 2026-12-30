@@ -35,9 +35,11 @@ export function BigAmount({
   color,
   onChange,
   isTypedFor = false,
+  unit = "money",
 }: {
   label: string;
   value: number;
+  unit?: "money" | "percent" | "count";
   color: string;
   onChange: (value: number) => void;
   /** Someone else is typing: show the value, and leave the keyboard shut. */
@@ -60,7 +62,7 @@ export function BigAmount({
   }, []);
 
   const shown = toDisplay(text);
-  const size = Math.min(stage.width / widthInEms(`$${shown}`), stage.height * 0.9, 340);
+  const size = Math.min(stage.width / widthInEms(unit === "count" ? shown : `$${shown}`), stage.height * 0.9, 340);
   const characters = [...shown];
 
   const handleChange = (typed: string) => {
@@ -89,7 +91,7 @@ export function BigAmount({
           animate={{ scale: size / BASE_SIZE }}
           transition={{ type: "spring", stiffness: 380, damping: 32 }}
         >
-          <span style={{ color }}>$</span>
+          {unit === "money" && <span style={{ color }}>$</span>}
           {characters.map((character, index) => (
             <motion.span
               key={character === "," ? `comma-${characters.length - index}` : index}
@@ -104,6 +106,7 @@ export function BigAmount({
             className="ml-[0.05em] h-[0.78em] w-[0.035em] shrink-0 animate-pulse self-center rounded-full motion-reduce:animate-none"
             style={{ background: color }}
           />
+          {unit === "percent" && <span style={{ color }}>%</span>}
         </motion.div>
       )}
       <input

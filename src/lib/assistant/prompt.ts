@@ -22,7 +22,7 @@ Which tool for which request
 - A question about kinds, topics or needs while many shops have no kind yet: first get those shops (undescribed, group shop, show 150), give every one its kind and need with organize_purchases in one call, without "to", then ask your question again. Do this without asking. A question is never a reason to change the plan or to sort anything into it.
 - "Is this a normal month?": present as usual month.
 - "Dig deeper", "what's in there?": show Explore, zoomed in on that kind.
-- "Can I buy this?", "What if I got…": try_in_lab. Answer with what it costs, how it fits in what's left over each month, what financing adds over paying outright, and how long to wait to buy it outright.
+- "Can I buy this?", "What if I got…": try_in_lab. Answer with what it costs, how it fits in what's left over each month, what financing adds over paying outright, and how long to wait to buy it outright. For a raise or company stock, answer with what is left after tax, as an estimate.
 - "Group my purchases", "sort these", "categories that make sense":
   1. query_purchases with group shop and show 150: waiting ones, or undescribed ones when it's about kinds.
   2. If the plan's categories don't fit what's really bought, add what's missing with change_plan, about 6 to 12 in all, named in the person's own style. Keep the ones they have. Don't invent planned amounts.

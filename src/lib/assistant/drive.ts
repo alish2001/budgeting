@@ -1,4 +1,4 @@
-import type { AssetKind, BudgetLineItem, BudgetPlan, Scenario } from "@/types/budget";
+import type { AssetKind, BudgetLineItem, BudgetPlan } from "@/types/budget";
 import { calculate } from "@/lib/assistant/calculate";
 import { flyTo, playInLab, pointAt, setBoard, showInExplore } from "@/lib/assistant/stage";
 import { answerQuery, describeMoves, describeScreen, getShopKeys, Refs, type Answer } from "@/lib/assistant/look";
@@ -6,7 +6,7 @@ import type { ToolInput, ToolName, ToolResult } from "@/lib/assistant/tools";
 import { getNetWorth, getNetWorthOutlook, guessAssetKind } from "@/lib/assets";
 import { localToday } from "@/lib/bank-csv";
 import type { BudgetContextType } from "@/lib/budget-context";
-import { createId, getCategoryPath, getSubtreeCategoryIds, getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
+import { createId, getCategoryPath, getSubtreeCategoryIds, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
 import { findUntidyMoves } from "@/lib/assistant/moves";
 import { getOwnAccounts, linkTransactions } from "@/lib/transfers";
 import { setCollapsed } from "@/lib/collapsed-sections";
@@ -14,16 +14,16 @@ import { getInterestPlusExtra, suggestDebtCategory } from "@/lib/debt";
 import {
   addMonths,
   buyNow,
-  createBlankScenario,
+  getBreakdown,
   getCost,
   getMonthsToSave,
+  isPurchase,
   monthName,
   simulate,
   summarizeLoan,
   toMonthKey,
-  type ScenarioTemplate,
 } from "@/lib/lab";
-import { avoidTints, getStartTint, tintOf } from "@/lib/lab-colors";
+import { toScenario } from "@/lib/lab-request";
 import { getLabBasis, getProjection } from "@/lib/lab-share";
 import { getMonthlyContribution, projectNetWorth } from "@/lib/projection";
 import { CATEGORY_SEPARATOR, createResolver, isTransferTarget, merchantKey, NOT_SPENDING, removeTransactions, sortTransaction, TRANSFER, transferWith, type SpendingLog, type Transaction } from "@/lib/spending";
@@ -717,31 +717,11 @@ export function createDriver(host: Host) {
 
   async function tryInLab(input: ToolInput<"try_in_lab">): Promise<ToolResult> {
     if (!hasPlanData(plan())) throw new Problem("Lab needs some income and spending first. Offer to add those.");
-    const { name, kind, amount, loan, monthlyCosts, monthlySavings, keep = false } = input;
-    if (amount === 0) throw new Problem("That needs a price or an amount.");
+    const { name, kind, keep = false } = input;
     const thisMonth = toMonthKey(new Date());
-    const startMonth = input.month && input.month > thisMonth ? input.month : addMonths(thisMonth, 1);
-    const income = getTotalIncome(plan());
-    const rent = plan().budgetItems.find(({ label, categoryId }) => /\b(rent|mortgage)\b/i.test(label) && !isSavingsCategory(plan(), categoryId))?.amount ?? 0;
-    const template: ScenarioTemplate = kind === "car" || kind === "home" || kind === "purchase" ? kind : "monthly";
-    const taken = (plan().scenarios ?? []).map(tintOf);
-    const blank = { ...createBlankScenario(template, { id: createId(), startMonth, income, rent }), label: name, tint: avoidTints(getStartTint(2), taken) };
-    let scenario: Scenario;
-    if (blank.kind === "cash") {
-      scenario = { ...blank, amount, repeats: kind === "one-off" ? "once" : "monthly" };
-    } else {
-      const price = Math.abs(amount);
-      const usual = blank.loan;
-      const asked = loan ?? (kind === "home" ? { down: price * 0.2, months: usual!.months, interest: undefined } : undefined);
-      scenario = {
-        ...blank,
-        price,
-        loan: asked && { downPayment: Math.min(price, asked.down), annualRate: asked.interest ?? usual?.annualRate ?? 10, months: asked.months },
-        ...(monthlyCosts !== undefined && { monthlyCosts }),
-        ...(monthlySavings !== undefined && { monthlySavings }),
-      };
-      if (!scenario.loan) delete scenario.loan;
-    }
+    const made = toScenario(input, plan(), thisMonth);
+    if ("problem" in made) throw new Problem(made.problem);
+    const { template, scenario } = made;
 
     await visit(goTo("lab"));
     // Lab asks its questions one by one, except about money that comes or goes just once
@@ -755,7 +735,7 @@ export function createDriver(host: Host) {
     const basis = getProjection(getLabBasis(plan(), thisMonth), 120);
     const result = simulate({ ...basis, scenarios: [scenario] });
     const facts: string[] = [];
-    if (scenario.kind !== "cash") {
+    if (isPurchase(scenario)) {
       const cost = getCost(scenario);
       const months = getMonthsToSave(buyNow(scenario).price, left);
       if (scenario.loan) {
@@ -763,13 +743,20 @@ export function createDriver(host: Host) {
         facts.push(`${formatWholeMoney(cost.interest)} more than paying outright`);
       }
       if (months && scenario.kind === "purchase") facts.push(`${plural(months, "month")} of what’s left over buys it outright`);
-    } else facts.push(`${formatWholeMoney(Math.abs(scenario.amount))} ${scenario.amount < 0 ? "less" : "more"}${scenario.repeats === "monthly" ? " each month" : ""}`);
+    } else if (scenario.kind !== "cash") facts.push(...getBreakdown(scenario).map(({ label, amount }) => `${label} ${formatWholeMoney(amount)}`));
+    else facts.push(`${formatWholeMoney(Math.abs(scenario.amount))} ${scenario.amount < 0 ? "less" : "more"}${scenario.repeats === "monthly" ? " each month" : ""}`);
     return {
       did: `Tried ${name} in Lab`,
       summary: `${name}: ${facts.join(", ")}.`,
       facts: {
         startsIn: monthName(scenario.startMonth),
-        ...(scenario.kind !== "cash" && {
+        ...((scenario.kind === "pay" || scenario.kind === "shares") && {
+          estimate: Object.fromEntries(getBreakdown(scenario).map(({ label, amount }) => [label, cents(amount)])),
+          salaryNow: scenario.pay.gross,
+          ...(scenario.isEstimated && { salaryNowIs: "worked back from take-home pay" }),
+          ...(scenario.kind === "shares" && scenario.counted && { alreadyInNetWorth: scenario.counted.value }),
+        }),
+        ...(isPurchase(scenario) && {
           price: scenario.price,
           totalCost: cents(getCost(scenario).total),
           interestInAll: cents(getCost(scenario).interest),

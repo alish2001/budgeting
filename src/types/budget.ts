@@ -176,7 +176,7 @@ export interface BudgetPlanSettings {
  * A decision being tried out in the Lab. It never touches the plan's own
  * figures. Private: never part of a share link.
  */
-export type Scenario = CashScenario | PurchaseScenario;
+export type Scenario = CashScenario | PurchaseScenario | PayScenario | SharesScenario;
 
 interface ScenarioBase {
   id: string;
@@ -195,6 +195,47 @@ export interface CashScenario extends ScenarioBase {
   /** Negative when it costs you. */
   amount: number;
   repeats: "once" | "monthly";
+  /** Saved each month on top of `amount`, out of reach. Only a shared raise has it. */
+  intoRrsp?: number;
+}
+
+/** A new salary. Tax decides what it does to a month. */
+export interface PayScenario extends ScenarioBase {
+  kind: "pay";
+  /** The new salary: yearly, before tax. */
+  gross: number;
+  /** Today's, looked up again from the income below whenever Lab opens. */
+  pay: PayDetails;
+  incomeId?: string;
+  /** Worked back from take-home pay, since the plan has no salary before tax. */
+  isEstimated?: boolean;
+}
+
+export type SharesHeld = "shares" | "options" | "units";
+
+/** Company stock that reaches a price and is sold there. */
+export interface SharesScenario extends ScenarioBase {
+  kind: "shares";
+  /** `units` are RSUs: worth nothing until they vest, then taxed as pay. */
+  holds: SharesHeld;
+  count: number;
+  /** What each share cost, or an option's exercise price. */
+  cost: number;
+  /** What each is sold for, in today's dollars like any other price. */
+  price: number;
+  /** What the tax comes on top of. */
+  pay: PayDetails;
+  incomeId?: string;
+  isEstimated?: boolean;
+  /** The asset that already counts them, so they aren't counted twice. */
+  counted?: CountedAsset;
+}
+
+export interface CountedAsset {
+  assetId: string;
+  /** What the plan expects of it, looked up again whenever Lab opens. */
+  value: number;
+  annualRate: number;
 }
 
 /** Something bought, outright or with a loan. */

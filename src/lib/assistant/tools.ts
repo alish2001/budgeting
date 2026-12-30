@@ -1,5 +1,6 @@
 import { tool, type InferUITools, type UIMessage } from "ai";
 import { z } from "zod";
+import { LAB_REQUEST_KINDS } from "@/lib/lab-request";
 import { toBriefAnswer, type Answer } from "@/lib/assistant/look";
 
 /**
@@ -132,16 +133,21 @@ export const assistantTools = {
 
   try_in_lab: tool({
     description:
-      'Play a decision through in Lab, in front of the person: "Can I buy this?", "What if I got…", a home, a car, a raise, a new monthly cost. Returns what it does to their money. Use the usual price of a well-known product and say that you assumed it; ask only when you have no idea of the price.',
+      'Play a decision through in Lab, in front of the person: "Can I buy this?", "What if I got…", a home, a car, a raise, a new monthly cost, company stock reaching a price or listing. Works out Canadian tax on a raise and on stock. Returns what it does to their money. Use the usual price of a well-known product and say that you assumed it; ask only when you have no idea of the price.',
     inputSchema: z.object({
       name,
-      kind: z.enum(["purchase", "car", "home", "monthly change", "one-off"]),
+      kind: z.enum(LAB_REQUEST_KINDS),
       amount: z.number().finite().min(-1e9).max(1e9)
-        .describe("Price of a purchase, car or home. For a monthly change or a one-off: positive when money comes in, negative when it goes out"),
+        .describe("Price of a purchase, car or home. For a monthly change or a one-off: positive when money comes in, negative when it goes out. Raise: percent, negative for a pay cut. New salary: a year, before tax. Company stock: the price each share reaches"),
       month: month.optional().describe("When. Leave out for next month"),
       loan: loan.optional().describe("Leave out when paid in full. A home always has one"),
       monthlyCosts: money.optional().describe("Insurance, upkeep, tax, a subscription it needs"),
       monthlySavings: money.optional().describe("What it replaces, such as rent"),
+      shares: z.object({
+        count: z.number().positive().max(1e9),
+        cost: money.optional().describe("What each cost, or an option's exercise price. 0 when they came for nothing"),
+        holds: z.enum(["shares", "options", "units"]).optional().describe("units: RSUs that have yet to vest"),
+      }).optional().describe("For company stock; ask when the person hasn't said how many"),
       keep: z.boolean().optional().describe("Save it in Lab. Otherwise the person decides"),
     }),
   }),

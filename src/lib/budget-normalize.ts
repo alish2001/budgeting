@@ -1,4 +1,5 @@
 import type {
+  CountedAsset,
   Asset,
   BudgetCategory,
   BudgetLineItem,
@@ -8,6 +9,7 @@ import type {
   FromPay,
   IncomeItem,
   PurchaseScenario,
+  SharesHeld,
   Repayment,
   Scenario,
   ScenarioLoan,
@@ -65,6 +67,16 @@ function normalizeLoan(raw: unknown): ScenarioLoan | null {
   return { downPayment, annualRate, months: Math.min(Math.round(months), 600) };
 }
 
+const SHARES_HELD: readonly SharesHeld[] = ["shares", "options", "units"];
+
+function normalizeCounted(raw: unknown): CountedAsset | null {
+  if (!isRecord(raw) || typeof raw.assetId !== "string") return null;
+  const value = normalizeAmount(raw.value);
+  const { annualRate } = raw;
+  if (value === null || typeof annualRate !== "number" || !Number.isFinite(annualRate)) return null;
+  return { assetId: raw.assetId, value, annualRate };
+}
+
 function normalizeScenario(raw: unknown): Scenario | null {
   if (!isRecord(raw)) return null;
   if (!isMonthKey(raw.startMonth)) return null;
@@ -82,7 +94,36 @@ function normalizeScenario(raw: unknown): Scenario | null {
     const { amount, repeats } = raw;
     if (typeof amount !== "number" || !Number.isFinite(amount) || amount === 0) return null;
     if (repeats !== "once" && repeats !== "monthly") return null;
-    return { ...base, kind: "cash", amount, repeats };
+    const intoRrsp = typeof raw.intoRrsp === "number" && Number.isFinite(raw.intoRrsp) ? raw.intoRrsp : 0;
+    return { ...base, kind: "cash", amount, repeats, ...(intoRrsp !== 0 && repeats === "monthly" ? { intoRrsp } : {}) };
+  }
+
+  if (raw.kind === "pay" || raw.kind === "shares") {
+    const pay = normalizePay(raw.pay);
+    if (!pay) return null;
+    const tied = {
+      pay,
+      ...(typeof raw.incomeId === "string" && raw.incomeId ? { incomeId: raw.incomeId } : {}),
+      ...(raw.isEstimated === true ? { isEstimated: true } : {}),
+    };
+    if (raw.kind === "pay") {
+      const gross = normalizeAmount(raw.gross);
+      return gross ? { ...base, kind: "pay", gross, ...tied } : null;
+    }
+    const count = normalizeAmount(raw.count);
+    const sharePrice = normalizeAmount(raw.price);
+    if (!count || !sharePrice) return null;
+    const counted = normalizeCounted(raw.counted);
+    return {
+      ...base,
+      kind: "shares",
+      holds: SHARES_HELD.find((held) => held === raw.holds) ?? "shares",
+      count,
+      cost: normalizeAmount(raw.cost) ?? 0,
+      price: sharePrice,
+      ...tied,
+      ...(counted && { counted }),
+    };
   }
 
   if (raw.kind !== "purchase" && raw.kind !== "home") return null;

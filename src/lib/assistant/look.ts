@@ -1,4 +1,6 @@
 import type { BudgetPlan, Scenario } from "@/types/budget";
+import { isPurchase } from "@/lib/lab";
+import { describeForAssistant } from "@/lib/lab-request";
 import { getAssets, getNetWorth } from "@/lib/assets";
 import {
   getCategoriesInTreeOrder,
@@ -52,6 +54,7 @@ const quote = (text: string) => `"${text.replace(/["\n\r<>]+/g, " ").trim().slic
 
 function describeScenario(scenario: Scenario): string {
   if (scenario.kind === "cash") return `${round(scenario.amount)} ${scenario.repeats === "monthly" ? "a month" : "once"}`;
+  if (!isPurchase(scenario)) return describeForAssistant(scenario);
   return `price ${round(scenario.price)}${scenario.loan ? `, ${scenario.loan.downPayment} down, ${scenario.loan.annualRate}% over ${scenario.loan.months} months` : ""}`;
 }
 

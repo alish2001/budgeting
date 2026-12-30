@@ -9,16 +9,29 @@ import { Money } from "@/components/dashboard/money";
 import { getBend, SimulationField } from "@/components/dashboard/simulation-field";
 import { getStartTint } from "@/lib/lab-colors";
 import { useDesignLanguage } from "@/lib/design-language-context";
-import { addMonths, createScenario, describeInLeftover, simulate, summarizeLoan, type SimulationInput } from "@/lib/lab";
+import {
+  addMonths,
+  createScenario,
+  describeInLeftover,
+  getPayChange,
+  getSharesOutcome,
+  isPurchase,
+  simulate,
+  summarizeLoan,
+  type ScenarioTemplate,
+  type SimulationInput,
+} from "@/lib/lab";
+import type { Salary } from "@/lib/pay";
 import { cn } from "@/lib/utils";
 import type { Scenario } from "@/types/budget";
 
 interface Idea {
-  /** Finishes "What if I bought…". */
+  /** Finishes "What if I bought…", or another verb's. */
   item: string;
+  verb?: "got" | "sold";
   /** How it's paid for, when that isn't in full. */
   terms?: string;
-  template?: "car" | "home";
+  template?: "car" | "home" | "pay" | "shares";
   price?: number;
 }
 
@@ -27,8 +40,10 @@ interface Idea {
 const IDEAS: Idea[] = [
   { item: "a car?", terms: "$35,000 over 5 years", template: "car" },
   { item: "100 goats?", price: 30_000 },
+  { item: "a raise?", verb: "got", terms: "10% more, after tax", template: "pay" },
   { item: "a home?", terms: "$700,000 over 25 years, 20% down", template: "home" },
   { item: "a mattress?", price: 4_500 },
+  { item: "my shares?", verb: "sold", terms: "1,000 of them at $50, after tax", template: "shares" },
   { item: "an island?", price: 1_200_000 },
   { item: "an e-bike?", price: 3_000 },
   { item: "a T. rex?", price: 8_000_000 },
@@ -40,7 +55,21 @@ const IDEA_SECONDS = 3;
 
 function getExample({ template, price }: Idea, base: Parameters<typeof createScenario>[1]): Scenario {
   const scenario = createScenario(template ?? "purchase", base);
-  return price !== undefined && scenario.kind !== "cash" ? { ...scenario, price } : scenario;
+  return price !== undefined && isPurchase(scenario) ? { ...scenario, price } : scenario;
+}
+
+/** What it takes, or for a raise or a sale, what it brings. */
+function getFigure(scenario: Scenario): number {
+  switch (scenario.kind) {
+    case "cash":
+      return Math.abs(scenario.amount);
+    case "pay":
+      return getPayChange(scenario).monthlyTakeHome;
+    case "shares":
+      return getSharesOutcome(scenario).after;
+    default:
+      return scenario.loan ? summarizeLoan(scenario, scenario.loan).payment : scenario.price;
+  }
 }
 
 /** The first thing in Lab: ideas going by, each already running on your own plan. */
@@ -49,6 +78,7 @@ export function LabStart({
   leftNow,
   income,
   rent,
+  salary,
   isPaused,
   onStart,
 }: {
@@ -56,15 +86,16 @@ export function LabStart({
   leftNow: number;
   income: number;
   rent: number;
+  salary: Salary;
   /** While something else has the screen. */
   isPaused: boolean;
-  /** Asks what to buy, starting from the colour on show. */
-  onStart: (origin: DOMRect, tint: number) => void;
+  /** Asks about it from scratch, starting from the colour on show. */
+  onStart: (template: ScenarioTemplate, origin: DOMRect, tint: number) => void;
 }) {
   const { designLanguage } = useDesignLanguage();
   const reduceMotion = useReducedMotion();
   const [index, setIndex] = useState(0);
-  const { item, terms } = IDEAS[index];
+  const { item, terms, template, verb = "bought" } = IDEAS[index];
   const isMystery = item === "?????";
 
   // The paths scatter with each new idea, then close in on it
@@ -100,16 +131,15 @@ export function LabStart({
           startMonth: addMonths(assumptions.thisMonth, 1),
           income,
           rent,
+          salary,
         });
         const { months } = assumptions;
         const { values, baseline } = simulate({ ...assumptions, scenarios: [scenario] });
         const difference = values[months] - baseline[months];
-        const loan = scenario.kind === "cash" ? undefined : scenario.loan;
-        const price = scenario.kind === "cash" ? 0 : scenario.price;
-        const cost = loan && scenario.kind !== "cash" ? summarizeLoan(scenario, loan).payment : price;
+        const cost = getFigure(scenario);
         return { cost, bend: getBend(difference, baseline[months] - baseline[0], 1, months) };
       }),
-    [assumptions, income, rent],
+    [assumptions, income, rent, salary],
   );
 
   const { cost } = previews[index];
@@ -127,10 +157,10 @@ export function LabStart({
           color={color}
           className="absolute inset-y-0 left-1/2 h-full w-screen -translate-x-1/2 text-foreground"
         />
-        <h2 aria-label="What if I bought…" className="display-number relative text-[clamp(3rem,min(15.5vw,13svh),9rem)] font-semibold snug:text-[clamp(2.5rem,min(15.5vw,10svh),9rem)] md:text-[min(10.5vw,17svh,8.25rem)]">
-          <span aria-hidden="true">
-            What if I <br className="md:hidden beside:hidden" />
-            bought
+        <h2 aria-label="What if I…" className="display-number relative text-[clamp(3rem,min(15.5vw,13svh),9rem)] font-semibold snug:text-[clamp(2.5rem,min(15.5vw,10svh),9rem)] md:text-[min(10.5vw,17svh,8.25rem)]">
+          <span aria-hidden="true" className="block md:flex beside:flex">
+            <span className="block whitespace-pre">What if I </span>
+            <DissolveText text={verb} color="currentColor" className="h-[1.05em] md:h-0 beside:h-0" />
           </span>
           <DissolveText
             text={item}
@@ -158,12 +188,12 @@ export function LabStart({
                   value={cost}
                   className="display-number text-4xl font-semibold sm:text-5xl"
                 />
-                {terms && <span className="text-lg font-medium text-muted-foreground sm:text-2xl">a month</span>}
+                {(template === "car" || template === "home" || template === "pay") && <span className="text-lg font-medium text-muted-foreground sm:text-2xl">a month</span>}
               </>
             )}
           </p>
           <p className="mt-2 whitespace-nowrap text-[min(0.875rem,3.55vw)] text-muted-foreground sm:text-base">
-            <span className="sr-only">What if I bought {isMystery ? "something else?" : item} </span>
+            <span className="sr-only">What if I {verb} {isMystery ? "something else?" : item} </span>
             {isMystery
               ? "Name anything, and see where it takes you."
               : (terms ?? (describeInLeftover(cost, leftNow) || "Paid in full"))}
@@ -171,7 +201,7 @@ export function LabStart({
         </div>
           <button
             type="button"
-            onClick={(event) => onStart(event.currentTarget.getBoundingClientRect(), tint)}
+            onClick={(event) => onStart(verb === "bought" || !template ? "purchase" : template, event.currentTarget.getBoundingClientRect(), tint)}
             data-lab-start=""
             className="group flex h-14 w-full shrink-0 touch-manipulation items-center justify-center gap-2 rounded-full bg-foreground px-8 text-base font-semibold text-background outline-none transition-transform duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background md:h-16 md:w-auto md:text-lg beside:w-auto"
           >

@@ -275,34 +275,81 @@ test("opportunity cost shows what the money could have earned", async ({ page })
   await expect(page.getByTestId("opportunity-cost")).toContainText("$6,402");
 });
 
-test("edit, switch off, remove and undo a pay cut; the plan stays as it was", async ({ page }) => {
+test("a raise goes through tax, and can be edited, switched off, removed and undone", async ({ page }) => {
   await openLab(page);
   await add(page, /change in pay/i);
-  await expect(flow(page).getByLabel("Amount")).toHaveValue("");
-  await page.keyboard.type("250");
+  // $5,000 of take-home is all the plan says, so the salary is worked back from it
+  await expect(flow(page).getByText(/^Now about \$\d\d,\d00 a year before tax, going by your take-home$/)).toBeVisible();
+  await expect(flow(page).getByLabel("New salary", { exact: true }).and(page.locator("input"))).toHaveValue("");
+  await flow(page).getByRole("radio", { name: "Raise in %" }).click();
+  await flow(page).getByRole("textbox", { name: "Raise in percent" }).fill("10");
+  await expect(flow(page).getByText(/a year, from \$\d\d,\d00 before tax/)).toBeVisible();
   await page.keyboard.press("Enter");
-  await finish(page);
-  const row = page.getByRole("button", { name: /edit pay cut: −\$250\/mo/i });
+  await flow(page).getByRole("button", { name: "See what happens" }).click();
+  await expect(flow(page).getByText("More in your pocket each month")).toBeVisible();
+  await flow(page).getByRole("button", { name: "Save to Lab" }).click();
+  await expect(flow(page)).toHaveCount(0);
+
+  const row = page.getByRole("button", { name: /^edit raise: /i });
   await row.click();
-  await page.getByLabel("Per month").fill("900");
-  await expect(leftOver(page)).toContainText("$2,100");
+  await page.getByLabel("New salary a year").fill("40000");
+  await expect(page.getByRole("group", { name: "Edit Pay cut" })).toBeVisible();
+  await expect(page.getByText("Less in your pocket each month").first()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(row).toBeVisible();
   // The editor eases shut. Opened again before then, there are briefly two.
-  await expect(page.getByRole("group", { name: "Edit Pay cut" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: /^edit/i })).toHaveCount(0);
+  await page.getByText("Raise: what tax leaves").click();
+  await expect(page.getByText("Tax, CPP and EI")).toBeVisible();
 
-  await page.getByRole("checkbox", { name: "Include Pay cut" }).uncheck();
+  await page.getByRole("checkbox", { name: "Include Raise" }).uncheck();
   await expect(headline(page)).toHaveText("$3,000");
-  await page.getByRole("checkbox", { name: "Include Pay cut" }).check();
+  await page.getByRole("checkbox", { name: "Include Raise" }).check();
 
   await row.click();
-  await page.getByRole("button", { name: "Remove Pay cut" }).click();
+  await page.getByRole("button", { name: "Remove Raise" }).click();
   await expect(row).toHaveCount(0);
   await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
   await expect(row).toBeVisible();
 
   await page.keyboard.press("1");
   await expect(headline(page)).toHaveText("$2,000");
+});
+
+test("company stock that reaches a price, sold after tax", async ({ page }) => {
+  await openLab(page);
+  await add(page, /company stock/i);
+  await page.keyboard.type("Acme");
+  await page.keyboard.press("Enter");
+  await expect(flow(page).getByRole("button", { name: "Next" })).toBeDisabled();
+  await page.keyboard.type("1000");
+  await flow(page).getByRole("radio", { name: "Options" }).click();
+  await next(page);
+  await expect(flow(page).getByRole("heading", { name: "What’s the exercise price?" })).toBeVisible();
+  await page.keyboard.type("10");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("60");
+  await expect(flow(page).getByText("$50,000 before tax")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await finish(page);
+  await expect(page.getByText("You’d have after tax").first()).toBeVisible();
+  await expect(page.getByText(/^Sold for \$60,000, with about \$[\d,]+ in tax$/)).toBeVisible();
+  const row = page.getByRole("button", { name: /^edit acme at \$60: 1,000 options/i });
+  await row.click();
+  await page.getByRole("radio", { name: "RSUs" }).click();
+  await expect(page.getByLabel("Exercise price")).toHaveCount(0);
+  await page.getByRole("button", { name: "Done" }).click();
+  await page.reload();
+  await expect(page.getByRole("button", { name: /^edit acme at \$60: 1,000 RSUs/i })).toBeVisible();
+});
+
+test("a raise on the start screen starts with its own question", async ({ page }) => {
+  await openLab(page);
+  await page.getByRole("button", { name: "Next idea" }).click();
+  await page.getByRole("button", { name: "Next idea" }).click();
+  await expect(page.getByText("What if I got a raise?")).toBeAttached();
+  await page.getByRole("button", { name: "Simulate it" }).click();
+  await expect(flow(page).getByRole("heading", { name: "What would you make?" })).toBeVisible();
 });
 
 test("a home shows its mortgage, year by year", async ({ page }) => {
@@ -444,6 +491,42 @@ for (const [name, width, height] of [
       await expectToFit("result");
       await flow(page).getByRole("radio", { name: /save up/i }).tap();
       await expect(flow(page).getByRole("slider")).toBeVisible();
+      await expectToFit("result");
+    });
+
+    test("no step of company stock or a raise is cut off", async ({ page }) => {
+      const expectToFit = async (step: string) => {
+        const section = flow(page).locator(`section[data-step="${step}"]`);
+        await expect(section).toBeVisible();
+        await expect
+          .poll(() => section.evaluate((el) => el.scrollHeight - el.clientHeight))
+          .toBeLessThanOrEqual(1);
+        await expect(section.locator("section")).toHaveCount(0);
+      };
+      const next = (label = "Next") => flow(page).getByRole("button", { name: label, exact: true }).tap();
+      await page.getByRole("radio", { name: "Lab" }).filter({ visible: true }).tap();
+      await add(page, /company stock/i);
+      await page.keyboard.type("Acme");
+      await next();
+      await page.keyboard.type("1200");
+      await expectToFit("count");
+      await next();
+      await page.keyboard.type("4.50");
+      await expectToFit("cost");
+      await next();
+      await page.keyboard.type("75");
+      await expectToFit("amount");
+      await next();
+      await next("See what happens");
+      await expectToFit("result");
+      await next("Save to Lab");
+      await expect(flow(page)).toHaveCount(0);
+
+      await add(page, /change in pay/i);
+      await page.keyboard.type("150000");
+      await expectToFit("amount");
+      await next();
+      await next("See what happens");
       await expectToFit("result");
     });
   });
