@@ -20,6 +20,7 @@ import { hasPlanData } from "@/lib/budget-plan";
 import { isSamplePlan } from "@/lib/sample-plan";
 import { signOut } from "@/lib/account";
 import { hasSeenTour, markTourSeen } from "@/lib/tour-storage";
+import type { LogoPlace } from "@/components/dashboard/ring-menu";
 import { loadLater } from "@/lib/load-later";
 import { HAS_BACKEND } from "@/lib/has-backend";
 import {
@@ -32,6 +33,10 @@ import {
 
 const LensView = loadLater(() =>
   import("@/components/dashboard/lens-view").then((module) => module.LensView),
+);
+
+const RingMenu = loadLater(() =>
+  import("@/components/dashboard/ring-menu").then((module) => module.RingMenu),
 );
 
 const SettingsView = loadLater(() =>
@@ -56,6 +61,7 @@ export function Dashboard() {
   const period = usePeriod();
   const [dialog, setDialog] = useState<DashboardDialog | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [menuOrigin, setMenuOrigin] = useState<LogoPlace | null>(null);
   const [isRenaming, setIsRenaming] = useState(false);
   const [isHeroVisible, setIsHeroVisible] = useState(true);
   const observerRef = useRef<IntersectionObserver | null>(null);
@@ -97,6 +103,8 @@ export function Dashboard() {
       openLunchMoney: () => open("lunch-money")(),
     };
   }, []);
+
+  const closeMenu = useCallback(() => setMenuOrigin(null), []);
 
   const openPalette = useCallback(() => {
     document.dispatchEvent(
@@ -150,6 +158,7 @@ export function Dashboard() {
 
       const viewIndex = ["1", "2", "3", "4"].indexOf(key);
       if (viewIndex !== -1) setDashboardView(DASHBOARD_VIEWS[viewIndex]);
+      else if (key === "o") document.querySelector<HTMLElement>("[data-logo]")?.click();
       else if (key === "n") openAdd();
       else if (key === "s" && hasData) setDialog("share");
       else if (key === "t") setDialog("targets");
@@ -179,6 +188,7 @@ export function Dashboard() {
         onRenamingChange={setIsRenaming}
         onOpen={setDialog}
         onOpenPalette={openPalette}
+        onOpenMenu={setMenuOrigin}
         onDownloadBackup={downloadBackup}
         onStartTour={startTour}
         onSignOut={leave}
@@ -232,6 +242,7 @@ export function Dashboard() {
         </footer>
       </main>
       <MobileNav onAdd={openAdd} />
+      <RingMenu origin={menuOrigin} onClose={closeMenu} />
       <DashboardOverlays
         dialog={dialog}
         detailId={detailId}

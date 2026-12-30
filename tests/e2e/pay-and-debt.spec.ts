@@ -50,7 +50,8 @@ test("a debt uses a payment already in the plan and shows up in the future", asy
 
   await expect(dialog).toHaveCount(0);
   await page.keyboard.press("3");
-  await expect(page.getByText("Debt-free")).toBeVisible();
+  await page.getByRole("button", { name: /milestones/i }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "Debt-free" })).toBeVisible();
   await expect(page.getByText("What you own today")).toBeVisible();
 });
 
@@ -97,6 +98,7 @@ test("cards, credit lines and promos are repaid their own way and stay out of Ne
   await page.reload();
   await expect(debts.getByRole("button", { name: /^Edit debt/ })).toHaveCount(3);
   await page.keyboard.press("3");
+  await page.getByRole("button", { name: /milestones/i }).click();
   await expect(page.getByText("Besides cards you pay in full")).toBeVisible();
 });
 
