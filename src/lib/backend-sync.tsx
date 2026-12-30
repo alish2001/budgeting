@@ -9,7 +9,7 @@ import { callApi } from "@/lib/api";
 import { useDashboardView, useTransactionsMonth } from "@/lib/url-state";
 import { askAccount, setAccountBooks, UNREACHABLE, type Loaded } from "@/lib/account-books";
 import { BooksProblem } from "@/lib/assistant/books";
-import { readAccount, setAccountCount, setHistoryLoader } from "@/lib/account-read";
+import { publishMonths, readAccount, readMonth, setAccountCount, setHistoryLoader, type MonthRows } from "@/lib/account-read";
 import { clearLegacyBudget, useBudget, type Owed } from "@/lib/budget-context";
 import { getWorths } from "@/lib/assets";
 import { normalizePlan } from "@/lib/budget-normalize";
@@ -58,7 +58,8 @@ export function BackendSync() {
   const loaded = useRef(new Set<string>());
   /** Single purchases that are here without the rest of their month. */
   const strays = useRef(new Set<string>());
-  useEffect(() => { wanted.current = scope; }, [scope]);
+  const navigation = useRef(scope);
+  useEffect(() => { wanted.current = navigation.current = scope; }, [scope]);
   const latest = useRef<Rebased>({ plan, savedBudgets, spending });
   /** Undone or redone here, and still to be done in the database. */
   const owing = useRef<Owed[]>(owed);
@@ -103,6 +104,25 @@ export function BackendSync() {
     revision.current = next;
     agreed.current = state;
   }, []);
+
+  const extendHistory = useCallback((requested: string, incoming: MonthRows, base: Rebased, here: Rebased) => {
+    const known = new Set(base.spending.transactions.map(row => row.id));
+    const rows = incoming.transactions.filter(row => !known.has(row.id));
+    const extend = (state: Rebased) => ({ ...state, spending: { ...state.spending,
+      transactions: [...state.spending.transactions, ...rows], names: { ...incoming.names, ...state.spending.names } } });
+    const next = extend(base);
+    const visible = isSame(base, here) ? next : extend(here);
+    loaded.current.add(requested);
+    latest.current = visible;
+    agree(revision.current, next);
+    openStored({ currentPlan: visible.plan, savedBudgets: visible.savedBudgets, spending: visible.spending }, undefined, true);
+  }, [agree, openStored]);
+
+  // Let the view leave its skeleton only after React has committed the rows.
+  useEffect(() => {
+    publishMonths(loaded.current);
+  }, [spending, status]);
+  useEffect(() => () => publishMonths(new Set()), []);
 
   const pull = useCallback(async () => {
     if (isDeviceForgotten()) return;
@@ -157,16 +177,7 @@ export function BackendSync() {
     const base = agreed.current?.plan ? agreed.current as Rebased : null;
     if (base && stored.revision === revision.current) {
       if (changing) {
-        const known = new Set(base.spending.transactions.map(row => row.id));
-        const rows = stored.spending.transactions.filter(row => !known.has(row.id));
-        const extend = (state: Rebased) => ({ ...state, spending: { ...state.spending,
-          transactions: [...state.spending.transactions, ...rows], names: { ...stored.spending.names, ...state.spending.names } } });
-        const next = extend(base);
-        const visible = isSame(base, here) ? next : extend(here);
-        loaded.current.add(requested);
-        latest.current = visible;
-        agree(stored.revision, next);
-        openStored({ currentPlan: visible.plan, savedBudgets: visible.savedBudgets, spending: visible.spending }, undefined, true);
+        extendHistory(requested, stored.spending, base, here);
       }
       return setStatus("saving");
     }
@@ -180,7 +191,7 @@ export function BackendSync() {
     if (next === theirs) { setUnsaved(false); clearLegacyBudget(); }
     openStored({ currentPlan: next.plan, savedBudgets: next.savedBudgets, spending: next.spending });
     setStatus("saving");
-  }, [agree, fail, openStored]);
+  }, [agree, extendHistory, fail, openStored]);
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -378,11 +389,50 @@ export function BackendSync() {
   /** Reads what the database has now, once nothing is on its way there. */
   const catchUp = useCallback(() => alone(pull), [alone, pull]);
 
+  const requests = useRef(new Map<string, ReturnType<typeof readMonth>>());
+  const [retryMonth, setRetryMonth] = useState(0);
   useEffect(() => {
-    if (status !== "saved" || !scope || (loaded.current.has(scope) || loaded.current.has("all")) || lunchMoney.isSyncing) return;
-    if (!isInStep()) return;
-    void catchUp();
-  }, [status, scope, catchUp, isInStep, lunchMoney.isSyncing]);
+    if ((status !== "saved" && status !== "saving") || !scope || lunchMoney.isSyncing) return;
+    if (loaded.current.has(scope) || loaded.current.has("all")) return;
+    const base = agreed.current;
+    if (!base?.plan || !isInStep()) return;
+    if (scope === "all") {
+      if (status === "saved") void catchUp();
+      return;
+    }
+
+    // Navigation uses the existing authenticated token. Only a revision conflict
+    // requires another account snapshot. Reuse a pending read on quick back/forward.
+    const version = revision.current;
+    const key = version + "/" + scope;
+    const pending = requests.current;
+    const current = () => !isDeviceForgotten() && revision.current === version && navigation.current === scope;
+    let active = true;
+    const retry = () => {
+      publishMonths(loaded.current);
+      setRetryMonth(n => n + 1);
+    };
+    const load = async () => {
+      const request = pending.get(key) ?? readMonth(scope, version, current).finally(() => pending.delete(key));
+      pending.set(key, request);
+      const result = await request.catch(() => new Response(null, { status: 503 }));
+      if (!result || !active || !current()) return;
+      // Serialize publication with assistant changes and undo. An edit may
+      // have committed since the read began, so recheck inside the lock.
+      await alone(async () => {
+        if (!active || !current() || agreed.current !== base || !isInStep()) return;
+        if (result instanceof Response) {
+          if (result.status === 409) return pull();
+          if (result.status === 401) return setStatus("signed-out");
+          publishMonths(loaded.current, { month: scope, retry });
+          return;
+        }
+        extendHistory(scope, result, base as Rebased, latest.current);
+      });
+    };
+    void load();
+    return () => { active = false; };
+  }, [status, scope, catchUp, extendHistory, lunchMoney.isSyncing, retryMonth, plan, spending, savedBudgets, owed, isInStep, alone, pull]);
 
   /** Has another part of the purchases here: a month, or "all". */
   const load = useCallback(async (part: string): Promise<boolean> => {

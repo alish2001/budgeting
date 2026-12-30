@@ -297,11 +297,46 @@ test("three open tabs that change something at once settle", async ({ page, cont
     await expect(tab.getByText("Pottery").first()).toBeVisible();
   }
   let calls = 0;
-  context.on("request", (request) => { if (request.url().includes("/api/state")) calls += 1; });
+  context.on("request", (request) => { if (/\/api\/(state|transactions)/.test(request.url())) calls += 1; });
   await Promise.all(tabs.map((tab, index) => addItem(tab, `Thing${index} 1${index}`)));
   await page.waitForTimeout(8000);
   expect(calls).toBeGreaterThan(2);
   const settled = calls;
   await page.waitForTimeout(4000);
   expect(calls).toBe(settled);
+});
+
+test("month navigation shows progress, shares pending reads and caches even an empty month", async ({ page }) => {
+  const saved = page.waitForResponse(r => r.url().endsWith("/api/state") && r.request().method() === "PUT" && r.ok());
+  await signUp(page, newEmail());
+  await saved;
+  await page.goto("/?view=transactions&month=2025-06");
+  await expect(page.getByText(/Nothing for June yet/)).toBeVisible();
+
+  const paths: string[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (["/api/auth/get-session", "/api/state", "/api/transactions"].includes(url.pathname)) paths.push(url.pathname);
+  });
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/transactions?*", async route => {
+    await hold;
+    await route.continue();
+  });
+  const previous = page.getByRole("button", { name: "Previous month" });
+  const next = page.getByRole("button", { name: "Next month" });
+  await previous.click();
+  await expect(page.getByText("Loading purchases for May 2025")).toBeAttached();
+  await expect(page.getByText(/Nothing for May yet/)).toHaveCount(0);
+  await expect.poll(() => paths.length).toBe(1);
+  await next.click();
+  await expect(page.getByText(/Nothing for June yet/)).toBeVisible();
+  await previous.click();
+  release();
+  await expect(page.getByText(/Nothing for May yet/)).toBeVisible();
+  await next.click();
+  await previous.click();
+  await expect(page.getByText(/Nothing for May yet/)).toBeVisible();
+  expect(paths).toEqual(["/api/transactions"]);
 });
