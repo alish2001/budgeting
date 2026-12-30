@@ -1,7 +1,8 @@
 import type {
-  Asset, AssetKind, BudgetCategory, BudgetLineItem, BudgetPlan, DebtDetails, IncomeItem, SavedBudget, Scenario,
+  Asset, AssetKind, BudgetCategory, BudgetLineItem, BudgetPlan, CategoryKind, DebtDetails, IncomeItem, SavedBudget, Scenario,
 } from "@/types/budget";
 import { insertRows, type Db } from "@/backend/db";
+import { isUuid, toUuid } from "@/backend/ids";
 import type { AccountKind } from "@/backend/imports/batch";
 import { toAppId, toRecord, type RecordName } from "@/backend/imports/lunch-money";
 import { saveRecords } from "@/backend/imports/write";
@@ -9,7 +10,10 @@ import { loadTags, saveTags } from "@/backend/tag-store";
 import { isCategoryIconId } from "@/lib/category-icons";
 import { getUsualRate, getWorths } from "@/lib/assets";
 import { guessRepayment } from "@/lib/debt";
-import { merchantKey, NOT_SPENDING, type SpendingLog, type Transaction } from "@/lib/spending";
+import {
+  getTransferAccount, isTransferTarget, merchantKey, NOT_SPENDING, TRANSFER, transferWith, type SpendingLog, type Transaction,
+} from "@/lib/spending";
+import { dropLoneLinks } from "@/lib/transfers";
 
 /**
  * The app's own state, taken apart into tables and put back together. The app
@@ -30,21 +34,6 @@ export class RevisionConflict extends Error {
   constructor() {
     super("Changed somewhere else since it was read");
   }
-}
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** The app’s ids are UUIDs, except old and imported ones. Those always turn into the same UUID, a different one for each person. */
-export function toUuid(id: string, spaceId: string): string {
-  if (UUID.test(id)) return id.toLowerCase();
-  const text = `${spaceId}/${id}`;
-  let hex = "";
-  for (let part = 0; part < 4; part += 1) {
-    let hash = 0x811c9dc5 ^ (part * 0x9e3779b1);
-    for (const char of text) hash = Math.imul(hash ^ char.codePointAt(0)!, 0x01000193);
-    hex += (hash >>> 0).toString(16).padStart(8, "0");
-  }
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20)}`;
 }
 
 /** Both names of every row that has two: the app's own and the database's. */
@@ -150,7 +139,7 @@ async function saveIds(db: Db, spaceId: string, ids: Ids, plan: BudgetPlan | und
     ...accounts, ...transactions, ...(changes.savedBudgets ?? []).map(({ id }) => id),
   ];
   await insertRows(db, "app_ids", { space_id: "uuid", id: "uuid", app_id: "text" },
-    [...new Set(others)].filter((id) => !UUID.test(id) && !toRecord(id)).map((id) => ({ space_id: spaceId, id: ids.toRow(id), app_id: id })),
+    [...new Set(others)].filter((id) => !isUuid(id) && !toRecord(id)).map((id) => ({ space_id: spaceId, id: ids.toRow(id), app_id: id })),
     "on conflict do nothing");
 }
 
@@ -426,11 +415,16 @@ async function saveSpending(db: Db, spaceId: string, ids: Ids, log: SpendingLog,
   await insertRows(db, "categories", { id: "uuid", space_id: "uuid", parent_id: "uuid", name: "text", is_archived: "boolean" }, added);
 
   const items = new Map((await db.query<{ id: string; category_id: string | null }>("select id, category_id from plan_items")).map((item) => [item.id, item]));
+  const accountIds = new Set((await db.query<{ id: string }>("select id from accounts")).map(({ id }) => id));
   const place = (target: string | undefined) => {
-    const id = target && target !== NOT_SPENDING ? ids.toRow(target) : null;
-    if (!id || !known.has(id)) return { plan_item_id: null, category_id: null };
+    const other = getTransferAccount(target);
+    const other_account_id = other && accountIds.has(ids.toRow(other)) ? ids.toRow(other) : null;
+    const id = target && target !== NOT_SPENDING && !isTransferTarget(target) ? ids.toRow(target) : null;
+    if (!id || !known.has(id)) return { plan_item_id: null, category_id: null, other_account_id };
     const item = items.get(id);
-    return item ? { plan_item_id: id, category_id: item.category_id } : { plan_item_id: null, category_id: id };
+    return item
+      ? { plan_item_id: id, category_id: item.category_id, other_account_id }
+      : { plan_item_id: null, category_id: id, other_account_id };
   };
 
   const inbox = toUuid("purchases", spaceId);
@@ -438,7 +432,8 @@ async function saveSpending(db: Db, spaceId: string, ids: Ids, log: SpendingLog,
     "insert into accounts (id, space_id, name, kind) values ($1, $2, 'Purchases', 'untracked') on conflict do nothing", [inbox, spaceId]);
   const rows = log.transactions.map((transaction) => ({
     id: ids.toRow(transaction.id), on_date: transaction.date, units: -transaction.amount || 0, label: transaction.label,
-    is_spending: transaction.target !== NOT_SPENDING, ...place(transaction.target),
+    kind: isTransferTarget(transaction.target) ? "transfer" : transaction.target === NOT_SPENDING ? "other" : "spending",
+    ...place(transaction.target), event_id: transaction.link ? ids.toRow(transaction.link) : null,
     // The app keeps which shops always go in one place; anything else was somebody's choice.
     sorted_by: !transaction.target ? null : log.rules[merchantKey(transaction.label)] === transaction.target ? "rule" : "person",
     source_category: transaction.category ?? null, note: transaction.note ?? null,
@@ -446,17 +441,17 @@ async function saveSpending(db: Db, spaceId: string, ids: Ids, log: SpendingLog,
   await db.query(`
     with wanted as (
       select * from jsonb_to_recordset($1::jsonb) as r(
-        id uuid, on_date date, units numeric, label text, is_spending boolean, plan_item_id uuid, category_id uuid,
-        sorted_by text, source_category text, note text)
+        id uuid, on_date date, units numeric, label text, kind text, plan_item_id uuid, category_id uuid,
+        other_account_id uuid, event_id uuid, sorted_by text, source_category text, note text)
     ),
     removed as (
       delete from transactions t using assets a
       where a.id = t.asset_id and a.kind = 'currency' and t.kind not in ('trade', 'opening')
         and not $4 and not exists (select 1 from wanted w where w.id = t.id)
     )
-    insert into transactions (id, space_id, account_id, asset_id, on_date, units, label, kind, plan_item_id, category_id, sorted_by, source_category, note)
+    insert into transactions (id, space_id, account_id, asset_id, on_date, units, label, kind, plan_item_id, category_id, other_account_id, event_id, sorted_by, source_category, note)
     select w.id, $2, $3, (select a.id from assets a join spaces me on me.base_currency = a.symbol where a.kind = 'currency' and me.id = $2),
-           w.on_date, w.units, w.label, case when w.is_spending then 'spending' else 'transfer' end, w.plan_item_id, w.category_id,
+           w.on_date, w.units, w.label, w.kind, w.plan_item_id, w.category_id, w.other_account_id, w.event_id,
            w.sorted_by, w.source_category, w.note
     from wanted w
     on conflict (id) do update set on_date = excluded.on_date, label = excluded.label,
@@ -466,16 +461,19 @@ async function saveSpending(db: Db, spaceId: string, ids: Ids, log: SpendingLog,
                    else round(transactions.units * excluded.units / transactions.base_units, 4) end,
       base_units = case when transactions.base_units is not null then excluded.units end,
       plan_item_id = excluded.plan_item_id, category_id = excluded.category_id,
+      other_account_id = excluded.other_account_id, event_id = excluded.event_id,
+      -- Someone took these two apart, so an import shouldn't put them together again.
+      is_paired = transactions.is_paired or (transactions.event_id is not null and excluded.event_id is null),
       sorted_by = case when (transactions.plan_item_id, transactions.category_id) is distinct from (excluded.plan_item_id, excluded.category_id)
                        then excluded.sorted_by else transactions.sorted_by end,
       source_category = coalesce(excluded.source_category, transactions.source_category),
       note = coalesce(excluded.note, transactions.note),
-      -- "Not spending" covers pay, transfers and more; keep whichever it was.
-      kind = case when excluded.kind = 'spending' then 'spending'
-                  when transactions.kind = 'spending' then excluded.kind else transactions.kind end
-      where (transactions.on_date, coalesce(transactions.base_units, transactions.units), transactions.label, transactions.plan_item_id, transactions.category_id, transactions.kind = 'spending',
+      -- "Not spending" covers pay, interest and more; keep whichever it was.
+      kind = case when excluded.kind = 'other' and transactions.kind not in ('spending', 'transfer') then transactions.kind else excluded.kind end
+      where (transactions.on_date, coalesce(transactions.base_units, transactions.units), transactions.label, transactions.plan_item_id, transactions.category_id, transactions.other_account_id, transactions.event_id,
+             case when transactions.kind in ('spending', 'transfer') then transactions.kind else 'other' end,
              coalesce(excluded.source_category, transactions.source_category), coalesce(excluded.note, transactions.note))
-        is distinct from (excluded.on_date, excluded.units, excluded.label, excluded.plan_item_id, excluded.category_id, excluded.kind = 'spending', transactions.source_category, transactions.note)`,
+        is distinct from (excluded.on_date, excluded.units, excluded.label, excluded.plan_item_id, excluded.category_id, excluded.other_account_id, excluded.event_id, excluded.kind, transactions.source_category, transactions.note)`,
     [JSON.stringify(rows), spaceId, inbox, isFirst]);
   // An app saving for the first time hasn't seen what was imported here before it. Its
   // next save has to read that first, or it would count as removed.
@@ -485,14 +483,15 @@ async function saveSpending(db: Db, spaceId: string, ids: Ids, log: SpendingLog,
       [rows.map(({ id }) => id)]);
   }
 
-  await db.query("update merchants set category_id = null, plan_item_id = null, is_spending = true");
+  await db.query("update merchants set category_id = null, plan_item_id = null, is_spending = true, is_transfer = false, other_account_id = null");
   await insertRows(db, "merchants",
-    { space_id: "uuid", key: "text", name: "text", category_id: "uuid", plan_item_id: "uuid", is_spending: "boolean" },
+    { space_id: "uuid", key: "text", name: "text", category_id: "uuid", plan_item_id: "uuid", is_spending: "boolean", is_transfer: "boolean", other_account_id: "uuid" },
     Object.entries(log.rules).map(([key, target]) => ({
-      space_id: spaceId, key, name: key, is_spending: target !== NOT_SPENDING, ...place(target),
+      space_id: spaceId, key, name: key, is_spending: target !== NOT_SPENDING && !isTransferTarget(target), is_transfer: isTransferTarget(target), ...place(target),
     })),
     `on conflict (space_id, key) do update set category_id = excluded.category_id,
-       plan_item_id = excluded.plan_item_id, is_spending = excluded.is_spending`);
+       plan_item_id = excluded.plan_item_id, is_spending = excluded.is_spending, is_transfer = excluded.is_transfer,
+       other_account_id = excluded.other_account_id`);
   if (log.tags) await saveTags(db, spaceId, log.tags, ids.toRow);
 }
 
@@ -513,7 +512,7 @@ export async function loadState(db: Db, spaceId: string): Promise<StoredState | 
   if (!row) return null;
 
   const categories = await db.query<{
-    id: string; name: string; kind: "spend" | "save" | null; color: string | null; icon: string | null;
+    id: string; name: string; kind: CategoryKind | null; color: string | null; icon: string | null;
     sort_order: number; parent_id: string | null; target: number | null;
   }>(`select c.id, c.name, c.kind, c.color, c.icon, c.sort_order, c.parent_id, pc.target_percentage::float8 as target
       from categories c left join plan_categories pc on pc.category_id = c.id and pc.plan_id = $1
@@ -591,22 +590,24 @@ export async function loadState(db: Db, spaceId: string): Promise<StoredState | 
     savedBudgets: saved.map(({ id, name, document, created_at, modified_at }) => ({
       id: ids.toApp(id), name, ...document, createdAt: new Date(created_at).toISOString(), lastModifiedAt: new Date(modified_at).toISOString(),
     })),
-    spending: ids.toApp(await loadSpending(db, categories, items)),
+    spending: ids.toApp(await loadSpending(db, ids, categories, items)),
   };
 }
 
 async function loadSpending(
   db: Db,
+  ids: Ids,
   categories: { id: string; name: string; parent_id: string | null }[],
   items: { id: string; label: string; category_id: string | null }[],
 ): Promise<SpendingLog> {
-  const transactions = await db.query<{ id: string; date: string; label: string; amount: number; kind: string; target: string | null; category: string | null; note: string | null }>(`
-    select t.id, t.on_date as date, t.label, -coalesce(t.base_units, t.units)::float8 as amount, t.kind, t.source_category as category, t.note, coalesce(t.plan_item_id, t.category_id) as target
-    from transactions t join assets a on a.id = t.asset_id
+  const transactions = await db.query<{ id: string; date: string; label: string; amount: number; kind: string; target: string | null; category: string | null; note: string | null; account: string | null; link: string | null; other: string | null }>(`
+    select t.id, t.on_date as date, t.label, -coalesce(t.base_units, t.units)::float8 as amount, t.kind, t.source_category as category, t.note, coalesce(t.plan_item_id, t.category_id) as target,
+           case when ac.kind <> 'untracked' then t.account_id end as account, t.event_id as link, t.other_account_id as other
+    from transactions t join assets a on a.id = t.asset_id join accounts ac on ac.id = t.account_id
     where a.kind = 'currency' and t.kind not in ('trade', 'opening')
     order by t.on_date, t.created_at, t.id`);
-  const rules = await db.query<{ key: string; target: string | null; is_spending: boolean }>(
-    `select key, coalesce(plan_item_id, category_id) as target, is_spending from merchants
+  const rules = await db.query<{ key: string; target: string | null; is_spending: boolean; is_transfer: boolean; other: string | null }>(
+    `select key, coalesce(plan_item_id, category_id) as target, is_spending, is_transfer, other_account_id as other from merchants
      where plan_item_id is not null or category_id is not null or not is_spending`);
 
   const byId = new Map(categories.map((category) => [category.id, category]));
@@ -622,13 +623,23 @@ async function loadSpending(
     const item = itemsById.get(target);
     names[target] = item ? [...pathOf(item.category_id), item.label] : pathOf(target);
   }
+  // An account's id inside a target isn't a value of its own, so it's swapped here.
+  const transferTo = (other: string | null) => (other ? transferWith(ids.toApp(other)) : TRANSFER);
+  const accounts = await db.query<{ id: string; name: string }>(
+    "select id, name from accounts ac where kind <> 'untracked' and exists (select 1 from transactions t where t.account_id = ac.id)");
   return {
-    transactions: transactions.map(({ id, date, label, amount, kind, target, category, note }): Transaction => {
-      const sorted = kind === "spending" ? target : NOT_SPENDING;
-      return { id, date, label, amount: amount || 0, ...(sorted ? { target: sorted } : {}), ...(category ? { category } : {}), ...(note ? { note } : {}) };
-    }),
-    rules: Object.fromEntries(rules.map(({ key, target, is_spending }) => [key, is_spending ? target! : NOT_SPENDING])),
+    // The other line of a trade isn't one the app knows.
+    transactions: dropLoneLinks(transactions.map(({ id, date, label, amount, kind, target, category, note, account, link, other }): Transaction => {
+      const sorted = kind === "spending" ? target : kind === "transfer" ? transferTo(other) : NOT_SPENDING;
+      return {
+        id, date, label, amount: amount || 0, ...(sorted ? { target: sorted } : {}), ...(category ? { category } : {}),
+        ...(note ? { note } : {}), ...(account ? { account } : {}), ...(link ? { link } : {}),
+      };
+    })),
+    rules: Object.fromEntries(rules.map(({ key, target, is_spending, is_transfer, other }) =>
+      [key, is_transfer ? transferTo(other) : is_spending ? target! : NOT_SPENDING])),
     names,
+    ...(accounts.length > 0 && { accounts: Object.fromEntries(accounts.map(({ id, name }) => [id, name])) }),
     ...(tags && { tags }),
   };
 }

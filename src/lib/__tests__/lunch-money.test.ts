@@ -15,6 +15,7 @@ import {
   NOT_SPENDING,
   sortTransaction,
   summarizeMonth,
+  TRANSFER,
 } from "@/lib/spending";
 import type { BudgetPlan, Repayment } from "@/types/budget";
 
@@ -329,7 +330,7 @@ describe("importing it", () => {
       "3": undefined,
       "4": undefined,
       "5": NOT_SPENDING,
-      "6": NOT_SPENDING,
+      "6": TRANSFER,
       "9": idOf("Dining out"),
       "10": undefined,
     });
@@ -448,7 +449,7 @@ describe("importing it", () => {
       expect(made.incomeItems.map(({ label, amount }) => [label, amount])).toEqual([["Pay", 5000]]);
       const labelOf = (target?: string) => made.budgetItems.find(({ id }) => id === target)?.label ?? target;
       expect(log.transactions.map(({ target }) => labelOf(target))).toEqual([
-        "Groceries", "Groceries", "Groceries", "Pets", NOT_SPENDING, NOT_SPENDING, NOT_SPENDING, undefined, "Restaurants",
+        "Groceries", "Groceries", "Groceries", "Pets", NOT_SPENDING, NOT_SPENDING, TRANSFER, undefined, "Restaurants",
       ]);
 
       // Again changes nothing and offers nothing.

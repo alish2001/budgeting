@@ -9,7 +9,7 @@ import {
   nextItemSortOrder,
 } from "@/lib/budget-plan";
 import type { DesignLanguage } from "@/lib/design-language";
-import { matchCategory, plainName, sendCategoryTo, type SpendingLog } from "@/lib/spending";
+import { isCardPayment, matchCategory, plainName, sendCategoryTo, type SpendingLog } from "@/lib/spending";
 
 /** A category from an import, with what usually goes through it in a month. */
 export interface DraftRow {
@@ -59,8 +59,9 @@ export function draftPlan(plan: BudgetPlan, data: ImportedData): PlanDraft {
   const months = Math.max(1, fullMonths.size);
   const totals = new Map<string, { path: string[]; isIncome: boolean; cents: number }>();
   let uncategorized = 0;
-  for (const { date, amount, category, kind } of data.transactions) {
-    if (kind === "excluded") continue;
+  for (const { date, label, amount, category, kind } of data.transactions) {
+    // The purchases on the card count already.
+    if (kind === "excluded" || (!category && isCardPayment(label))) continue;
     // A first month in progress is better than nothing. Otherwise a purchase outside
     // the average still needs its category in the plan, so only its amount is left out.
     const counts = fullMonths.size === 0 || fullMonths.has(date.slice(0, 7));

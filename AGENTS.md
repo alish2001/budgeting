@@ -138,6 +138,7 @@ oversight/
 │   │   ├── loan.ts, debt.ts       # Payoff maths; the plan’s debts
 │   │   ├── spending.ts, bank-csv.ts # Purchases against the plan; reading bank files
 │   │   ├── lens.ts, lens-layout.ts, lens-prompt.ts, lens-sample.ts # Purchases as a tree; use-morph.ts animates it
+│   │   ├── transfers.ts           # Moves between your own accounts: pairing, linking and showing them
 │   │   ├── spending-tags.ts, tagged-file.ts # What an AI or a person said about shops and purchases; reading it from a file
 │   │   ├── lunch-money.ts         # Reads Lunch Money’s v2 API into `ImportedData`; knows nothing about plans
 │   │   ├── account-import.ts      # `ImportedData`, what every source produces, and applying it to a plan
@@ -386,6 +387,9 @@ The application uses a dedicated context for UI design language selection:
 - **The Lunch Money key lives in the open dialog**, or encrypted on the server when someone chooses to keep in sync. Never put it in localStorage, a log or a URL. Lunch Money’s API allows calls from the browser (CORS), so it needs no server of ours. Only ever send GET requests.
 - **A debt without a payment** (`isBalanceOnly`) shows among Debts only: not in its category, and not in share links.
 - **One purchase, two sources**: `findTwins` pairs a bank file’s row with an app’s by amount, then shop name and date (up to 3 days apart), whichever came first. Prefixed ids are how it tells an app’s purchases from the rest.
+- **Transfers never count.** Money between the person’s own accounts is neither spending nor income, or a card payment would count on top of the purchases it pays for. A purchase’s `target` says so: `TRANSFER`, or `transferWith(accountId)` when only one side is here. So does a plan category with `kind: "transfer"`, which also stays out of the plan’s totals (`getCountedCategories`, `getSubtreeItems`). Ask `createResolver`, never the target itself: it answers `NOT_SPENDING` for all of them. `NOT_SPENDING` as a target is what’s left: pay, and things left out by hand.
+- **Both sides of a move share a `link`** (`event_id` in the database). `lib/transfers.ts` pairs what an import brings in, in the browser and on the server alike: opposite amounts, two known accounts, at most 5 days apart, one side marked or labelled as a transfer, and nothing sorted as something else. It only tries what’s new (`is_paired`), so a pair taken apart stays apart. `getMoves` folds them for display.
+- **Lunch Money marks transfers** by category (`exclude_from_totals`) and links them by grouping. We ask for a group’s members (`include_group_children`) and use them in place of the group when it’s a transfer (`unfoldTransfers`); any other group stays one purchase.
 - Purchases with an imported `category` wait in “To sort” by category instead of by shop.
 - **Transactions never go into a share link.** `BudgetStoreState.spending` is stored apart from the plan (`oversight-spending-v1`) and in backups, not in links or saved plans. Change it only through `updateSpending`, so undo works. About 150 characters each in localStorage.
 - Purchases point at a plan item or category by id, with names kept beside them because opening a saved plan creates new ids. Read them through `createResolver`.

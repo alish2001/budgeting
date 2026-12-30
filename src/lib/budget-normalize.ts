@@ -17,6 +17,7 @@ import type {
   SerializedBudgetV4,
   SerializedCategoryV4,
 } from "@/types/budget";
+import { isCategoryKind } from "@/types/budget";
 import { isAssetKind } from "@/lib/assets";
 import { createId, repairCategoryTree } from "@/lib/budget-plan";
 import { getBudgetNameOrDefault } from "@/lib/budget-storage";
@@ -220,7 +221,7 @@ export function normalizePlan(value: unknown): BudgetPlan | null {
         sortOrder,
         parentCategoryId:
           typeof raw.parentCategoryId === "string" ? raw.parentCategoryId : null,
-        ...(raw.kind === "save" || raw.kind === "spend" ? { kind: raw.kind } : {}),
+        ...(isCategoryKind(raw.kind) ? { kind: raw.kind } : {}),
         ...(isCategoryIconId(raw.icon) ? { icon: raw.icon } : {}),
         isDefault: raw.isDefault === true,
         createdAt: normalizeIsoDate(raw.createdAt, now),
@@ -388,7 +389,7 @@ export function normalizeSerializedBudget(value: unknown): SerializedBudgetV4 | 
                   : 0,
               items: cleanItems(entry.items),
             };
-            if (entry.kind === "save" || entry.kind === "spend") category.kind = entry.kind;
+            if (isCategoryKind(entry.kind)) category.kind = entry.kind;
             if (isCategoryIconId(entry.icon)) category.icon = entry.icon;
             if (typeof entry.color === "string" && /^#[0-9a-f]{6}$/i.test(entry.color)) {
               category.color = entry.color;

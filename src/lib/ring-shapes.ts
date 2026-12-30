@@ -1,6 +1,6 @@
 import type { BudgetPlan } from "@/types/budget";
 import { getNetWorthOutlook } from "@/lib/assets";
-import { getItemsForCategory, getSubtreeCategoryIds, getTopLevelCategories, getTotalIncome, getUnbudgetedAmount, planFromSerialized } from "@/lib/budget-plan";
+import { getCountedCategories, getSubtreeItems, getTotalBudgeted, getTotalIncome, getUnbudgetedAmount, planFromSerialized } from "@/lib/budget-plan";
 import { resolveCategoryColor, type DesignLanguage } from "@/lib/design-language";
 import { SAMPLE_PLAN } from "@/lib/sample-plan";
 import { projectNetWorth } from "@/lib/projection";
@@ -178,14 +178,13 @@ interface Slice {
 
 function getSlices(plan: BudgetPlan, language: DesignLanguage): Slice[] {
   const whole = Math.max(getTotalIncome(plan), 1);
-  const total = plan.budgetItems.reduce((sum, item) => sum + item.amount, 0);
+  const total = getTotalBudgeted(plan);
   const scale = 1 / Math.max(whole, total);
   let at = 0;
-  return getTopLevelCategories(plan)
+  return getCountedCategories(plan)
     .map((category) => {
       const from = at;
-      const items = getSubtreeCategoryIds(plan.categories, category.id)
-        .flatMap((id) => getItemsForCategory(plan, id))
+      const items = getSubtreeItems(plan, category.id)
         .filter((item) => item.amount > 0)
         .map((item) => {
           const start = at;

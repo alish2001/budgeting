@@ -137,7 +137,11 @@ export interface BudgetLineItem {
 }
 
 /** Whether money in a category is spent, or kept and grows net worth. */
-export type CategoryKind = "spend" | "save";
+/** A transfer category holds moves between your own accounts, which are neither. */
+export type CategoryKind = "spend" | "save" | "transfer";
+
+export const isCategoryKind = (value: unknown): value is CategoryKind =>
+  value === "spend" || value === "save" || value === "transfer";
 
 export type AssetKind = "cash" | "invested" | "retirement" | "home" | "vehicle" | "other";
 

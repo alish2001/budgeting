@@ -2,7 +2,7 @@ import type { BudgetPlan } from "@/types/budget";
 import {
   getSavingsTotal,
   getSubtreeItemTotal,
-  getTopLevelCategories,
+  getCountedCategories,
   getTotalIncome,
   getUnbudgetedAmount,
   isSavingsCategory,
@@ -37,7 +37,7 @@ export function summarizePlan(plan: BudgetPlan, period: Period): PlanSummary {
 export function describePlan(plan: BudgetPlan, period: Period): string {
   const { income, spending, saving, leftover } = summarizePlan(plan, period);
   const multiplier = period === "year" ? 12 : 1;
-  const categories = getTopLevelCategories(plan)
+  const categories = getCountedCategories(plan)
     .filter((category) => !isSavingsCategory(plan, category.id))
     .map((category) => ({
       name: category.name,

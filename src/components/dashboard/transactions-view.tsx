@@ -29,18 +29,23 @@ import { useDesignLanguage } from "@/lib/design-language-context";
 import { getGradientEnd, getUnassignedColor, resolveCategoryColor } from "@/lib/design-language";
 import {
   addRows,
+  CATEGORY_SEPARATOR,
   createResolver,
   EMPTY_SPENDING,
+  isTransferTarget,
   merchantKey,
   NOT_SPENDING,
   removeTransactions,
   sortTransaction,
   summarizeMonth,
+  TRANSFER,
+  transferWith,
   type SpendingGroup,
   type SpendingLine,
   type SortScope,
   type Transaction,
 } from "@/lib/spending";
+import { findOtherSides, getMoves, getOwnAccounts, linkTransactions, unlinkTransaction, type Move } from "@/lib/transfers";
 import { useSyncStatus } from "@/lib/sync-status";
 import { openTransactions, setDashboardView, useTransactionsMonth } from "@/lib/url-state";
 import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
@@ -93,7 +98,9 @@ export function TransactionsView() {
   const { openBank, openLunchMoney } = useDetailDialogs();
   const { designLanguage } = useDesignLanguage();
   const summary = useMemo(() => summarizeMonth(state, spending, month), [state, spending, month]);
-  const { planned, spent, groups, unsorted, notSpending, byDay } = summary;
+  const { planned, spent, groups, unsorted, transfers, notSpending, byDay } = summary;
+
+  const moves = useMemo(() => getMoves(state, spending, transfers), [state, spending, transfers]);
 
   const today = localToday();
   const thisMonth = today.slice(0, 7);
@@ -104,7 +111,11 @@ export function TransactionsView() {
   const sort = (transaction: Transaction, target: string, scope: SortScope) =>
     updateSpending(
       sortTransaction(spending, state, transaction.id, target, scope),
-      target === NOT_SPENDING ? `Left out ${transaction.label}` : `Sorted ${transaction.label}`,
+      target === NOT_SPENDING
+        ? `Left out ${transaction.label}`
+        : isTransferTarget(target)
+          ? `Marked ${transaction.label} as a transfer`
+          : `Sorted ${transaction.label}`,
       { announce: true },
     );
 
@@ -244,7 +255,14 @@ export function TransactionsView() {
         </section>
       )}
 
-      {notSpending.length > 0 && <NotSpending transactions={notSpending} onSort={sort} />}
+      <div className="mt-6">
+        {moves.length > 0 && <Transfers moves={moves} onSort={sort} />}
+        {notSpending.length > 0 && (
+          <Aside label="Not counted" count={notSpending.length} about="Money coming in, and what you left out. Open one to count it.">
+            <TransactionList transactions={notSpending} onSort={sort} />
+          </Aside>
+        )}
+      </div>
 
       <div className="mt-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-muted-foreground">
         <p className="max-w-prose">
@@ -511,14 +529,29 @@ function PlannedActual({ line }: { line: SpendingLine }) {
 
 const SHOWN_AT_FIRST = 8;
 
+interface Line {
+  transaction: Transaction;
+  title: string;
+  amount: number;
+}
+
 function TransactionList({ transactions, onSort }: { transactions: Transaction[]; onSort: SortHandler }) {
+  return (
+    <LineList
+      lines={transactions.map((transaction) => ({ transaction, title: transaction.label, amount: transaction.amount }))}
+      onSort={onSort}
+    />
+  );
+}
+
+function LineList({ lines, onSort }: { lines: Line[]; onSort: SortHandler }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [showsAll, setShowsAll] = useState(false);
-  const shown = showsAll ? transactions : transactions.slice(0, SHOWN_AT_FIRST);
+  const shown = showsAll ? lines : lines.slice(0, SHOWN_AT_FIRST);
 
   return (
     <ul className="mt-2 border-t border-dashed border-border pt-2">
-      {shown.map((transaction) => (
+      {shown.map(({ transaction, title, amount }) => (
         <li key={transaction.id}>
           <button
             type="button"
@@ -529,8 +562,8 @@ function TransactionList({ transactions, onSort }: { transactions: Transaction[]
             <span className="w-12 shrink-0 text-xs tabular-nums text-muted-foreground">
               {formatIsoDate(transaction.date, { month: "short", day: "numeric" })}
             </span>
-            <span className="min-w-0 flex-1 truncate">{transaction.label}</span>
-            <span className="shrink-0 tabular-nums">{formatMoney(transaction.amount)}</span>
+            <span className="min-w-0 flex-1 truncate">{title}</span>
+            <span className="shrink-0 tabular-nums">{formatMoney(amount)}</span>
           </button>
           <AnimatePresence initial={false}>
             {openId === transaction.id && (
@@ -541,10 +574,10 @@ function TransactionList({ transactions, onSort }: { transactions: Transaction[]
           </AnimatePresence>
         </li>
       ))}
-      {transactions.length > shown.length && (
+      {lines.length > shown.length && (
         <li>
           <Button variant="ghost" size="sm" className="-ml-3 text-muted-foreground pointer-coarse:h-11" onClick={() => setShowsAll(true)}>
-            Show all {transactions.length}
+            Show all {lines.length}
           </Button>
         </li>
       )}
@@ -552,30 +585,64 @@ function TransactionList({ transactions, onSort }: { transactions: Transaction[]
   );
 }
 
+const LINK_PREFIX = "link:";
+
 function TransactionEditor({ transaction, onSort }: { transaction: Transaction; onSort: SortHandler }) {
   const { state, spending, updateSpending } = useBudget();
-  const [forAll, setForAll] = useState(true);
-  const place = createResolver(state, spending)(transaction.target);
-  const value = place === NOT_SPENDING ? NOT_SPENDING : (place?.itemId ?? place?.categoryId ?? "");
+  const [scope, setScope] = useState<SortScope>("merchant");
+  const { label, category, link, target } = transaction;
+  const place = createResolver(state, spending)(target);
+  const isTransfer = isTransferTarget(target);
+  const partner = link ? spending.transactions.find((other) => other.link === link && other.id !== transaction.id) : undefined;
+  const otherSides = useMemo(() => findOtherSides(spending, transaction), [spending, transaction]);
+  const value = partner
+    ? `${LINK_PREFIX}${partner.id}`
+    : isTransfer || place === NOT_SPENDING
+      ? // An account that's gone since leaves a plain transfer.
+        getOwnAccounts(state).some(({ id }) => transferWith(id) === target) || !isTransfer ? target! : TRANSFER
+      : (place?.itemId ?? place?.categoryId ?? "");
+
+  const describeSide = ({ id, date, label, account }: Transaction) => ({
+    value: `${LINK_PREFIX}${id}`,
+    label: [formatIsoDate(date, { month: "short", day: "numeric" }), label, account && spending.accounts?.[account]].filter(Boolean).join(" · "),
+  });
+
+  const choose = (next: string) => {
+    if (next.startsWith(LINK_PREFIX)) {
+      updateSpending(
+        linkTransactions(spending, [transaction.id, next.slice(LINK_PREFIX.length)]),
+        `Linked both sides of ${label}`,
+        { announce: true },
+      );
+    } else if (partner && next === TRANSFER) {
+      updateSpending(unlinkTransaction(spending, transaction.id), `Unlinked ${label}`, { announce: true });
+    } else {
+      onSort(transaction, next, scope);
+    }
+  };
 
   return (
     <div className="my-1 rounded-xl border border-border bg-muted/50 p-3">
+      {partner && <p className="mb-2 text-xs text-muted-foreground">Linked with its other side</p>}
       <div className="flex gap-2">
         <TargetSelect
-          label={`Where ${transaction.label} belongs`}
+          label={`Where ${label} belongs`}
           value={value}
-          onChange={(target) => onSort(transaction, target, forAll ? "merchant" : "one")}
+          onChange={choose}
+          otherSides={[...(partner ? [partner] : []), ...otherSides].map(describeSide)}
+          transferLabel={transaction.amount < 0 ? "Transfer from" : "Transfer to"}
+          ownAccount={transaction.account}
           className="flex-1"
         />
         <Button
           variant="ghost"
           size="icon"
           className="size-10 text-muted-foreground hover:text-negative pointer-coarse:size-11"
-          aria-label={`Remove ${transaction.label}`}
+          aria-label={`Remove ${label}`}
           onClick={() =>
             updateSpending(
               removeTransactions(spending, new Set([transaction.id])),
-              `Removed ${transaction.label}`,
+              `Removed ${label}`,
               { announce: true },
             )
           }
@@ -583,45 +650,87 @@ function TransactionEditor({ transaction, onSort }: { transaction: Transaction; 
           <Trash2 />
         </Button>
       </div>
-      <label className="mt-2 flex min-h-9 cursor-pointer items-center gap-2.5 text-xs text-muted-foreground pointer-coarse:min-h-11">
-        <input
-          type="checkbox"
-          checked={forAll}
-          onChange={(event) => setForAll(event.target.checked)}
-          className="size-4 shrink-0 accent-foreground"
-        />
-        <span className="min-w-0 truncate">
-          Same for everything from <span className="capitalize">{merchantKey(transaction.label)}</span>
-        </span>
+      <label className="mt-2 flex min-h-9 items-center gap-2 text-xs text-muted-foreground pointer-coarse:min-h-11">
+        <span className="shrink-0">Applies to</span>
+        <select
+          aria-label="What this applies to"
+          value={scope}
+          onChange={(event) => setScope(event.target.value as SortScope)}
+          className="h-9 min-w-0 flex-1 cursor-pointer truncate rounded-md bg-transparent text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-xs pointer-coarse:h-11"
+        >
+          <option value="merchant">Everything from “{merchantKey(label)}”</option>
+          {category && <option value="category">Everything in {category.split(CATEGORY_SEPARATOR).at(-1)}</option>}
+          <option value="one">Only this one</option>
+        </select>
       </label>
     </div>
   );
 }
 
-function NotSpending({ transactions, onSort }: { transactions: Transaction[]; onSort: SortHandler }) {
+/** A quiet list at the end of the page that opens when asked. */
+function Aside({ label, count, total, about, children }: {
+  label: string;
+  count: number;
+  total?: number;
+  about: string;
+  children: React.ReactNode;
+}) {
   const [isOpen, setIsOpen] = useState(false);
   return (
-    <section aria-label="Not counted" className="mt-6">
+    <section aria-label={label}>
       <button
         type="button"
         aria-expanded={isOpen}
         onClick={() => setIsOpen(!isOpen)}
         className="flex min-h-11 items-center gap-2 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
-        Not counted <span className="tabular-nums">{transactions.length}</span>
+        {label} <span className="tabular-nums">{count}</span>
+        {total !== undefined && <span className="tabular-nums">· {formatWholeMoney(total)}</span>}
         <ChevronDown aria-hidden="true" className={cn("size-4 transition-transform", isOpen && "rotate-180")} />
       </button>
       <AnimatePresence initial={false}>
         {isOpen && (
           <Reveal>
-            <p className="text-xs text-muted-foreground">
-              Card payments, transfers and money coming in. Open one to count it.
-            </p>
-            <TransactionList transactions={transactions} onSort={onSort} />
+            <div className="pb-4">
+              <p className="text-xs text-muted-foreground">{about}</p>
+              {children}
+            </div>
           </Reveal>
         )}
       </AnimatePresence>
     </section>
+  );
+}
+
+const titleOf = ({ from, to, transaction }: Move) =>
+  from && to ? `${from} → ${to}` : to ? `${transaction.label} → ${to}` : from && transaction.amount < 0 ? `${from} → ${transaction.label}` : transaction.label;
+
+/** Moves between the person's own accounts, one line each, by kind when there are several. */
+function Transfers({ moves, onSort }: { moves: Move[]; onSort: SortHandler }) {
+  const sum = (list: Move[]) => list.reduce((total, { amount }) => total + amount, 0);
+  const kinds = [...Map.groupBy(moves, ({ kind }) => kind ?? "Other transfers")].sort(([, a], [, b]) => sum(b) - sum(a));
+  return (
+    <Aside
+      label="Transfers"
+      count={moves.length}
+      total={sum(moves)}
+      about="Money moving between your own accounts, such as card payments. Never counted as spending."
+    >
+      {kinds.map(([kind, list]) => (
+        <div key={kind}>
+          {kinds.length > 1 && (
+            <p className="mt-4 flex justify-between gap-4 text-sm font-medium">
+              <span className="min-w-0 truncate">{kind}</span>
+              <span className="tabular-nums">{formatWholeMoney(sum(list))}</span>
+            </p>
+          )}
+          <LineList
+            lines={list.map((move) => ({ transaction: move.transaction, title: titleOf(move), amount: move.amount }))}
+            onSort={onSort}
+          />
+        </div>
+      ))}
+    </Aside>
   );
 }
 
@@ -630,14 +739,23 @@ function TargetSelect({
   label,
   value,
   onChange,
+  otherSides = [],
+  transferLabel = "Transfer to",
+  ownAccount,
   className,
 }: {
   label: string;
   value: string;
   onChange: (target: string) => void;
+  /** Lines that could be the same money arriving, or leaving. */
+  otherSides?: { value: string; label: string }[];
+  transferLabel?: string;
+  /** The account it's in, which it can't also be a transfer to. */
+  ownAccount?: string;
   className?: string;
 }) {
   const { state } = useBudget();
+  const accounts = getOwnAccounts(state).filter(({ id }) => id !== ownAccount);
   const unassigned = getUnassignedItems(state);
   return (
     <select
@@ -675,7 +793,28 @@ function TargetSelect({
           ))}
         </optgroup>
       )}
-      <option value={NOT_SPENDING}>Not spending</option>
+      <optgroup label="Doesn’t count as spending">
+        <option value={TRANSFER}>Transfer between my accounts</option>
+        <option value={NOT_SPENDING}>Something else</option>
+      </optgroup>
+      {otherSides.length > 0 && (
+        <optgroup label="Same money as">
+          {otherSides.map((side) => (
+            <option key={side.value} value={side.value}>
+              {side.label}
+            </option>
+          ))}
+        </optgroup>
+      )}
+      {accounts.length > 0 && (
+        <optgroup label={transferLabel}>
+          {accounts.map(({ id, name }) => (
+            <option key={id} value={transferWith(id)}>
+              {name}
+            </option>
+          ))}
+        </optgroup>
+      )}
     </select>
   );
 }

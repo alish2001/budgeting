@@ -1,5 +1,5 @@
 import { currency, type AccountKind, type AssetRef, type ImportBatch } from "@/backend/imports/batch";
-import { accountLabel, askLunchMoney, listOf, LunchMoneyError } from "@/lib/lunch-money";
+import { accountIn, accountLabel, askLunchMoney, groupLink, listOf, LunchMoneyError, unfoldTransfers } from "@/lib/lunch-money";
 
 /**
  * Lunch Money's v2 API as an import batch. Beyond what the in-app importer reads,
@@ -50,7 +50,7 @@ export async function fetchLunchMoney({ since, until, ...options }: FetchOptions
   for (let page = 0; ; page += 1) {
     if (page === MAX_PAGES) throw new LunchMoneyError("failed");
     const body = await ask(`/transactions?${new URLSearchParams({
-      start_date: since, end_date: until, limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE),
+      start_date: since, end_date: until, include_group_children: "true", limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE),
     })}`);
     listOf(body, "transactions").forEach((raw) => transactions.set(raw.id, raw));
     if (body.has_more !== true) break;
@@ -230,14 +230,17 @@ export function readLunchMoneyData(data: LunchMoneyData, today: string): ImportB
   const categories = readCategories(data.categories);
   const known = new Set(accounts.map(({ id }) => id));
   const transactions: ImportBatch["transactions"] = [];
-  for (const raw of data.transactions) {
+  const { list, moves } = unfoldTransfers(data.transactions, ({ category_id }) => categories.get(category_id)?.kind === "transfer");
+  for (const raw of list) {
     const amount = Number(raw.amount);
     if (!Number.isFinite(amount) || !text(raw.date)) continue;
     // Not settled, about to go, or already counted through its parts or group.
     if (raw.is_pending === true || raw.status === "delete_pending") continue;
-    if (raw.is_split_parent === true || typeof raw.group_parent_id === "number") continue;
-    const linked = raw.plaid_account_id ? `plaid:${raw.plaid_account_id}` : raw.manual_account_id ? `manual:${raw.manual_account_id}` : "";
-    const category = categories.get(raw.category_id);
+    if (raw.is_split_parent === true) continue;
+    const linked = accountIn(raw) ?? "";
+    const move = moves.get(raw.group_parent_id);
+    const own = categories.get(raw.category_id);
+    const category = move && own?.kind !== "transfer" ? categories.get(move.category_id) : own;
     const spentIn = (text(raw.currency) || base).toUpperCase();
     const inBase = typeof raw.to_base === "number" ? -raw.to_base || 0 : undefined;
     // Something bought abroad leaves the account in the account's own currency.
@@ -250,7 +253,9 @@ export function readLunchMoneyData(data: LunchMoneyData, today: string): ImportB
       // Lunch Money counts money leaving as positive.
       units: isConverted ? inBase : -amount || 0,
       ...(inBase !== undefined && !isConverted && spentIn !== base.toUpperCase() ? { baseUnits: inBase } : {}),
-      kind: category?.kind ?? (amount > 0 ? "spending" : "transfer"),
+      // Money in that nobody named could be pay, a refund or a move.
+      kind: move ? "transfer" : (category?.kind ?? (amount > 0 ? "spending" : "other")),
+      ...(move ? { link: groupLink(move.id) } : {}),
       label: text(raw.payee) || text(raw.original_name) || "No name",
       ...(category?.path.length ? { category: category.path } : {}),
       ...(text(raw.notes) ? { note: text(raw.notes) } : {}),

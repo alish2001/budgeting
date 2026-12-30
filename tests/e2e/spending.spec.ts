@@ -54,7 +54,8 @@ test("import a bank file, sort a shop once, and see it against the plan", async 
   await plan.getByRole("button", { name: /^Wants/ }).click();
   await expect(plan.getByText("$100 of $120")).toBeVisible();
   // Pay and the card payment are set aside, not spent.
-  await expect(page.getByRole("button", { name: "Not counted 2" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Not counted 1" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Transfers 1 · $600" })).toBeVisible();
 
   await page.getByRole("button", { name: "Undo" }).first().click();
   await expect(unsorted.getByRole("listitem")).toHaveCount(2);
@@ -146,4 +147,46 @@ test("fits a narrow phone", async ({ page }) => {
   await page.getByRole("region", { name: "Planned and actual" }).getByRole("button", { name: /^Needs/ }).click();
   await page.waitForTimeout(400);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+});
+
+test("mark a transfer, link its other side, and take them apart", async ({ page }) => {
+  await page.goto("/?view=transactions&month=2026-12");
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Bank CSV file" }).click();
+  await page.getByLabel("Bank CSV files").setInputFiles({
+    name: "two.csv", mimeType: "text/csv",
+    buffer: Buffer.from("12/10/2026,QUESTBANK,500.00,,3000.00\n12/11/2026,DEPOSIT ONLINE,,500.00,3500.00\n12/12/2026,LOBLAWS,40.00,,3460.00"),
+  });
+  await page.getByRole("button", { name: "Import 3" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const main = page.getByRole("main");
+  await expect(main).toContainText("$540");
+  await page.getByLabel("Where QUESTBANK belongs").selectOption({ label: "Transfer between my accounts" });
+  await expect(page.getByText("Marked QUESTBANK as a transfer")).toBeVisible();
+  await expect(main).not.toContainText("$540");
+
+  const transfers = page.getByRole("region", { name: "Transfers" });
+  const rest = page.getByRole("button", { name: /^Not counted/ });
+  await transfers.getByRole("button", { name: "Transfers 1 · $500" }).click();
+  await transfers.getByRole("button", { name: /QUESTBANK/ }).click();
+  await expect(rest).toHaveText("Not counted 1");
+  await transfers.getByLabel("Where QUESTBANK belongs").selectOption({ label: "Dec 11 · DEPOSIT ONLINE" });
+  await expect(transfers.getByText("Linked with its other side")).toBeVisible();
+  await expect(rest).toHaveCount(0);
+  await expect(transfers.getByRole("button", { name: "Transfers 1 · $500" })).toBeVisible();
+
+  await transfers.getByLabel("Where QUESTBANK belongs").selectOption({ label: "Transfer between my accounts" });
+  await expect(transfers.getByRole("button", { name: "Transfers 2 · $1,000" })).toBeVisible();
+});
+
+test("a category can be kept for transfers, out of the plan’s totals", async ({ page }) => {
+  const spending = page.locator('[data-tour="spending"]');
+  const before = await spending.innerText();
+  await page.getByRole("button", { name: "Wants options" }).click();
+  await page.getByRole("menuitem", { name: "Counts as transfers" }).click();
+  await expect(page.getByText("Moves between your own accounts, so not part of your totals")).toBeVisible();
+  await expect.poll(() => spending.innerText()).not.toBe(before);
+  await page.getByRole("button", { name: "Wants options" }).click();
+  await page.getByRole("menuitem", { name: "Counts as transfers" }).click();
+  await expect.poll(() => spending.innerText()).toBe(before);
 });

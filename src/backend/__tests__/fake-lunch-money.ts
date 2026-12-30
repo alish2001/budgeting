@@ -62,7 +62,8 @@ export function answer(money: ReturnType<typeof madeUpMoney>, request: Request):
   }
   const [since, until] = [query.get("start_date") ?? "", query.get("end_date") ?? "9999"];
   const [offset, limit] = [Number(query.get("offset")), Number(query.get("limit"))];
-  const found = money.transactions.filter(({ date }) => (date as string) >= since && (date as string) <= until);
+  const found = money.transactions.filter(({ date }) => (date as string) >= since && (date as string) <= until)
+    .filter(({ group_parent_id }) => !group_parent_id || query.get("include_group_children") === "true");
   return Response.json({ transactions: found.slice(offset, offset + limit), has_more: offset + limit < found.length });
 }
 

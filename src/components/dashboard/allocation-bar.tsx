@@ -10,6 +10,7 @@ import {
   getSubtreeItemTotal,
   getTopLevelCategories,
   getTotalBudgeted,
+  isTransferCategory,
   getTotalForCategory,
   getTotalIncome,
 } from "@/lib/budget-plan";
@@ -56,7 +57,7 @@ export function AllocationBar({ plan, order, activeId, onHover, onSelect }: Allo
   const parts = useMemo<Part[]>(
     () =>
       [
-        ...(order ?? getTopLevelCategories(plan)).map((category) => ({
+        ...(order ?? getTopLevelCategories(plan)).filter(({ id }) => !isTransferCategory(plan, id)).map((category) => ({
           id: category.id,
           name: category.name,
           color: resolveCategoryColor(category.colorToken, category.sortOrder, designLanguage),
