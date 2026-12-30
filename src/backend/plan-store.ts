@@ -624,6 +624,34 @@ export async function loadState(db: Db, spaceId: string, includePurchases = true
   };
 }
 
+function purchaseRows(db: Db, page?: PurchasePage, rowIds?: string[]) {
+  return db.query<{ id: string; date: string; label: string; amount: number; kind: string; target: string | null; category: string | null; note: string | null; account: string | null; link: string | null; other: string | null }>(`
+    select t.id, t.on_date as date, t.label, -coalesce(t.base_units, t.units)::float8 as amount, t.kind, t.source_category as category, t.note, coalesce(t.plan_item_id, t.category_id) as target,
+           case when ac.kind <> 'untracked' then t.account_id end as account, t.event_id as link, t.other_account_id as other
+    from transactions t join assets a on a.id = t.asset_id join accounts ac on ac.id = t.account_id
+    where a.kind = 'currency' and t.kind not in ('trade', 'opening')
+      and ($1::date is null or (t.on_date >= $1::date and t.on_date < $1::date + interval '1 month'))
+      and ($4::uuid[] is null or t.id = any($4))
+    order by t.on_date, t.created_at, t.id limit $2 offset $3`,
+    [page?.month ? page.month + "-01" : null, page?.limit ?? null, page?.offset ?? 0, rowIds ?? null]);
+}
+
+/** Only the rows and paths needed to resolve their targets, including archived ones. */
+export async function loadPurchasePage(db: Db, spaceId: string, page: PurchasePage) {
+  const rows = await purchaseRows(db, { ...page, limit: page.limit + 1 });
+  const next = rows.length > page.limit ? page.offset + page.limit : null;
+  if (next) rows.pop();
+  if (!rows.length) return { transactions: [], names: {}, next };
+  const ids = await readIds(db, spaceId, { rows: rows.map(row => row.id) });
+  const targets = rows.flatMap(row => row.target ? [row.target] : []);
+  const items = targets.length ? await db.query<{ id: string; label: string; category_id: string | null }>(
+    "select id, label, category_id from plan_items where id = any($1::uuid[])", [targets]) : [];
+  const categories = targets.length ? await db.query<{ id: string; name: string; parent_id: string | null }>(
+    "select id, name, parent_id from categories") : [];
+  const { transactions, names } = describeRows(ids, rows, categories, items, []);
+  return ids.toApp({ transactions, names, next });
+}
+
 async function loadSpending(
   db: Db,
   ids: Ids,
@@ -632,19 +660,31 @@ async function loadSpending(
   includePurchases: boolean,
   page?: PurchasePage,
 ): Promise<SpendingLog> {
-  const transactions = !includePurchases ? [] : await db.query<{ id: string; date: string; label: string; amount: number; kind: string; target: string | null; category: string | null; note: string | null; account: string | null; link: string | null; other: string | null }>(`
-    select t.id, t.on_date as date, t.label, -coalesce(t.base_units, t.units)::float8 as amount, t.kind, t.source_category as category, t.note, coalesce(t.plan_item_id, t.category_id) as target,
-           case when ac.kind <> 'untracked' then t.account_id end as account, t.event_id as link, t.other_account_id as other
-    from transactions t join assets a on a.id = t.asset_id join accounts ac on ac.id = t.account_id
-    where a.kind = 'currency' and t.kind not in ('trade', 'opening')
-      and ($1::date is null or (t.on_date >= $1::date and t.on_date < $1::date + interval '1 month'))
-      and ($4::uuid[] is null or t.id = any($4))
-    order by t.on_date, t.created_at, t.id limit $2 offset $3`,
-    [page?.month ? page.month + "-01" : null, page?.limit ?? null, page?.offset ?? 0, page?.ids?.map(ids.toRow) ?? null]);
+  const transactions = includePurchases ? await purchaseRows(db, page, page?.ids?.map(ids.toRow)) : [];
   const rules = await db.query<{ key: string; target: string | null; is_spending: boolean; is_transfer: boolean; other: string | null }>(
     `select key, coalesce(plan_item_id, category_id) as target, is_spending, is_transfer, other_account_id as other from merchants
      where plan_item_id is not null or category_id is not null or not is_spending`);
 
+  const tags = includePurchases && !page?.offset ? await loadTags(db) : undefined;
+  const accounts = await db.query<{ id: string; name: string }>(
+    "select id, name from accounts ac where kind <> 'untracked' and exists (select 1 from transactions t where t.account_id = ac.id)");
+  const result = describeRows(ids, transactions, categories, items, rules);
+  // Transfer partners can cross page boundaries. Only prune after joining complete pages.
+  if (!page) result.transactions = dropLoneLinks(result.transactions);
+  return {
+    ...result,
+    ...(accounts.length > 0 && { accounts: Object.fromEntries(accounts.map(({ id, name }) => [id, name])) }),
+    ...(tags && { tags }),
+  };
+}
+
+function describeRows(
+  ids: Ids,
+  transactions: Awaited<ReturnType<typeof purchaseRows>>,
+  categories: { id: string; name: string; parent_id: string | null }[],
+  items: { id: string; label: string; category_id: string | null }[],
+  rules: { key: string; target: string | null; is_spending: boolean; is_transfer: boolean; other: string | null }[],
+): SpendingLog {
   const byId = new Map(categories.map((category) => [category.id, category]));
   const pathOf = (id: string | null): string[] => {
     const category = id ? byId.get(id) : undefined;
@@ -652,31 +692,24 @@ async function loadSpending(
   };
   const itemsById = new Map(items.map((item) => [item.id, item]));
   const names: SpendingLog["names"] = {};
-  const tags = includePurchases && !page?.offset ? await loadTags(db) : undefined;
   for (const target of new Set([...transactions, ...rules].map((row) => row.target))) {
     if (!target) continue;
     const item = itemsById.get(target);
     names[target] = item ? [...pathOf(item.category_id), item.label] : pathOf(target);
   }
-  // Transfer partners can cross page boundaries. Only prune after joining complete pages.
-  const finish = page ? (rows: Transaction[]) => rows : dropLoneLinks;
   // An account's id inside a target isn't a value of its own, so it's swapped here.
   const transferTo = (other: string | null) => (other ? transferWith(ids.toApp(other)) : TRANSFER);
-  const accounts = await db.query<{ id: string; name: string }>(
-    "select id, name from accounts ac where kind <> 'untracked' and exists (select 1 from transactions t where t.account_id = ac.id)");
   return {
     // The other line of a trade isn't one the app knows.
-    transactions: finish(transactions.map(({ id, date, label, amount, kind, target, category, note, account, link, other }): Transaction => {
+    transactions: transactions.map(({ id, date, label, amount, kind, target, category, note, account, link, other }): Transaction => {
       const sorted = kind === "spending" ? target : kind === "transfer" ? transferTo(other) : NOT_SPENDING;
       return {
         id, date, label, amount: amount || 0, ...(sorted ? { target: sorted } : {}), ...(category ? { category } : {}),
         ...(note ? { note } : {}), ...(account ? { account } : {}), ...(link ? { link } : {}),
       };
-    })),
+    }),
     rules: Object.fromEntries(rules.map(({ key, target, is_spending, is_transfer, other }) =>
       [key, is_transfer ? transferTo(other) : is_spending ? target! : NOT_SPENDING])),
     names,
-    ...(accounts.length > 0 && { accounts: Object.fromEntries(accounts.map(({ id, name }) => [id, name])) }),
-    ...(tags && { tags }),
   };
 }

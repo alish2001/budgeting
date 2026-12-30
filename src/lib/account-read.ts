@@ -47,3 +47,36 @@ export function setHistoryLoader(loader: typeof loadHistory) { loadHistory = loa
 /** Whether everything is here, or could be in a moment. */
 export const hasHistory = () => !loadHistory || loadHistory.isLoaded() || count <= FEW;
 export async function ensureHistory() { return loadHistory ? loadHistory.load() : true; }
+
+
+export type MonthRows = Pick<StoredState["spending"], "transactions" | "names">;
+
+/** Only publish a complete month. A changed revision invalidates every page. */
+export async function readMonth(month: string, revision: number, stillWanted: () => boolean): Promise<MonthRows | Response | null> {
+  const path = "/api/transactions?month=" + encodeURIComponent(month) + "&revision=" + revision;
+  const rows: MonthRows = { transactions: [], names: {} };
+  let offset = 0;
+  while (stillWanted()) {
+    const response = await callApi(path + (offset ? "&offset=" + offset : ""));
+    if (!response.ok) return response;
+    const page = await response.json() as MonthRows & { next: number | null };
+    rows.transactions.push(...page.transactions);
+    Object.assign(rows.names, page.names);
+    if (page.next === null) return rows;
+    if (!Number.isSafeInteger(page.next) || page.next <= offset) throw new Error("Invalid transaction page");
+    offset = page.next;
+  }
+  return null;
+}
+
+// The rows live in BudgetProvider. This index also records successfully loaded empty months.
+type Months = { loaded: ReadonlySet<string>; error?: { month: string; retry: () => void } };
+const initial: Months = { loaded: new Set() };
+let months = initial;
+export function publishMonths(loaded: ReadonlySet<string>, error?: Months["error"]) {
+  months = { loaded: new Set(loaded), error };
+  listeners.forEach(fn => fn());
+}
+export function useMonths() {
+  return useSyncExternalStore(subscribe, () => months, () => initial);
+}

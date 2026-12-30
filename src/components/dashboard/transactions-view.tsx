@@ -47,6 +47,8 @@ import {
   type Transaction,
 } from "@/lib/spending";
 import { findOtherSides, getMoves, getOwnAccounts, linkTransactions, unlinkTransaction, type Move } from "@/lib/transfers";
+import { useMonths } from "@/lib/account-read";
+import { useOwner } from "@/lib/account";
 import { useSyncStatus } from "@/lib/sync-status";
 import { openTransactions, setDashboardView, useTransactionsMonth } from "@/lib/url-state";
 import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
@@ -99,6 +101,82 @@ export function SpendingSoFar() {
 export function TransactionsView() {
   const syncStatus = useSyncStatus();
   const month = useTransactionsMonth();
+  const { loaded, error } = useMonths();
+  const owner = useOwner();
+  const thisMonth = localToday().slice(0, 7);
+  const waiting = owner && syncStatus !== "signed-out" && !loaded.has(month) && !loaded.has("all");
+
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-base font-semibold">Transactions</h2>
+        <div className="flex items-center">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="pointer-coarse:size-11"
+            aria-label="Previous month"
+            onClick={() => openTransactions(shiftMonth(month, -1))}
+          >
+            <ChevronLeft />
+          </Button>
+          <p aria-live="polite" className="min-w-32 text-center text-sm font-medium max-[374px]:min-w-0 max-[374px]:text-xs">
+            {formatIsoDate(month, { month: "long", year: "numeric" })}
+          </p>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="-mr-2 pointer-coarse:size-11"
+            aria-label="Next month"
+            disabled={month >= thisMonth}
+            onClick={() => openTransactions(shiftMonth(month, 1))}
+          >
+            <ChevronRight />
+          </Button>
+        </div>
+      </div>
+
+      {waiting ? (
+        <MonthPlaceholder month={month} offline={syncStatus === "offline"} retry={error?.month === month ? error.retry : undefined} />
+      ) : (
+        <MonthDetails month={month} />
+      )}
+    </>
+  );
+}
+
+function MonthPlaceholder({ month, retry, offline }: { month: string; retry?: () => void; offline: boolean }) {
+  const name = formatIsoDate(month, { month: "long", year: "numeric" });
+  if (retry || offline) return (
+    <div role="alert" className="mt-8 flex items-center justify-between gap-3 rounded-xl border border-border p-4 text-sm">
+      Couldn’t load purchases for {name}.
+      {retry && <Button variant="outline" size="sm" onClick={retry}>Try again</Button>}
+    </div>
+  );
+  return (
+    <div role="status" className="mt-6">
+      <span className="sr-only">Loading purchases for {name}</span>
+      <div aria-hidden="true" className="motion-safe:animate-pulse">
+        <div className="h-5 w-40 rounded bg-muted" />
+        <div className="mt-3 h-[clamp(3.5rem,15vw,6.5rem)] w-1/2 max-w-64 rounded-xl bg-muted" />
+        <div className="mt-3 h-5 w-56 max-w-full rounded bg-muted" />
+        <div className="mt-6 aspect-[5/1] rounded-xl bg-muted/60" />
+        <div className="mt-8 divide-y divide-border border-y border-border">
+          {["w-32", "w-48", "w-24", "w-40"].map(width => (
+            <div key={width} className="flex min-h-14 items-center justify-between gap-4">
+              <div className={cn("h-4 rounded bg-muted", width)} />
+              <div className="h-4 w-16 rounded bg-muted" />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MonthDetails({ month }: { month: string }) {
+  const syncStatus = useSyncStatus();
+  const reduceMotion = useReducedMotion();
   const { state, spending, updateSpending } = useBudget();
   const { openBank, openLunchMoney } = useDetailDialogs();
   const { designLanguage } = useDesignLanguage();
@@ -132,35 +210,7 @@ export function TransactionsView() {
   };
 
   return (
-    <>
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-base font-semibold">Transactions</h2>
-        <div className="flex items-center">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="pointer-coarse:size-11"
-            aria-label="Previous month"
-            onClick={() => openTransactions(shiftMonth(month, -1))}
-          >
-            <ChevronLeft />
-          </Button>
-          <p aria-live="polite" className="min-w-32 text-center text-sm font-medium max-[374px]:min-w-0 max-[374px]:text-xs">
-            {formatIsoDate(month, { month: "long", year: "numeric" })}
-          </p>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="-mr-2 pointer-coarse:size-11"
-            aria-label="Next month"
-            disabled={month >= thisMonth}
-            onClick={() => openTransactions(shiftMonth(month, 1))}
-          >
-            <ChevronRight />
-          </Button>
-        </div>
-      </div>
-
+    <motion.div initial={{ opacity: reduceMotion ? 1 : 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.16 }}>
       <div className="mt-6">
         <p className="text-sm text-muted-foreground">
           {month === thisMonth ? `Spent in ${monthName(month)} so far` : `Spent in ${monthName(month)}`}
@@ -326,7 +376,7 @@ export function TransactionsView() {
           )}
         </div>
       </div>
-    </>
+    </motion.div>
   );
 }
 
