@@ -1,4 +1,5 @@
 "use client";
+import { HAS_BACKEND } from "@/lib/has-backend";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -36,7 +37,7 @@ export function SettingsView({ onOpen, onDownloadBackup, onSignOut }: SettingsVi
   return (
     <div className="mx-auto max-w-2xl">
       <h2 className="sr-only">Settings</h2>
-      {person ? <Profile key={person.id} person={person} /> : status !== "checking" && <Invitation />}
+      {person ? <Profile key={person.id} person={person} /> : HAS_BACKEND && status !== "checking" && <Invitation />}
 
       <div className="mt-10 divide-y divide-border border-y border-border sm:mt-14">
         {person && status !== "signed-out" && <Password />}
