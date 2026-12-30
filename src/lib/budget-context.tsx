@@ -71,6 +71,7 @@ import {
   SPENDING_STORAGE_KEY,
   type SpendingLog,
 } from "@/lib/spending";
+import { applyDelta, takeBack, type PurchaseDelta } from "@/lib/purchase-delta";
 import { formatMoney } from "@/lib/utils";
 
 // v3 storage keys
@@ -192,6 +193,26 @@ interface UpdateSpendingAction {
   plan?: BudgetPlan;
   label: string;
   announce: boolean;
+}
+
+/** Purchases that the account changed by itself, many at once. */
+interface AccountChangeAction {
+  type: "ACCOUNT_CHANGE";
+  /** What the account calls it, to take it back later. */
+  id: string;
+  label: string;
+  /** What the account had before it, as far as the page knows. */
+  from: SpendingLog;
+  delta: PurchaseDelta;
+}
+
+/** The account has taken `owed` back, or done it again. This is how things stand now. */
+interface SettleAction {
+  type: "SETTLE";
+  owed: Owed;
+  /** Null when it couldn't be done at all, so what the page showed already has to go back. */
+  delta: PurchaseDelta | null;
+  message?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -950,6 +971,16 @@ interface HistoryEntry {
   deletedBudget?: SavedBudget;
   /** The run of changes this undoes as one. */
   runId?: string;
+  /** Changes that the account made by itself, which it also has to take back. */
+  changes?: string[];
+}
+
+/** An undo or redo that the page shows already, and the account still has to do. */
+export interface Owed {
+  changes: string[];
+  isUndo: boolean;
+  from: SpendingLog;
+  to: SpendingLog;
 }
 
 export interface BudgetNotice {
@@ -968,11 +999,15 @@ export interface HistoryState {
   noticeCount: number;
   /** While the assistant works, everything it changes becomes one step to undo. */
   run?: { id: string; label: string; hasEntry: boolean } | null;
+  /** Oldest first. */
+  owed: Owed[];
 }
 
 type HistoryAction =
   | BudgetAction
   | UpdateSpendingAction
+  | AccountChangeAction
+  | SettleAction
   | { type: "UNDO" }
   | { type: "REDO" }
   | { type: "BEGIN_RUN"; id: string; label: string }
@@ -1083,6 +1118,7 @@ export function createHistory(store: BudgetStoreState): HistoryState {
     coalesceKey: null,
     notice: null,
     noticeCount: 0,
+    owed: [],
   };
 }
 
@@ -1104,23 +1140,30 @@ export function historyReducer(state: HistoryState, action: HistoryAction): Hist
     const known = new Set(before.transactions.map(row => row.id));
     const added = incoming.transactions.filter(row => !known.has(row.id));
     const extended = new Map<SpendingLog, SpendingLog>([[before, incoming]]);
-    const expand = (entry: HistoryEntry) => {
-      const old = entry.spending ?? EMPTY_SPENDING;
+    const expand = (old: SpendingLog = EMPTY_SPENDING) => {
       if (!extended.has(old)) {
         const ids = new Set(old.transactions.map(row => row.id));
         extended.set(old, { ...old, transactions: [...old.transactions, ...added.filter(row => !ids.has(row.id))],
           names: { ...incoming.names, ...old.names } });
       }
-      return { ...entry, spending: extended.get(old) };
+      return extended.get(old)!;
     };
-    return { ...state, store: action.storeState, past: state.past.map(expand), future: state.future.map(expand) };
+    return { ...mapSpending(state, expand), store: action.storeState };
   }
+  if (action.type === "SETTLE") return settle(state, action);
 
   const next = reduceOne(state, action);
   const { run } = state;
   if (!run || next === state) return next;
   // The step it had been adding to is gone
   if (["UNDO", "REDO", "HYDRATE"].includes(action.type)) return { ...next, run: { ...run, hasEntry: false } };
+  if (action.type === "ACCOUNT_CHANGE" && run.hasEntry) {
+    const own = state.past.findLastIndex(({ runId }) => runId === run.id);
+    if (own >= 0) {
+      const past = state.past.map((entry, index) => (index === own ? { ...entry, changes: [...(entry.changes ?? []), action.id] } : entry));
+      return { ...next, past, run, notice: null };
+    }
+  }
   const entry = next.past.at(-1);
   // A deleted saved plan has a step of its own to come back with
   if (next.past === state.past || !entry || entry.deletedBudget) return { ...next, run };
@@ -1133,9 +1176,37 @@ export function historyReducer(state: HistoryState, action: HistoryAction): Hist
   };
 }
 
+/** The same history with every version of the purchases put through `change`. */
+function mapSpending(state: HistoryState, change: (log: SpendingLog | undefined) => SpendingLog): HistoryState {
+  const inEntry = (entry: HistoryEntry) => ({ ...entry, spending: change(entry.spending) });
+  return {
+    ...state,
+    store: { ...state.store, spending: change(state.store.spending) },
+    past: state.past.map(inEntry), future: state.future.map(inEntry),
+    owed: state.owed.map((owed) => ({ ...owed, from: change(owed.from), to: change(owed.to) })),
+  };
+}
+
+/**
+ * What the page showed right away was a guess: somebody may have changed some of it since.
+ * Only what is still as the guess left it follows, everywhere it's remembered.
+ */
+function settle(state: HistoryState, { owed, delta, message }: SettleAction): HistoryState {
+  const settled = new Map<SpendingLog | undefined, SpendingLog>();
+  const follow = (log: SpendingLog = EMPTY_SPENDING) => {
+    if (!settled.has(log)) settled.set(log, delta ? applyDelta(log, delta, owed.to) : takeBack(log, owed.to, owed.from));
+    return settled.get(log)!;
+  };
+  const noticeCount = state.noticeCount + (message ? 1 : 0);
+  return {
+    ...mapSpending({ ...state, owed: state.owed.slice(1) }, follow), noticeCount,
+    ...(message && { notice: { id: noticeCount, message, canUndo: false } }),
+  };
+}
+
 function reduceOne(
   state: HistoryState,
-  action: Exclude<HistoryAction, { type: "BEGIN_RUN" | "END_RUN" }>,
+  action: Exclude<HistoryAction, { type: "BEGIN_RUN" | "END_RUN" | "SETTLE" }>,
 ): HistoryState {
   if (action.type === "UNDO" || action.type === "REDO") {
     const isUndo = action.type === "UNDO";
@@ -1158,6 +1229,7 @@ function reduceOne(
     };
     const noticeCount = state.noticeCount + 1;
     return {
+      ...state,
       store: {
         currentPlan: entry.plan,
         savedBudgets,
@@ -1173,6 +1245,19 @@ function reduceOne(
         canUndo: false,
       },
       noticeCount,
+      owed: !entry.changes ? state.owed : [...state.owed, {
+        changes: entry.changes, isUndo, from: store.spending ?? EMPTY_SPENDING, to: entry.spending ?? EMPTY_SPENDING,
+      }],
+    };
+  }
+
+  if (action.type === "ACCOUNT_CHANGE") {
+    const { spending = EMPTY_SPENDING } = state.store;
+    return {
+      ...state,
+      store: { ...state.store, spending: applyDelta(spending, action.delta, action.from), revision: state.store.revision + 1 },
+      past: [...state.past, { ...toEntry(state.store, action.label), changes: [action.id] }].slice(-HISTORY_LIMIT),
+      future: [], coalesceKey: null, notice: null,
     };
   }
 
@@ -1189,6 +1274,7 @@ function reduceOne(
   if (action.type === "UPDATE_SPENDING") {
     const noticeCount = action.announce ? state.noticeCount + 1 : state.noticeCount;
     return {
+      ...state,
       store: {
         ...state.store,
         currentPlan: action.plan ?? state.store.currentPlan,
@@ -1222,6 +1308,7 @@ function reduceOne(
 
   const noticeCount = announce ? state.noticeCount + 1 : state.noticeCount;
   return {
+    ...state,
     store,
     past: [...state.past, entry].slice(-HISTORY_LIMIT),
     future: [],
@@ -1244,6 +1331,11 @@ export interface BudgetContextType {
   /** What was actually spent. Never part of a share link or saved plan. */
   spending: SpendingLog;
   updateSpending: (spending: SpendingLog, label: string, options?: { announce?: boolean; plan?: BudgetPlan }) => void;
+  /** Takes over what the account changed by itself, as one step to undo. */
+  followAccount: (id: string, label: string, from: SpendingLog, delta: PurchaseDelta) => void;
+  /** Undone or redone here, and not in the account yet. */
+  owed: Owed[];
+  settleOwed: (owed: Owed, delta: PurchaseDelta | null, message?: string) => void;
 
   // income
   addIncomeItem: (label: string, amount: number) => void;
@@ -1891,6 +1983,11 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const followAccount = useCallback<BudgetContextType["followAccount"]>(
+    (id, label, from, delta) => dispatch({ type: "ACCOUNT_CHANGE", id, label, from, delta }), []);
+  const settleOwed = useCallback<BudgetContextType["settleOwed"]>(
+    (owed, delta, message) => dispatch({ type: "SETTLE", owed, delta, message }), []);
+
   const clearAllData = useCallback(() => dispatch({ type: "CLEAR_ALL" }), []);
 
   const importBudget = useCallback((data: AnySerializedBudget) => {
@@ -1977,7 +2074,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         savedBudgets: storeState.savedBudgets,
         isHydrated,
         spending,
-        updateSpending,
+        updateSpending, followAccount, settleOwed,
+        owed: history.owed,
         addIncomeItem,
         updateIncomeItem,
         removeIncomeItem,

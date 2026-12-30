@@ -8,6 +8,7 @@ import { createInPage } from "@/backend/in-page";
 import { getConnection, readWithSavedKey, removeKey, saveKey, sync } from "@/backend/imports/connection";
 import { fetchLunchMoney } from "@/backend/imports/lunch-money";
 import { syncLunchMoney } from "@/backend/imports/sync";
+import { carryOutChange, undoChanges } from "@/backend/purchases/change";
 import { startOver } from "@/backend/start-over";
 import { migrate } from "@/backend/migrations";
 import { addPerson } from "@/backend/people";
@@ -522,4 +523,27 @@ test("review summary preserves drafts without payees, one-time import needs no s
   expect(await importOnce(database, me, FAKE_KEY, SINCE, TODAY)).toMatchObject({ changed: 360 });
   expect((await read(me)).spending.transactions).toHaveLength(360);
   expect((await getConnection(database, me, vault)).isSaved).toBe(false);
+});
+
+test("purchases that come in later go where the assistant sent their shop, until that's undone", async () => {
+  const me = await person();
+  await save(me, { currentPlan: { ...createDefaultPlan(), id: "plan" } }, 0);
+  await connect(me);
+  await run(me);
+  const { revision, currentPlan } = await read(me);
+  const [{ id: target }] = currentPlan.categories;
+  const loaded = { months: ["all"], ids: [] };
+  const id = crypto.randomUUID();
+  const done = await database.asUser(me, (db, space) => carryOutChange(db, space, {
+    id, revision, loaded, change: { groups: [{ shops: ["pet valu"], purchases: [], target, everything: true, unsure: false }], links: [], linkTransfers: false, names: [] },
+  }));
+  expect(done.counts.sorted).toBe(90);
+  const targetsOf = async (label: string) => new Set((await read(me)).spending.transactions.filter((one) => one.label === label).map((one) => one.target));
+  money.transactions.push(purchase(9001, 0, "Pet Valu", 20, 13));
+  expect((await run(me)).added).toBe(1);
+  expect(await targetsOf("Pet Valu")).toEqual(new Set([target]));
+  // The one that came in meanwhile wasn't part of the change, so it stays
+  const undone = await database.asUser(me, async (db, space) => undoChanges(db, space, { changes: [id], isUndo: true, revision: done.revision, loaded }));
+  expect(undone.kept).toBe(0);
+  expect((await targetsOf("Pet Valu")).size).toBe(2);
 });

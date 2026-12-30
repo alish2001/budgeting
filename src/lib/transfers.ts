@@ -107,13 +107,22 @@ function withoutLink(transaction: Transaction): Transaction {
   return next;
 }
 
-/** A link that only one line is left on says nothing. */
-export function dropLoneLinks(transactions: Transaction[]): Transaction[] {
+function countLinks(transactions: Transaction[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const { link } of transactions) if (link) counts.set(link, (counts.get(link) ?? 0) + 1);
+  return counts;
+}
+
+/**
+ * A link that only one line is left on says nothing. With `before`, a line that was alone
+ * there already keeps its link: its other side can be in a month that isn't loaded.
+ */
+export function dropLoneLinks(transactions: Transaction[], before?: Transaction[]): Transaction[] {
+  const counts = countLinks(transactions);
   if (![...counts.values()].includes(1)) return transactions;
+  const earlier = before && countLinks(before);
   return transactions.map((transaction) => {
-    if (!transaction.link || counts.get(transaction.link)! > 1) return transaction;
+    if (!transaction.link || counts.get(transaction.link)! > 1 || earlier?.get(transaction.link) === 1) return transaction;
     return withoutLink(transaction);
   });
 }
@@ -129,6 +138,7 @@ export function linkTransactions(log: SpendingLog, ids: string[]): SpendingLog {
       log.transactions.map((transaction) =>
         chosen.has(transaction.id) ? { ...transaction, link, target: asTransfer(transaction.target) } : transaction,
       ),
+      log.transactions,
     ),
   };
 }
