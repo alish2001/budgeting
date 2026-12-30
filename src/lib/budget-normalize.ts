@@ -11,6 +11,7 @@ import type {
   Repayment,
   Scenario,
   ScenarioLoan,
+  SavedBudget,
   PayDetails,
   SerializedBudgetItem,
   SerializedBudgetV4,
@@ -18,6 +19,7 @@ import type {
 } from "@/types/budget";
 import { isAssetKind } from "@/lib/assets";
 import { createId, repairCategoryTree } from "@/lib/budget-plan";
+import { getBudgetNameOrDefault } from "@/lib/budget-storage";
 import { isCategoryIconId } from "@/lib/category-icons";
 import { isRegionCode } from "@/lib/canada-tax";
 import { syncPay } from "@/lib/pay";
@@ -410,3 +412,24 @@ export function normalizeSerializedBudget(value: unknown): SerializedBudgetV4 | 
   };
 }
 
+export function normalizeSavedBudget(value: unknown): SavedBudget | null {
+  if (!isRecord(value)) return null;
+
+  const data = normalizeSerializedBudget(value.data);
+  if (!data) return null;
+  const scenarios = normalizeScenarios(value.scenarios);
+
+  const nowIso = new Date().toISOString();
+
+  return {
+    id: typeof value.id === "string" && value.id.trim() ? value.id : createId(),
+    name: getBudgetNameOrDefault(
+      typeof value.name === "string" ? value.name : undefined,
+      undefined,
+    ),
+    createdAt: normalizeIsoDate(value.createdAt, nowIso),
+    lastModifiedAt: normalizeIsoDate(value.lastModifiedAt, nowIso),
+    data,
+    ...(scenarios ? { scenarios } : {}),
+  };
+}

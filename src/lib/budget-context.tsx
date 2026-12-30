@@ -51,16 +51,16 @@ import {
   serializedV2ToV3,
   wouldCreateCycle,
 } from "@/lib/budget-plan";
-import { CURRENT_PLAN_STORAGE_KEY, generateBudgetName } from "@/lib/budget-storage";
+import { CURRENT_PLAN_STORAGE_KEY, generateBudgetName, getBudgetNameOrDefault } from "@/lib/budget-storage";
 import {
   isRecord,
   normalizeAmount,
-  normalizeScenarios,
   normalizeIsoDate,
   normalizeLabel,
   normalizePlan,
-  normalizeSerializedBudget,
+  normalizeSavedBudget,
 } from "@/lib/budget-normalize";
+import { isDeviceForgotten } from "@/lib/device";
 import { isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
 import { syncPay, withSavingsCategory } from "@/lib/pay";
 import {
@@ -129,7 +129,7 @@ export interface BudgetStoreState {
 export type CategoryLook = Partial<Pick<BudgetCategory, "icon" | "colorToken">>;
 
 type BudgetAction =
-  | { type: "HYDRATE"; storeState: BudgetStoreState }
+  | { type: "HYDRATE"; storeState: BudgetStoreState; message?: string }
   | { type: "ADD_INCOME_ITEM"; item: IncomeItem }
   | { type: "UPDATE_INCOME_ITEM"; id: string; label: string; amount: number; coalesceKey?: string }
   | { type: "REMOVE_INCOME_ITEM"; id: string }
@@ -205,41 +205,9 @@ function createInitialStoreState(): BudgetStoreState {
   };
 }
 
-function getBudgetNameOrDefault(name: string | undefined, fallback?: string): string {
-  const trimmed = typeof name === "string" ? name.trim() : "";
-  if (trimmed) return trimmed;
-
-  const fallbackTrimmed = typeof fallback === "string" ? fallback.trim() : "";
-  if (fallbackTrimmed) return fallbackTrimmed;
-
-  return generateBudgetName();
-}
-
 // ---------------------------------------------------------------------------
 // Parsing
 // ---------------------------------------------------------------------------
-
-function normalizeSavedBudget(value: unknown): SavedBudget | null {
-  if (!isRecord(value)) return null;
-
-  const data = normalizeSerializedBudget(value.data);
-  if (!data) return null;
-  const scenarios = normalizeScenarios(value.scenarios);
-
-  const nowIso = new Date().toISOString();
-
-  return {
-    id: typeof value.id === "string" && value.id.trim() ? value.id : createId(),
-    name: getBudgetNameOrDefault(
-      typeof value.name === "string" ? value.name : undefined,
-      undefined,
-    ),
-    createdAt: normalizeIsoDate(value.createdAt, nowIso),
-    lastModifiedAt: normalizeIsoDate(value.lastModifiedAt, nowIso),
-    data,
-    ...(scenarios ? { scenarios } : {}),
-  };
-}
 
 // ---------------------------------------------------------------------------
 // Legacy v2 migration
@@ -1142,7 +1110,13 @@ export function historyReducer(state: HistoryState, action: HistoryAction): Hist
   }
 
   if (action.type === "HYDRATE") {
-    return { ...createHistory(action.storeState), noticeCount: state.noticeCount };
+    const { message } = action;
+    const noticeCount = state.noticeCount + (message ? 1 : 0);
+    // Undoing past what just came in would take it out again, so an older message only stays as words
+    const notice = message
+      ? { id: noticeCount, message, canUndo: false }
+      : state.notice && { ...state.notice, canUndo: false };
+    return { ...createHistory(action.storeState), noticeCount, notice };
   }
 
   if (action.type === "UPDATE_SPENDING") {
@@ -1291,6 +1265,12 @@ interface BudgetContextType {
   // data ops
   createBackup: () => string;
   restoreBackup: (text: string) => boolean;
+  /** Swaps in what was saved elsewhere, as if it had been here all along. */
+  openStored: (
+    stored: Pick<BudgetStoreState, "currentPlan" | "savedBudgets" | "spending">,
+    /** Something to say about it. */
+    message?: string,
+  ) => void;
   clearAllData: () => void;
   importBudget: (data: AnySerializedBudget) => void;
   /** Swap in made-up numbers. A plan of your own is saved first. */
@@ -1339,7 +1319,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   }, [storeState]);
 
   const flushPersistedState = useCallback(() => {
-    if (!hasLoadedFromStorage.current || typeof window === "undefined") {
+    if (!hasLoadedFromStorage.current || typeof window === "undefined" || isDeviceForgotten()) {
       return;
     }
 
@@ -1821,6 +1801,11 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const openStored = useCallback<BudgetContextType["openStored"]>((stored, message) => {
+    const { revision } = latestStoreStateRef.current;
+    dispatch({ type: "HYDRATE", storeState: { ...stored, revision: revision + 1 }, message });
+  }, []);
+
   const updateSpending = useCallback(
     (
       next: SpendingLog,
@@ -1944,6 +1929,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         persistFailed,
         createBackup,
         restoreBackup,
+        openStored,
         addBudgetItem,
         updateBudgetItem,
         removeBudgetItem,

@@ -1,0 +1,185 @@
+import { randomUUID } from "node:crypto";
+import { expect, test, type Page } from "@playwright/test";
+
+// Needs a site built with a database: see "Accounts" in .github/workflows/tests.yml
+test.skip(!process.env.TEST_ACCOUNTS, "This site has no accounts");
+
+const PASSWORD = "a-made-up-password";
+const newEmail = () => `${randomUUID()}@example.com`;
+
+async function addItem(page: Page, text: string) {
+  const entry = page.getByLabel("Add to Needs");
+  await entry.fill(text);
+  await entry.press("Enter");
+}
+
+/** Sign-ins are limited per address, and these come faster than people do. */
+const moveElsewhere = (page: Page) =>
+  page.setExtraHTTPHeaders({ "x-forwarded-for": `10.${[0, 0, 0].map(() => Math.floor(Math.random() * 250)).join(".")}` });
+
+async function signUp(page: Page, email: string, name = "Robin Sample") {
+  await moveElsewhere(page);
+  await page.goto("/sign-in?new");
+  await page.getByLabel("Name").fill(name);
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Create account" }).click();
+  await page.waitForURL("/");
+}
+
+async function signIn(page: Page, email: string, password = PASSWORD) {
+  await moveElsewhere(page);
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+}
+
+const account = (page: Page) => page.getByRole("button", { name: /, account$/ });
+
+async function signOut(page: Page) {
+  await account(page).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
+}
+
+const stored = (page: Page) =>
+  page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("oversight-")).sort());
+
+test.beforeEach(async ({ context }) => {
+  await context.addInitScript(() => localStorage.setItem("oversight-tour-seen", "true"));
+});
+
+test("works without an account, and a new account takes the plan along", async ({ page, browser }) => {
+  const email = newEmail();
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
+  await addItem(page, "Pottery 85");
+  await expect(page.getByText("Pottery").first()).toBeVisible();
+
+  await signUp(page, email);
+  await expect(account(page)).toContainText("R");
+  await expect(page.getByText("Pottery").first()).toBeVisible();
+
+  // Straight away, without waiting for the save
+  await addItem(page, "Kites 12");
+  await signOut(page);
+  await expect(page.getByText("Pottery")).toHaveCount(0);
+  await expect.poll(() => stored(page)).toEqual(["oversight-tour-seen"]);
+
+  const other = await browser.newContext();
+  const phone = await other.newPage();
+  await signIn(phone, email);
+  await expect(phone.getByText("Pottery").first()).toBeVisible();
+  await expect(phone.getByText("Kites").first()).toBeVisible();
+  await other.close();
+});
+
+test("one person's plan never reaches the next person's account", async ({ page }) => {
+  const [first, second] = [newEmail(), newEmail()];
+  await signUp(page, first, "First Person");
+  await addItem(page, "Secret 77");
+  await signOut(page);
+  await signUp(page, second, "Second Person");
+  await expect(account(page)).toHaveAccessibleName("Second Person, account");
+  await expect(page.getByText("Secret")).toHaveCount(0);
+  await signOut(page);
+  await signIn(page, first);
+  await expect(page.getByText("Secret").first()).toBeVisible();
+});
+
+test("a session that ran out keeps the changes for the same person only", async ({ page, context }) => {
+  const [first, second] = [newEmail(), newEmail()];
+  await signUp(page, second, "Second Person");
+  await expect(account(page)).toBeVisible();
+  await signOut(page);
+  await signUp(page, first, "First Person");
+  await addItem(page, "Pottery 85");
+  await expect.poll(() => stored(page)).not.toContain("oversight-unsaved");
+
+  await context.clearCookies();
+  await page.reload();
+  await expect(page.getByText("Sign in again to keep saving")).toBeVisible();
+  await addItem(page, "Late 9");
+  await expect.poll(() => stored(page)).toContain("oversight-unsaved");
+
+  await signIn(page, second);
+  await expect(page.getByText(`${first} has changes in this browser`)).toBeVisible();
+  await page.getByRole("button", { name: `Sign in as ${first} instead` }).click();
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.waitForURL("/");
+  await expect(page.getByText("Late").first()).toBeVisible();
+  await expect.poll(() => stored(page)).not.toContain("oversight-unsaved");
+});
+
+test("signing out offline warns instead of losing changes", async ({ page, context }) => {
+  await signUp(page, newEmail());
+  await expect(account(page)).toBeVisible();
+  await expect.poll(() => stored(page)).not.toContain("oversight-unsaved");
+  await context.setOffline(true);
+  await addItem(page, "Pottery 85");
+  await account(page).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Some changes aren’t saved yet", { timeout: 15_000 });
+  await context.setOffline(false);
+  await page.getByRole("button", { name: "Save and sign out" }).click();
+  await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
+});
+
+test("signing out in one tab clears the others", async ({ page, context }) => {
+  await signUp(page, newEmail());
+  await addItem(page, "Pottery 85");
+  await expect.poll(() => stored(page)).not.toContain("oversight-unsaved");
+  const other = await context.newPage();
+  await other.goto("/");
+  await expect(other.getByText("Pottery").first()).toBeVisible();
+  await signOut(page);
+  await expect(other.getByRole("link", { name: "Sign in" })).toBeVisible();
+  await expect(other.getByText("Pottery")).toHaveCount(0);
+  await expect.poll(() => stored(other)).toEqual(["oversight-tour-seen"]);
+});
+
+test("settings change the name and the password", async ({ page }) => {
+  const email = newEmail();
+  await signUp(page, email);
+  await account(page).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByLabel("Your name").fill("Ash Example");
+  await page.getByLabel("Your name").press("Enter");
+  await expect(account(page)).toHaveAccessibleName("Ash Example, account");
+  await page.reload();
+  await expect(page.getByLabel("Your name")).toHaveValue("Ash Example");
+
+  await page.getByRole("button", { name: "Change…" }).click();
+  await page.getByLabel("Current password").fill("not-the-password");
+  await page.getByLabel(/New password/).fill("another-made-up-one");
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "current password" })).toBeVisible();
+  await page.getByLabel("Current password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByText("Changed. Other devices were signed out")).toBeVisible();
+
+  await signOut(page);
+  await signIn(page, email);
+  await expect(page.getByRole("alert").filter({ hasText: "don’t match" })).toBeVisible();
+  await signIn(page, email, "another-made-up-one");
+  await expect(account(page)).toHaveAccessibleName("Ash Example, account");
+});
+
+test("someone with a plan elsewhere keeps both", async ({ page, browser }) => {
+  const email = newEmail();
+  await signUp(page, email);
+  await addItem(page, "Pottery 85");
+  await expect.poll(() => stored(page)).not.toContain("oversight-unsaved");
+
+  const other = await browser.newContext();
+  const laptop = await other.newPage();
+  await laptop.goto("/");
+  await addItem(laptop, "Kayak 40");
+  await expect(laptop.getByText("Kayak").first()).toBeVisible();
+  await signIn(laptop, email);
+  await expect(laptop.getByText("This browser’s plan is in Saved plans")).toBeVisible();
+  await expect(laptop.getByText("Pottery").first()).toBeVisible();
+  await other.close();
+});

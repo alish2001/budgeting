@@ -1,0 +1,31 @@
+# Oversight with permanent storage, on this computer:
+#   docker compose up --build      then open http://localhost:3000/rewind
+# Sign in as demo@example.com with the password oversight-demo, or sign up.
+#   docker compose down            stops it and keeps the data (add -v to delete it)
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: oversight
+      POSTGRES_PASSWORD: oversight
+    # Only this computer can reach it.
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["money:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d oversight"]
+      interval: 2s
+      retries: 30
+  app:
+    build: .
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://postgres:oversight@db:5432/oversight
+      BETTER_AUTH_URL: http://localhost:3000
+      # Fine on one computer. Anywhere else: openssl rand -base64 32
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-only-for-this-computer-Zk3vQ9tLw2Xr7Bn5}
+      # Encrypts the Lunch Money keys people save. Changing it means pasting them again.
+      KEYS_SECRET: ${KEYS_SECRET:-b25seS1mb3ItdGhpcy1jb21wdXRlci0zMi1ieXRlcyE=}
+    ports: ["127.0.0.1:3000:3000"]
+volumes:
+  money:

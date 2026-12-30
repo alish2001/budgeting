@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import NumberFlow from "@number-flow/react";
 import { Check, ExternalLink, LoaderCircle } from "lucide-react";
 import { SelectField, SHEET_CLASS, TextField } from "@/components/dashboard/form-fields";
+import { LunchMoneyConnection } from "@/components/dashboard/lunch-money-connection";
 import { Money } from "@/components/dashboard/money";
 import { Segmented } from "@/components/dashboard/segmented";
 import { Button } from "@/components/ui/button";
@@ -31,6 +32,7 @@ import {
   type LunchMoneyFailure,
   type LunchMoneyProgress,
 } from "@/lib/lunch-money";
+import { requestSync, useLunchMoneySync } from "@/lib/lunch-money-sync";
 import { parseAmount } from "@/lib/money-input";
 import {
   draftPlan,
@@ -61,9 +63,11 @@ const FAILURES: Record<LunchMoneyFailure, string> = {
 };
 
 type Stage =
+  | { name: "connected" }
   | { name: "key"; error?: string }
   | { name: "reading"; progress: LunchMoneyProgress }
-  | { name: "review"; data: ImportedData };
+  /** With the key, when it's to be kept. */
+  | { name: "review"; data: ImportedData; keep: { key: string; since: string } | null };
 
 interface LunchMoneyDialogProps {
   open: boolean;
@@ -96,7 +100,10 @@ function formatDay(date: string): string {
 }
 
 function LunchMoneyImport({ onClose }: { onClose: () => void }) {
-  const [stage, setStage] = useState<Stage>({ name: "key" });
+  const { connection } = useLunchMoneySync();
+  const [stage, setStage] = useState<Stage>(connection?.isSaved ? { name: "connected" } : { name: "key" });
+  const [isKept, setIsKept] = useState(true);
+  const canKeep = connection?.canSave ?? false;
   const [key, setKey] = useState("");
   const [months, setMonths] = useState(12);
   const running = useRef<AbortController | null>(null);
@@ -110,13 +117,14 @@ function LunchMoneyImport({ onClose }: { onClose: () => void }) {
     // Anything outside plain ASCII can't go in a request header, and no key has it.
     if (!/^[\x21-\x7e]+$/.test(trimmed)) return setStage({ name: "key", error: FAILURES.key });
 
+    const since = monthsAgo(months);
     const controller = new AbortController();
     running.current = controller;
     setStage({ name: "reading", progress: { transactions: 0, isDone: false } });
     try {
       const data = await readLunchMoney({
         key: trimmed,
-        since: monthsAgo(months),
+        since,
         until: localToday(),
         signal: controller.signal,
         onProgress: (progress) => {
@@ -124,7 +132,7 @@ function LunchMoneyImport({ onClose }: { onClose: () => void }) {
         },
       });
       setKey("");
-      setStage({ name: "review", data });
+      setStage({ name: "review", data, keep: canKeep && isKept ? { key: trimmed, since } : null });
     } catch (error) {
       if (controller.signal.aborted) return;
       const reason = error instanceof LunchMoneyError ? error.reason : "failed";
@@ -135,13 +143,18 @@ function LunchMoneyImport({ onClose }: { onClose: () => void }) {
   return (
     <>
       <DialogHeader className="text-left">
-        <DialogTitle>Import from Lunch Money</DialogTitle>
+        <DialogTitle>{stage.name === "connected" ? "Lunch Money" : "Import from Lunch Money"}</DialogTitle>
         <DialogDescription className="group-data-[keyboard=open]/dialog:sr-only">
+          {stage.name === "connected" &&
+            (connection?.isSaved
+              ? "Accounts, transactions and categories here follow Lunch Money. Nothing changes there."
+              : "Not syncing any more.")}
           {stage.name === "key" && "Brings in your balances, your transactions, and a plan made from what you usually spend."}
           {stage.name === "reading" && "Reading only. Nothing changes in Lunch Money."}
           {stage.name === "review" && "Untick anything you’d rather leave out. Nothing changes until you import."}
         </DialogDescription>
       </DialogHeader>
+      {stage.name === "connected" && <LunchMoneyConnection onNewKey={() => setStage({ name: "key" })} />}
       {stage.name === "key" && (
         <form onSubmit={start} noValidate className="grid grid-cols-[minmax(0,1fr)] gap-4">
           <TextField
@@ -171,9 +184,20 @@ function LunchMoneyImport({ onClose }: { onClose: () => void }) {
               </option>
             ))}
           </SelectField>
+          {canKeep && (
+            <div className="border-y border-border">
+              <CheckRow
+                isChecked={isKept}
+                onChange={() => setIsKept(!isKept)}
+                label="Keep in sync"
+                detail="Catches up when you open Oversight"
+              />
+            </div>
+          )}
           <p className="text-xs text-muted-foreground">
-            The key goes from this browser straight to Lunch Money and isn’t saved, so you’ll paste
-            it again next time.
+            {canKeep && isKept
+              ? "The key is encrypted and saved to your account. It’s only used to read, and you can remove it here."
+              : "The key goes from this browser straight to Lunch Money and isn’t saved, so you’ll paste it again next time."}
           </p>
           <div className="flex items-center justify-between gap-2">
             <Button asChild variant="ghost" className="-ml-3 text-muted-foreground pointer-coarse:h-11">
@@ -188,7 +212,7 @@ function LunchMoneyImport({ onClose }: { onClose: () => void }) {
         </form>
       )}
       {stage.name === "reading" && <Reading progress={stage.progress} onCancel={onClose} />}
-      {stage.name === "review" && <Review data={stage.data} onClose={onClose} />}
+      {stage.name === "review" && <Review data={stage.data} keep={stage.keep} onClose={onClose} />}
     </>
   );
 }
@@ -243,7 +267,13 @@ const sumOf = (accounts: ImportedAccount[]) => accounts.reduce((sum, { value }) 
 const plural = (count: number, noun: string) =>
   `${count.toLocaleString("en-US")} ${noun}${count === 1 ? "" : "s"}`;
 
-function Review({ data, onClose }: { data: ImportedData; onClose: () => void }) {
+interface ReviewProps {
+  data: ImportedData;
+  keep: { key: string; since: string } | null;
+  onClose: () => void;
+}
+
+function Review({ data, keep, onClose }: ReviewProps) {
   const { state, spending, updateSpending } = useBudget();
   const { designLanguage } = useDesignLanguage();
   const [step, setStep] = useState<"accounts" | "plan">("accounts");
@@ -296,6 +326,13 @@ function Review({ data, onClose }: { data: ImportedData; onClose: () => void }) 
       readable.length > 0 && plural(readable.length, "plan item"),
     ].filter((part) => part !== false);
     updateSpending(log, `Imported ${new Intl.ListFormat("en-US").format(parts)}`, { announce: true, plan });
+    if (keep) {
+      requestSync({
+        key: keep.key,
+        since: withTransactions ? keep.since : localToday(),
+        leftOut: accounts.filter(({ id }) => !chosen.has(id)).map(({ id }) => id),
+      });
+    }
     onClose();
     const latest = data.transactions.reduce((last, { date }) => (date > last ? date : last), "");
     if (withTransactions && latest && readable.length === 0) openTransactions(latest.slice(0, 7));

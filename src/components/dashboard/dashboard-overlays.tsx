@@ -1,5 +1,6 @@
 "use client";
 
+import { SignOutDialog } from "@/components/account/sign-out-dialog";
 import { AddDialog } from "@/components/dashboard/add-dialog";
 import { AssetDialog } from "@/components/dashboard/asset-dialog";
 import { BankDialog } from "@/components/dashboard/bank-dialog";
@@ -53,6 +54,7 @@ export function DashboardOverlays({
       <PlansDialog {...dialogProps("plans")} />
       <TargetsDialog {...dialogProps("targets")} />
       <ShortcutsDialog {...dialogProps("shortcuts")} />
+      <SignOutDialog {...dialogProps("sign-out")} />
       {isTouring && <Tour onClose={onEndTour} />}
     </>
   );

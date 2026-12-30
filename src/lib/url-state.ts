@@ -1,13 +1,14 @@
 import { useSyncExternalStore } from "react";
 import { localToday } from "@/lib/bank-csv";
+import { HAS_BACKEND } from "@/lib/has-backend";
 import {
   clearSharedFromUrl,
   getBudgetCodeFromUrl,
   getLabCodeFromUrl,
 } from "@/lib/budget-serialization";
 
-/** Transactions and exploring them are optional, so they have views of their own but no tabs. */
-export type DashboardView = "plan" | "flow" | "future" | "lab" | "transactions" | "explore";
+/** Transactions, exploring them and settings have views of their own but no tabs. */
+export type DashboardView = "plan" | "flow" | "future" | "lab" | "transactions" | "explore" | "settings";
 export const DASHBOARD_VIEWS: DashboardView[] = ["plan", "flow", "future", "lab"];
 
 const CHANGE_EVENT = "oversight:urlchange";
@@ -20,7 +21,7 @@ function subscribe(onChange: () => void) {
 
 function readView(): DashboardView {
   const view = new URLSearchParams(window.location.search).get("view");
-  if (view === "transactions" || view === "explore") return view;
+  if (view === "transactions" || view === "explore" || (HAS_BACKEND && view === "settings")) return view;
   return DASHBOARD_VIEWS.find((candidate) => candidate === view) ?? "plan";
 }
 

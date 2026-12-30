@@ -192,9 +192,9 @@ export function sendCategoryTo(
   };
 }
 
-const CATEGORY_SEPARATOR = " › ";
+export const CATEGORY_SEPARATOR = " › ";
 /** Can't clash with a merchant key, which has no colon after a word. */
-const categoryKey = (category: string) => `category:${category.toLowerCase()}`;
+export const categoryKey = (category: string) => `category:${category.toLowerCase()}`;
 
 // ---------------------------------------------------------------------------
 // Targets
@@ -290,7 +290,7 @@ function isSameShop(a: string, b: string): boolean {
  * Pairs rows with the same purchases from another source, where the shop's name
  * and the date may differ. Each purchase is used once, so two coffees stay two.
  */
-function findTwins(rows: BankRow[], known: Transaction[]): Map<BankRow, Transaction> {
+export function findTwins(rows: BankRow[], known: Transaction[]): Map<BankRow, Transaction> {
   const byAmount = new Map<number, Transaction[]>();
   for (const transaction of known) {
     const cents = toCents(transaction.amount);
@@ -363,7 +363,7 @@ export function addRows(
   return { log: { ...log, names, transactions: [...log.transactions, ...added] }, added, duplicates };
 }
 
-function chooseImportedTarget(
+export function chooseImportedTarget(
   plan: BudgetPlan,
   log: SpendingLog,
   row: ImportedTransaction,
