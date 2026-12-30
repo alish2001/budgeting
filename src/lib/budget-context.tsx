@@ -1109,7 +1109,9 @@ export function historyReducer(state: HistoryState, action: HistoryAction): Hist
   }
 
   if (action.type === "HYDRATE") {
-    return { ...createHistory(action.storeState), noticeCount: state.noticeCount };
+    // Undoing past what just came in would take it out again, so only the message stays.
+    const notice = state.notice && { ...state.notice, canUndo: false };
+    return { ...createHistory(action.storeState), notice, noticeCount: state.noticeCount };
   }
 
   if (action.type === "UPDATE_SPENDING") {

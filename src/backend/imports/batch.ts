@@ -44,6 +44,8 @@ export interface ImportBatch {
     on: string;
     /** Into the account is positive. */
     units: number;
+    /** What the source says that is in the person's own currency, when it isn't in it. */
+    baseUnits?: number;
     kind: "spending" | "income" | "transfer" | "trade" | "interest" | "fee" | "opening";
     label: string;
     unitPrice?: number;
@@ -53,6 +55,10 @@ export interface ImportBatch {
     /** What the source said, untouched. */
     raw?: unknown;
   }[];
+  /** Set when `transactions` is all there is between two days: any other from there is gone. */
+  complete?: { since: string; until: string };
+  /** What a unit was worth in the person's own currency today, for what no market here covers. */
+  quotes?: { asset: AssetRef; value: number }[];
 }
 
 export const currency = (symbol: string): AssetRef => ({ kind: "currency", symbol: symbol.toUpperCase() });

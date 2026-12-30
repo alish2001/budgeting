@@ -41,14 +41,14 @@ export async function workAs<Result>(
 export const DATE_TYPE = 1082;
 
 /** Rows go in as one JSON parameter, which is fast and works on every driver. */
-export function insertRows(
+export function insertRows<Row = Record<string, unknown>>(
   db: Db,
   table: string,
   columns: Record<string, string>,
   rows: object[],
   onConflict = "",
-): Promise<unknown> {
-  if (rows.length === 0) return Promise.resolve();
+): Promise<Row[]> {
+  if (rows.length === 0) return Promise.resolve([]);
   const names = Object.keys(columns).join(", ");
   const types = Object.entries(columns).map(([name, type]) => `${name} ${type}`).join(", ");
   return db.query(

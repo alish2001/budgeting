@@ -1,0 +1,300 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
+import type { Database } from "@/backend/db";
+import { answer, FAKE_KEY, madeUpMoney, purchase } from "@/backend/__tests__/fake-lunch-money";
+import { createInPage } from "@/backend/in-page";
+import { getConnection, removeKey, saveKey, sync } from "@/backend/imports/connection";
+import { migrate } from "@/backend/migrations";
+import { addPerson } from "@/backend/people";
+import { loadState, saveState, type AppState, type StoredState } from "@/backend/plan-store";
+import { createVault } from "@/backend/vault";
+
+import { applyImport, getImportBase } from "@/lib/account-import";
+import { draftPlan } from "@/lib/plan-draft";
+import { EMPTY_SPENDING, NOT_SPENDING } from "@/lib/spending";
+import { createDefaultPlan } from "@/lib/budget-plan";
+import { accountLabel, readLunchMoney } from "@/lib/lunch-money";
+
+const TODAY = new Date().toISOString().slice(0, 10);
+const SINCE = new Date(Date.now() - 200 * 86_400_000).toISOString().slice(0, 10);
+const vault = createVault(randomBytes(32));
+let database: Database;
+let money = madeUpMoney();
+let people = 0;
+const asked: string[] = [];
+const server = Bun.serve({
+  port: 0,
+  fetch(request) {
+    asked.push(request.method);
+    return answer(money, request);
+  },
+});
+
+beforeAll(async () => {
+  process.env.LUNCH_MONEY_API = `http://localhost:${server.port}`;
+  database = await createInPage();
+  await migrate(database);
+}, 30_000);
+afterAll(async () => {
+  delete process.env.LUNCH_MONEY_API;
+  await server.stop(true);
+});
+beforeEach(() => {
+  money = madeUpMoney();
+});
+
+async function person(): Promise<string> {
+  people += 1;
+  const id = `00000000-0000-4000-9000-${String(people).padStart(12, "0")}`;
+  await addPerson(database, id);
+  return id;
+}
+const read = (me: string) => database.asUser(me, loadState) as Promise<StoredState>;
+const save = (me: string, changes: Partial<AppState>, revision: number) =>
+  database.asUser(me, (db, space) => saveState(db, space, changes, { revision, today: TODAY }));
+const connect = (me: string, leftOut: string[] = []) => saveKey(database, me, vault, { key: FAKE_KEY, since: SINCE, leftOut });
+const run = async (me: string) => {
+  const result = await sync(database, me, vault, TODAY, []);
+  if (!result || !("counts" in result)) throw new Error(`No sync: ${JSON.stringify(result)}`);
+  return result.counts;
+};
+const accountsOf = async (me: string) => {
+  const { currentPlan } = await read(me);
+  return Object.fromEntries([
+    ...(currentPlan.settings.assets ?? []).map(({ label, value }) => [label, value]),
+    ...currentPlan.budgetItems.flatMap(({ label, debt }) => (debt ? [[label, -debt.balance]] : [])),
+  ]);
+};
+
+/** What the app does: import, save it all, keep the key, sync. */
+async function importInApp(me: string) {
+  const data = await readLunchMoney({
+    key: FAKE_KEY, since: SINCE, until: TODAY, signal: new AbortController().signal, onProgress: () => {}, api: process.env.LUNCH_MONEY_API,
+  } as Parameters<typeof readLunchMoney>[0]);
+  const base = getImportBase(createDefaultPlan());
+  const rows = draftPlan(base, data).rows;
+  const { plan, log } = applyImport(base, EMPTY_SPENDING, data, {
+    accountIds: new Set(data.accounts.map(({ id }) => id)), withTransactions: true, replacesUnlisted: false,
+    draft: { rows, arrangement: "groups", designLanguage: undefined as never },
+  });
+  await save(me, { currentPlan: plan, spending: log, savedBudgets: [] }, 0);
+  await connect(me);
+  return { plan, log };
+}
+const labelOf = (state: StoredState, target?: string) =>
+  state.currentPlan.budgetItems.find(({ id }) => id === target)?.label ?? target;
+const find = (state: StoredState, id: number) => state.spending.transactions.find((row) => row.id === `lunchmoney:${id}`);
+
+describe("the saved key", () => {
+  test("is encrypted, out of the person's reach, and gone when removed", async () => {
+    const me = await person();
+    expect((await getConnection(database, me, vault)).isSaved).toBe(false);
+    await connect(me);
+    expect(await getConnection(database, me, vault)).toEqual({ canSave: true, isSaved: true, lastSyncedAt: null, problem: null });
+    const [row] = await database.asSystem((db) => db.query<{ sealed: string }>("select sealed from connection_keys order by created_at desc limit 1"));
+    expect(row.sealed).not.toContain(FAKE_KEY);
+    expect(Buffer.from(row.sealed.split(".")[1], "base64").toString("latin1")).not.toContain(FAKE_KEY);
+    expect(database.asUser(me, (db) => db.query("select * from connection_keys"))).rejects.toThrow();
+    await save(me, { currentPlan: createDefaultPlan(), spending: EMPTY_SPENDING, savedBudgets: [] }, 0);
+    await run(me);
+    const before = await accountsOf(me);
+    await removeKey(database, me);
+    expect(await getConnection(database, me, vault)).toEqual({ canSave: true, isSaved: false, lastSyncedAt: null, problem: null });
+    expect(await sync(database, me, vault, TODAY, [])).toBeNull();
+    expect(await accountsOf(me)).toEqual(before);
+  });
+
+  test("can't be opened with another secret, for another connection, or once changed", () => {
+    const sealed = vault.seal("secret", "one");
+    expect(vault.open(sealed, "one")).toBe("secret");
+    expect(() => vault.open(sealed, "two")).toThrow();
+    expect(() => createVault(randomBytes(32)).open(sealed, "one")).toThrow();
+    const bytes = Buffer.from(sealed.split(".")[1], "base64");
+    bytes[bytes.length - 1] ^= 1;
+    expect(() => vault.open(`v1.${bytes.toString("base64")}`, "one")).toThrow();
+  });
+
+  test("a wrong one isn't saved, and one that stops working says so and changes nothing", async () => {
+    const me = await person();
+    expect(saveKey(database, me, vault, { key: "nope", since: SINCE, leftOut: [] })).rejects.toThrow();
+    expect((await getConnection(database, me, vault)).isSaved).toBe(false);
+    await connect(me);
+    await run(me);
+    const before = await read(me);
+    money.key = "another";
+    expect(await sync(database, me, vault, TODAY, [])).toEqual({ problem: "key" });
+    expect((await getConnection(database, me, vault)).problem).toBe("key");
+    expect(await read(me)).toEqual(before);
+    money.key = FAKE_KEY;
+    await run(me);
+    expect((await getConnection(database, me, vault)).problem).toBeNull();
+  });
+});
+
+describe("one to one with Lunch Money", () => {
+  test("a sync right after importing in the app changes nothing, and neither does the next", async () => {
+    const me = await person();
+    await importInApp(me);
+    const imported = await read(me);
+    expect(await run(me)).toMatchObject({ added: 0, removed: 0, duplicates: 0 });
+    const synced = await read(me);
+    expect(synced.spending.transactions).toHaveLength(360);
+    expect(synced.spending.transactions.map(({ id, target }) => [id, target]).sort()).toEqual(imported.spending.transactions.map(({ id, target }) => [id, target]).sort());
+    expect(await accountsOf(me)).toEqual({ Civic: 21500, Chequing: 4210.55, "US savings": expect.any(Number), Bitcoin: expect.any(Number), Visa: -1312.4 });
+    expect((await accountsOf(me)).Bitcoin).toBeCloseTo(6000, 0);
+    expect((await accountsOf(me))["US savings"]).toBeGreaterThan(1200);
+    await run(me);
+    expect(await read(me)).toEqual(synced);
+    expect(new Set(asked)).toEqual(new Set(["GET"]));
+  });
+
+  test("balances, new purchases, corrections and deletions", async () => {
+    const me = await person();
+    await importInApp(me);
+    await run(me);
+    money.plaid[0] = { ...money.plaid[0], balance: "5000.0000", to_base: 5000 };
+    money.transactions = money.transactions.filter(({ id }) => id !== 1);
+    money.transactions[0] = { ...money.transactions[0], amount: "30.0000", to_base: 30 };
+    money.transactions.push(purchase(9001, 0, "Farm Boy", 44, 11), purchase(9002, 0, "Transfer", 100, 15));
+    expect(await run(me)).toMatchObject({ added: 2, updated: 1, removed: 1 });
+    const state = await read(me);
+    expect((await accountsOf(me)).Chequing).toBe(5000);
+    expect(find(state, 1)).toBeUndefined();
+    expect(find(state, 2)?.amount).toBe(30);
+    expect(labelOf(state, find(state, 9001)?.target)).toBe("Groceries");
+    expect(find(state, 9002)?.target).toBe(NOT_SPENDING);
+  });
+
+  test("what was sorted, typed or removed here stays that way", async () => {
+    const me = await person();
+    await importInApp(me);
+    await run(me);
+    const state = await read(me);
+    const pets = state.currentPlan.budgetItems.find(({ label }) => label === "Pets")!;
+    const mine = { id: crypto.randomUUID(), date: TODAY, label: "Cash market", amount: 15, target: pets.id };
+    const transactions = state.spending.transactions
+      .filter(({ id }) => id !== "lunchmoney:5")
+      .map((row) => (row.id === "lunchmoney:6" ? { ...row, target: pets.id } : row));
+    await save(me, { spending: { ...state.spending, transactions: [...transactions, mine] } }, state.revision);
+    await run(me);
+    const after = await read(me);
+    expect(find(after, 5)).toBeUndefined();
+    expect(labelOf(after, find(after, 6)?.target)).toBe("Pets");
+    expect(after.spending.transactions.find(({ label }) => label === "Cash market")).toEqual(mine);
+    // Until it's put somewhere else there.
+    money.transactions = money.transactions.map((row) => (row.id === 6 ? { ...row, category_id: 11 } : row));
+    await run(me);
+    const moved = await read(me);
+    expect(labelOf(moved, find(moved, 6)?.target)).toBe("Groceries");
+  });
+
+  test("a purchase from a bank file becomes the same one, not a second", async () => {
+    const me = await person();
+    const csv = { id: crypto.randomUUID(), date: money.transactions[0].date as string, label: "LOBLAWS 1023", amount: 62.4 };
+    await save(me, { currentPlan: createDefaultPlan(), spending: { ...EMPTY_SPENDING, transactions: [csv] }, savedBudgets: [] }, 0);
+    await connect(me);
+    await run(me);
+    expect((await read(me)).spending.transactions).toHaveLength(360);
+    await run(me);
+    expect((await read(me)).spending.transactions).toHaveLength(360);
+  });
+
+  test("renamed, new and regrouped categories", async () => {
+    const me = await person();
+    await importInApp(me);
+    await run(me);
+    const before = await read(me);
+    const groceries = before.currentPlan.budgetItems.find(({ label }) => label === "Groceries")!;
+    money.categories = [
+      { id: 10, name: "Eating", is_group: true, children: [{ id: 11, name: "Supermarket" }, { id: 12, name: "Restaurants" }] },
+      ...money.categories.slice(1),
+      { id: 20, name: "Climbing" },
+    ];
+    money.transactions.push(purchase(9001, 0, "Rock Hall", 25, 20));
+    await run(me);
+    const after = await read(me);
+    expect(after.currentPlan.budgetItems.find(({ id }) => id === groceries.id)).toMatchObject({ label: "Supermarket", amount: groceries.amount });
+    expect(after.currentPlan.categories.map(({ name }) => name)).toContain("Eating");
+    expect(after.currentPlan.categories.map(({ name }) => name)).not.toContain("Food");
+    expect(after.currentPlan.budgetItems.find(({ label }) => label === "Climbing")?.amount).toBe(0);
+    expect(labelOf(after, find(after, 9001)?.target)).toBe("Climbing");
+    expect(find(after, 1)).toMatchObject({ target: groceries.id, category: "Eating › Supermarket" });
+    await run(me);
+    expect(await read(me)).toEqual(after);
+  });
+
+  test("a category that turns into a transfer takes its purchases out of spending", async () => {
+    const me = await person();
+    await importInApp(me);
+    await run(me);
+    money.categories = money.categories.map((raw) => (raw.id === 13 ? { ...raw, exclude_from_totals: true } : raw));
+    await run(me);
+    expect(find(await read(me), 3)?.target).toBe(NOT_SPENDING);
+  });
+
+  test("accounts that are renamed, closed or deleted", async () => {
+    const me = await person();
+    await importInApp(me);
+    await run(me);
+    money.plaid = [
+      { ...money.plaid[0], name: "Everyday", display_name: "Everyday" },
+      { ...money.plaid[1], status: "inactive" },
+      { ...money.plaid[2], status: "deactivated" },
+    ];
+    money.manual = [];
+    await run(me);
+    const accounts = await accountsOf(me);
+    expect(Object.keys(accounts).sort()).toEqual(["Bitcoin", "Everyday", "Visa"]);
+    // Its past still counts.
+    const [then] = await database.asUser(me, (db) => db.query<{ total: number }>(
+      "select count(*)::int as total from accounts where closed_on is not null"));
+    expect(then.total).toBe(2);
+  });
+
+  test("an account that was left out stays out, and its purchases still count", async () => {
+    const me = await person();
+    await connect(me, ["lunchmoney-plaid:2", "lunchmoney-crypto:1"]);
+    await save(me, { currentPlan: createDefaultPlan(), spending: EMPTY_SPENDING, savedBudgets: [] }, 0);
+    await run(me);
+    await run(me);
+    expect(Object.keys(await accountsOf(me)).sort()).toEqual(["Chequing", "Civic", "US savings"]);
+    expect((await read(me)).spending.transactions).toHaveLength(360);
+  });
+
+  test("an account removed here isn't brought back", async () => {
+    const me = await person();
+    await importInApp(me);
+    await run(me);
+    const state = await read(me);
+    const assets = state.currentPlan.settings.assets!.filter(({ label }) => label !== "Civic");
+    await save(me, { currentPlan: { ...state.currentPlan, settings: { ...state.currentPlan.settings, assets } } }, state.revision);
+    await run(me);
+    expect(await accountsOf(me)).not.toHaveProperty("Civic");
+  });
+
+  test("an empty answer deletes nothing", async () => {
+    const me = await person();
+    await importInApp(me);
+    await run(me);
+    money.transactions = [];
+    expect(await sync(database, me, vault, TODAY, [])).toEqual({ problem: "failed" });
+    expect((await read(me)).spending.transactions).toHaveLength(360);
+  });
+
+  test("something bought abroad counts in the plan's currency, and saving it back changes nothing", async () => {
+    const me = await person();
+    money.transactions.push(purchase(9001, 0, "Diner NYC", 20, 12, { currency: "usd", to_base: 27.6, plaid_account_id: 3 }));
+    await importInApp(me);
+    await run(me);
+    const state = await read(me);
+    expect(find(state, 9001)?.amount).toBe(27.6);
+    await save(me, { spending: state.spending }, state.revision);
+    const rows = await database.asUser(me, (db) => db.query<{ units: number; base: number }>(
+      "select units::float8 as units, base_units::float8 as base from transactions where label = 'Diner NYC'"));
+    expect(rows).toEqual([{ units: -20, base: -27.6 }]);
+  });
+});
+
+test("names here and there are the same", () => {
+  expect(accountLabel(money.plaid[0])).toBe("Chequing");
+});

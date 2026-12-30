@@ -24,6 +24,8 @@ services:
       BETTER_AUTH_URL: http://localhost:3000
       # Fine on one computer. Anywhere else: openssl rand -base64 32
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-only-for-this-computer-Zk3vQ9tLw2Xr7Bn5}
+      # Encrypts the Lunch Money keys people save. Changing it means pasting them again.
+      KEYS_SECRET: ${KEYS_SECRET:-b25seS1mb3ItdGhpcy1jb21wdXRlci0zMi1ieXRlcyE=}
     ports: ["127.0.0.1:3000:3000"]
 volumes:
   money:

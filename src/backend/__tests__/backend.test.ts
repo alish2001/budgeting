@@ -223,7 +223,7 @@ describe("estimates", () => {
   test("the central bank's rates are kept as US dollars, and one failure doesn't stop the rest", async () => {
     await database.asSystem((db) => db.query(
       `insert into price_rules (asset_id, method, provider, provider_symbol)
-       select id, 'market', case symbol when 'CAD' then 'bank-of-canada' else 'down' end, 'FXUSDCAD' from assets where symbol in ('CAD', 'TWICE')`));
+       select id, 'market', case symbol when 'CAD' then 'bank-of-canada' else 'down' end, 'FXUSDCAD' from assets where symbol in ('CAD', 'TWICE') on conflict do nothing`));
     const reply = { observations: [{ d: "1999-01-04", FXUSDCAD: { v: "1.25" } }, { d: "1999-01-05", FXUSDCAD: {} }] };
     const result = await refreshMarketPrices(database, [
       bankOfCanada((async () => Response.json(reply)) as unknown as typeof fetch),

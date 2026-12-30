@@ -21,9 +21,12 @@ export const PUT = withUser(async ({ request, database, userId }) => {
     changes.savedBudgets = body.savedBudgets.map(normalizeSavedBudget).filter((budget) => budget !== null);
   }
   if (body.spending !== undefined) changes.spending = normalizeSpending(body.spending);
+  const seen = isRecord(body.seen)
+    ? Object.fromEntries(Object.entries(body.seen).filter((entry): entry is [string, number] => typeof entry[1] === "number"))
+    : undefined;
   try {
     return await database.asUser(userId, async (db, spaceId) => {
-      const saved = await saveState(db, spaceId, changes, { revision: body.revision as number, today: today() });
+      const saved = await saveState(db, spaceId, changes, { revision: body.revision as number, today: today(), seen });
       if (changes.currentPlan) await refreshEstimates(db, today());
       // The first save meets anything imported before it, and a loan or a car moves on by
       // itself: then the app needs to hear how things stand.

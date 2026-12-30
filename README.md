@@ -56,6 +56,10 @@ docker compose up --build        # Postgres, login and the app on http://localho
 Sign in as `demo@example.com` with `oversight-demo` to look around ten made-up years. To use another Postgres, build with
 `NEXT_PUBLIC_BACKEND=on`, and set `DATABASE_URL`, `BETTER_AUTH_URL` and `BETTER_AUTH_SECRET` when it runs. On Neon, set `NEON_AUTH_BASE_URL` instead of the last two to use its hosted login.
 
+Set `KEYS_SECRET` (`openssl rand -base64 32`) to let people save a Lunch Money key and stay in sync. It encrypts those keys, so keep it out of the database and give each environment its own. Without it, Oversight only offers a one-time import. On Vercel, tick **Production** only: previews make their own, and can’t open keys saved on the live site.
+
+To try syncing with made-up money, run `bun src/backend/__tests__/fake-lunch-money.ts`, which says what to do next.
+
 ```bash
 bun run db migrate               # create or update the tables
 bun run db prices                # fetch exchange rates and work out loans and values again
