@@ -444,6 +444,25 @@ describe("the app's state", () => {
     const stored = (await database.asUser(me, loadState))!;
     return { ...stored, currentPlan: normalizePlan(JSON.parse(JSON.stringify(stored.currentPlan)))! };
   };
+  test("a partial save removes only named purchases, keeps rules and rejects stale revisions", async () => {
+    const me = await person();
+    const initial = state();
+    const options = { today: TODAY, revision: 0 };
+    const revision = await database.asUser(me, (db, space) => saveState(db, space, initial, options));
+    const [one, two] = initial.spending.transactions;
+    const change = () => database.asUser(me, (db, space) => saveState(db, space, {
+      spending: { transactions: [{ ...one, amount: 71 }], rules: {}, names: {} },
+      deletedIds: [two.id], keepRules: true,
+    }, { ...options, revision }));
+    await change();
+    await expect(change()).rejects.toBeInstanceOf(RevisionConflict);
+    const { spending } = await read(me);
+    expect(spending.transactions).toHaveLength(5);
+    expect(spending.transactions.find(row => row.id === one.id)?.amount).toBe(71);
+    expect(spending.transactions.some(row => row.id === two.id)).toBe(false);
+    expect(spending.rules).toEqual(initial.spending.rules);
+  });
+
   const comparable = ({ currentPlan }: AppState) => {
     const { categories, budgetItems, incomeItems, settings, scenarios, name, id } = currentPlan;
     const byId = <Row extends { id: string }>(rows: Row[] = []) =>
