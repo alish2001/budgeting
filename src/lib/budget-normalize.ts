@@ -1,4 +1,6 @@
 import type {
+  CashPart,
+  CountedAsset,
   Asset,
   BudgetCategory,
   BudgetLineItem,
@@ -8,6 +10,7 @@ import type {
   FromPay,
   IncomeItem,
   PurchaseScenario,
+  SharesHeld,
   Repayment,
   Scenario,
   ScenarioLoan,
@@ -16,6 +19,8 @@ import type {
   SerializedBudgetItem,
   SerializedBudgetV4,
   SerializedCategoryV4,
+  StockGrant,
+  Vesting,
 } from "@/types/budget";
 import { isCategoryKind } from "@/types/budget";
 import { isAssetKind } from "@/lib/assets";
@@ -24,6 +29,7 @@ import { getBudgetNameOrDefault } from "@/lib/budget-storage";
 import { isCategoryIconId } from "@/lib/category-icons";
 import { isRegionCode } from "@/lib/canada-tax";
 import { syncPay } from "@/lib/pay";
+import { USUAL_USD_RATE } from "@/lib/stock";
 import { MAX_ANNUAL_RATE } from "@/lib/projection";
 
 // ---------------------------------------------------------------------------
@@ -65,6 +71,57 @@ function normalizeLoan(raw: unknown): ScenarioLoan | null {
   return { downPayment, annualRate, months: Math.min(Math.round(months), 600) };
 }
 
+const SHARES_HELD: readonly SharesHeld[] = ["shares", "options", "units"];
+
+function normalizeCounted(raw: unknown): CountedAsset | null {
+  if (!isRecord(raw) || typeof raw.assetId !== "string") return null;
+  const value = normalizeAmount(raw.value);
+  const { annualRate } = raw;
+  if (value === null || typeof annualRate !== "number" || !Number.isFinite(annualRate)) return null;
+  return { assetId: raw.assetId, value, annualRate };
+}
+
+/** Longer than any vesting schedule. */
+const MOST_VESTING_MONTHS = 240;
+
+function normalizeParts(raw: unknown): CashPart[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, MOST_VESTING_MONTHS).flatMap((part) =>
+    isRecord(part) && typeof part.share === "number" && Number.isFinite(part.share)
+      ? [{ after: Math.round(normalizeAmount(part.after) ?? 0), share: part.share }]
+      : [],
+  );
+}
+
+function normalizeVesting(raw: unknown): Vesting | null {
+  if (!isRecord(raw)) return null;
+  const shares = normalizeAmount(raw.shares);
+  const price = normalizeAmount(raw.price);
+  if (!shares || price === null) return null;
+  const months = Math.min(MOST_VESTING_MONTHS, Math.max(1, Math.round(normalizeAmount(raw.months) ?? 1)));
+  const rate = normalizeAmount(raw.rate);
+  return {
+    shares,
+    price,
+    ...(raw.currency === "USD" ? { currency: "USD", rate: rate || USUAL_USD_RATE } : { currency: "CAD" }),
+    months,
+    every: Math.min(months, Math.max(1, Math.round(normalizeAmount(raw.every) ?? 1))),
+    cliff: Math.min(months, Math.round(normalizeAmount(raw.cliff) ?? 0)),
+  };
+}
+
+function normalizeGrant(raw: unknown): StockGrant | null {
+  const vesting = normalizeVesting(raw);
+  if (!vesting || !isRecord(raw) || !isMonthKey(raw.start)) return null;
+  return {
+    id: typeof raw.id === "string" && raw.id.trim() ? raw.id : createId(),
+    name: normalizeLabel(raw.name) || "Company stock",
+    start: raw.start,
+    ...vesting,
+    ...(raw.isPrivate === true ? { isPrivate: true } : {}),
+  };
+}
+
 function normalizeScenario(raw: unknown): Scenario | null {
   if (!isRecord(raw)) return null;
   if (!isMonthKey(raw.startMonth)) return null;
@@ -82,7 +139,48 @@ function normalizeScenario(raw: unknown): Scenario | null {
     const { amount, repeats } = raw;
     if (typeof amount !== "number" || !Number.isFinite(amount) || amount === 0) return null;
     if (repeats !== "once" && repeats !== "monthly") return null;
-    return { ...base, kind: "cash", amount, repeats };
+    const intoRrsp = typeof raw.intoRrsp === "number" && Number.isFinite(raw.intoRrsp) ? raw.intoRrsp : 0;
+    const parts = repeats === "once" ? normalizeParts(raw.parts) : [];
+    return {
+      ...base,
+      kind: "cash",
+      amount,
+      repeats,
+      ...(intoRrsp !== 0 && repeats === "monthly" ? { intoRrsp } : {}),
+      ...(parts.length > 0 ? { parts } : {}),
+    };
+  }
+
+  if (raw.kind === "pay" || raw.kind === "shares" || raw.kind === "grant") {
+    const pay = normalizePay(raw.pay);
+    if (!pay) return null;
+    const tied = {
+      pay,
+      ...(typeof raw.incomeId === "string" && raw.incomeId ? { incomeId: raw.incomeId } : {}),
+      ...(raw.isEstimated === true ? { isEstimated: true } : {}),
+    };
+    if (raw.kind === "pay") {
+      const gross = normalizeAmount(raw.gross);
+      return gross ? { ...base, kind: "pay", gross, ...tied } : null;
+    }
+    if (raw.kind === "grant") {
+      const vesting = normalizeVesting(raw.vesting);
+      return vesting && vesting.price > 0 ? { ...base, kind: "grant", vesting, ...tied } : null;
+    }
+    const count = normalizeAmount(raw.count);
+    const sharePrice = normalizeAmount(raw.price);
+    if (!count || !sharePrice) return null;
+    const counted = normalizeCounted(raw.counted);
+    return {
+      ...base,
+      kind: "shares",
+      holds: SHARES_HELD.find((held) => held === raw.holds) ?? "shares",
+      count,
+      cost: normalizeAmount(raw.cost) ?? 0,
+      price: sharePrice,
+      ...tied,
+      ...(counted && { counted }),
+    };
   }
 
   if (raw.kind !== "purchase" && raw.kind !== "home") return null;
@@ -123,12 +221,16 @@ export function normalizePay(value: unknown): PayDetails | null {
   const gross = normalizeAmount(value.gross);
   if (gross === null) return null;
   const percent = (raw: unknown) => Math.min(100, normalizeAmount(raw) ?? 0);
+  const grants = Array.isArray(value.grants)
+    ? value.grants.map(normalizeGrant).filter((grant): grant is StockGrant => grant !== null)
+    : [];
   return {
     country: "CA",
     region: value.region,
     gross,
     ownRrspPercent: percent(value.ownRrspPercent),
     employerRrspPercent: percent(value.employerRrspPercent),
+    ...(grants.length > 0 ? { grants } : {}),
   };
 }
 

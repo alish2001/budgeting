@@ -1,4 +1,4 @@
-import type { BudgetLineItem, BudgetPlan, FromPay, PayDetails } from "@/types/budget";
+import type { BudgetLineItem, BudgetPlan, FromPay, IncomeItem, PayDetails, SharesHeld } from "@/types/budget";
 import {
   createCategory,
   createId,
@@ -10,6 +10,8 @@ import {
   calculateSalary,
   RRSP_LIMIT,
   RRSP_SHARE_OF_INCOME,
+  TAXED_SHARE_OF_GAIN,
+  TAXED_SHARE_OF_OPTIONS,
   type RegionCode,
   type SalaryBreakdown,
 } from "@/lib/canada-tax";
@@ -47,6 +49,61 @@ export function getMonthlyPay(pay: PayDetails): MonthlyPay {
   const ownRrsp = toCents(own / 12);
   const employerRrsp = toCents(employer / 12);
   return { takeHome, ownRrsp, employerRrsp, total: toCents(takeHome + ownRrsp + employerRrsp) };
+}
+
+/** Tax, and CPP and EI where they apply, on a year's gain from company stock on top of pay. */
+export function getTaxOnShares(pay: PayDetails, holds: SharesHeld, gain: number): number {
+  if (gain <= 0) return 0;
+  const { own, employer } = getYearlyRrsp(pay);
+  const salary = { gross: pay.gross, region: pay.region, ownRrsp: own, employerRrsp: employer };
+  const before = calculateSalary(salary).takeHome;
+  if (holds === "units") {
+    return gain - (calculateSalary({ ...salary, gross: pay.gross + gain }).takeHome - before);
+  }
+  const { federal, regional, quebec } = TAXED_SHARE_OF_OPTIONS;
+  const share =
+    holds === "options"
+      ? { federal, regional: pay.region === "QC" ? quebec : regional }
+      : { federal: TAXED_SHARE_OF_GAIN, regional: TAXED_SHARE_OF_GAIN };
+  const otherTaxable = { federal: gain * share.federal, regional: gain * share.regional };
+  return before - calculateSalary({ ...salary, otherTaxable }).takeHome;
+}
+
+/** The yearly salary before tax that leaves this much a month, to the nearest $100. */
+export function estimateGross(takeHome: number, region: RegionCode): number {
+  if (takeHome <= 0) return 0;
+  const yearly = takeHome * 12;
+  // Take-home only ever rises with pay, and is always at least 40% of it
+  let low = yearly;
+  let high = yearly * 2.5;
+  for (let step = 0; step < 40; step += 1) {
+    const middle = (low + high) / 2;
+    if (calculateSalary({ gross: middle, region }).takeHome < yearly) low = middle;
+    else high = middle;
+  }
+  return Math.round(low / 100) * 100;
+}
+
+/** An income as a salary before tax, worked back from take-home where that's all there is. */
+export interface Salary {
+  incomeId?: string;
+  label: string;
+  pay: PayDetails;
+  isEstimated?: boolean;
+  /** What it was worked back from, a month. */
+  takeHome?: number;
+}
+
+export function toSalary({ id, label, amount, pay }: IncomeItem, region = guessRegion()): Salary {
+  if (pay) return { incomeId: id, label, pay };
+  const gross = estimateGross(amount, region);
+  return {
+    incomeId: id,
+    label,
+    pay: { country: "CA", region, gross, ownRrspPercent: 0, employerRrspPercent: 0 },
+    isEstimated: true,
+    takeHome: amount,
+  };
 }
 
 /** Yearly RRSP contributions past what this salary makes room for, or 0. */

@@ -1,4 +1,4 @@
-import type { AssetKind, BudgetLineItem, BudgetPlan, Scenario } from "@/types/budget";
+import type { AssetKind, BudgetLineItem, BudgetPlan, IncomeItem, StockGrant, Vesting } from "@/types/budget";
 import { calculate } from "@/lib/assistant/calculate";
 import { flyTo, playInLab, pointAt, setBoard, showInExplore } from "@/lib/assistant/stage";
 import { BooksProblem, type Books, type Change as PurchaseChange } from "@/lib/assistant/books";
@@ -8,26 +8,28 @@ import type { ToolInput, ToolName, ToolResult } from "@/lib/assistant/tools";
 import { getNetWorth, getNetWorthOutlook, guessAssetKind } from "@/lib/assets";
 import { localToday } from "@/lib/bank-csv";
 import type { BudgetContextType } from "@/lib/budget-context";
-import { createId, getCategoryPath, getSubtreeCategoryIds, getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
+import { createId, getCategoryPath, getSubtreeCategoryIds, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
 import { getOwnAccounts } from "@/lib/transfers";
 import { setCollapsed } from "@/lib/collapsed-sections";
 import { getInterestPlusExtra, suggestDebtCategory } from "@/lib/debt";
 import {
   addMonths,
   buyNow,
-  createBlankScenario,
+  getBreakdown,
   getCost,
   getMonthsToSave,
+  isPurchase,
   monthName,
   simulate,
   summarizeLoan,
   toMonthKey,
-  type ScenarioTemplate,
 } from "@/lib/lab";
-import { avoidTints, getStartTint, tintOf } from "@/lib/lab-colors";
+import { toScenario } from "@/lib/lab-request";
 import { getLabBasis, getProjection } from "@/lib/lab-share";
 import { getMonthlyContribution, projectNetWorth } from "@/lib/projection";
 import { CATEGORY_SEPARATOR, isTransferTarget, NOT_SPENDING, removeTransactions, TRANSFER, transferWith } from "@/lib/spending";
+import { describeGrant, describeNext, toVesting, type StockAsk } from "@/lib/stock";
+import { cleanTicker, findStockPrice } from "@/lib/stock-price";
 import { openTransactions, setDashboardView, type DashboardView } from "@/lib/url-state";
 import { formatMoney, formatWholeMoney } from "@/lib/utils";
 
@@ -80,6 +82,7 @@ interface NewCategory { name: string; inside?: string; saving?: boolean; target?
 interface CategoryChange { ref: string; name?: string; inside?: string; saving?: boolean; target?: number }
 interface NewAsset { name: string; kind?: AssetKind; value: number; yearlyChange?: number }
 interface AssetChange { ref: string; name?: string; kind?: AssetKind; value?: number; yearlyChange?: number }
+interface StockChange { ref?: string; name?: string; stock?: StockAsk & { start?: string; private?: boolean }; to?: string }
 interface NewDebt { name: string; owed: number; interest: number; monthly: number; to?: string }
 interface DebtChange { ref: string; name?: string; owed?: number; interest?: number; monthly?: number }
 
@@ -132,6 +135,23 @@ export function createDriver(host: Host) {
     // The one made last is the one just talked about
     if (named.length > 0) return named.at(-1)!.id;
     throw new Problem(`There’s no category called ${said}. There are: ${plan().categories.map(({ name }) => name).join(", ")}.`);
+  }
+
+  /** The salary that stock comes with: the one a grant is on, the one named, or the only one. */
+  function findSalary(ref?: string, said?: string): IncomeItem {
+    const salaries = plan().incomeItems.filter(({ pay }) => pay);
+    const grantId = ref && refs.find(ref)?.id;
+    const wanted = said?.trim().toLowerCase();
+    const found = grantId
+      ? salaries.find(({ pay }) => pay?.grants?.some(({ id }) => id === grantId))
+      : wanted
+        ? salaries.find(({ id, label }) => id === refs.find(wanted)?.id || label.toLowerCase() === wanted)
+        : salaries.length === 1 ? salaries[0] : undefined;
+    if (found) return found;
+    if (grantId) throw new Problem("That stock isn’t in the plan any more.");
+    throw new Problem(salaries.length === 0
+      ? "Stock goes with a salary before tax, and the plan has none yet. The person can add theirs with “Salary before tax” next to Income on Plan."
+      : `Say which salary it comes with (in): ${salaries.map(({ label }) => label).join(", ")}.`);
   }
 
   /** Categories that the same request adds, by name. They can be used before they're there. */
@@ -414,6 +434,55 @@ export function createDriver(host: Host) {
       };
     },
 
+    /** Adds what has no ref, and changes the rest. */
+    setStock(changes: StockChange[]): Job {
+      const madeRefs: string[] = [];
+      const ready = changes.map(({ ref, name, stock = {}, to }) => {
+        const income = findSalary(ref, to);
+        const pay = income.pay!;
+        const before = pay.grants?.find(({ id }) => id === refs.find(ref ?? "")?.id);
+        const { start, private: isPrivate = before?.isPrivate ?? false, ...said } = stock;
+        const kept: Omit<StockGrant, keyof Vesting> = before ?? { id: createId(), name: name ?? "Company stock", start: toMonthKey(new Date()) };
+        const grant: StockGrant = {
+          ...kept,
+          // A change of only the length or the rhythm leaves the cliff alone
+          ...toVesting(before ? { ...said, cliff: said.cliff ?? before.cliff } : said, before),
+          ...(name && { name }),
+          ...(start && { start }),
+          isPrivate: isPrivate || undefined,
+        };
+        if (grant.shares <= 0) throw new Problem(`${grant.name} needs a number of shares. Ask the person.`);
+        if (grant.price <= 0 && !isPrivate) throw new Problem(`${grant.name} needs what one share is worth today: there’s no price to look up. Ask the person.`);
+        return { incomeId: income.id, before, grant };
+      });
+      return {
+        page: goTo("plan"),
+        first: () => rowOf(ready[0].incomeId),
+        question: `${ready.every(({ before }) => before) ? "Change" : "Add"} ${nameSome(ready.map(({ grant }) => `${grant.name} stock`), "stock grants")}?`,
+        lines: ready.map(({ grant }) => `${grant.name}, ${describeGrant(grant)}, from ${monthName(grant.start)}`),
+        steps: ready.map(({ incomeId, before, grant }) => () => {
+          const income = plan().incomeItems.find(({ id }) => id === incomeId);
+          if (!income?.pay) return;
+          const grants = income.pay.grants ?? [];
+          const { label, pay } = income;
+          host.apply(() => host.budget().setSalary(incomeId, label, {
+            ...pay,
+            grants: before ? grants.map((one) => (one.id === grant.id ? grant : one)) : [...grants, grant],
+          }));
+          madeRefs.push(refs.of("g", grant.id));
+          return rowOf(incomeId);
+        }),
+        did: `${ready.every(({ before }) => before) ? "Changed" : "Added"} ${nameSome(ready.map(({ grant }) => `${grant.name} stock`), "stock grants")}`,
+        details: () => ({
+          refs: madeRefs,
+          stock: ready.flatMap(({ incomeId, grant }) => {
+            const pay = plan().incomeItems.find(({ id }) => id === incomeId)?.pay;
+            return pay ? [`${grant.name}: ${describeNext(pay, grant, toMonthKey(new Date()))}`] : [];
+          }),
+        }),
+      };
+    },
+
     remove(said: string[]): Job {
       const budget = () => host.budget();
       const purchases: string[] = [];
@@ -432,6 +501,20 @@ export function createDriver(host: Host) {
           continue;
         }
         places.push(kind === "s" ? "lab" : "plan");
+        if (kind === "g") {
+          const income = findSalary(ref);
+          const grant = income.pay?.grants?.find((one) => one.id === id);
+          if (!grant) continue;
+          lines.push(`${grant.name}, ${describeGrant(grant)}`);
+          steps.push(() => {
+            const now = plan().incomeItems.find((item) => item.id === income.id);
+            if (!now?.pay) return;
+            const { grants = [], ...pay } = now.pay;
+            const rest = grants.filter((one) => one.id !== id);
+            host.apply(() => budget().setSalary(now.id, now.label, { ...pay, ...(rest.length > 0 && { grants: rest }) }));
+          });
+          continue;
+        }
         if (kind === "n") {
           const item = plan().incomeItems.find((income) => income.id === id);
           if (!item) continue;
@@ -555,6 +638,20 @@ export function createDriver(host: Host) {
   }
 
   /** Everything in one go, whatever it touches, with one question and one Undo. */
+  /** New stock without a price gets its ticker's, where there's a source for it. */
+  async function withPrices({ changes }: ToolInput<"change_plan">): Promise<ToolInput<"change_plan">> {
+    return {
+      changes: await Promise.all(changes.map(async (change) => {
+        const { what, name = "", stock } = change;
+        if (change.do !== "add" || what !== "stock" || !stock || stock.price || stock.private || !cleanTicker(name)) return change;
+        const answer = await findStockPrice(name);
+        const found = "found" in answer ? answer.found[0] : undefined;
+        if (!found || (found.currency !== "USD" && found.currency !== "CAD")) return change;
+        return { ...change, stock: { ...stock, price: cents(found.price), usd: found.currency === "USD" } };
+      })),
+    };
+  }
+
   function changePlan({ changes }: ToolInput<"change_plan">): Job {
     type Change = (typeof changes)[number];
     const sayWhat = (change: Change, what: string): Problem => new Problem(`${change.name ?? change.ref ?? "One of the changes"} needs ${what}.`);
@@ -564,7 +661,7 @@ export function createDriver(host: Host) {
     };
     const lists = {
       categories: [] as NewCategory[], categoryChanges: [] as CategoryChange[], items: [] as NewItem[], itemChanges: [] as ItemChange[],
-      assets: [] as NewAsset[], assetChanges: [] as AssetChange[], debts: [] as NewDebt[], debtChanges: [] as DebtChange[], gone: [] as string[],
+      assets: [] as NewAsset[], assetChanges: [] as AssetChange[], debts: [] as NewDebt[], debtChanges: [] as DebtChange[], stock: [] as StockChange[], gone: [] as string[],
     };
     for (const change of changes) {
       const { do: action, what, name, amount, every, in: place, kind, yearlyChange, interest, payment, saving, target } = change;
@@ -577,9 +674,10 @@ export function createDriver(host: Host) {
         if (what === "category") lists.categories.push({ name: label, inside: place, saving, target });
         else if (what === "asset") lists.assets.push({ name: label, kind, value: need(amount, change, "an amount: what it’s worth today"), yearlyChange });
         else if (what === "debt") lists.debts.push({ name: label, owed: need(amount, change, "an amount: what is still owed"), interest: interest ?? 0, monthly: payment ?? 0, to: place });
+        else if (what === "stock") lists.stock.push({ name: label, stock: need(change.stock, change, "stock: how many shares, and how they vest"), to: place });
         else if (what === "income" || what === "spending") {
           lists.items.push({ name: label, amount: need(amount, change, "an amount"), every, to: what === "income" ? "income" : need(place, change, 'a category (in), or "none"') });
-        } else throw sayWhat(change, "what: income, spending, category, asset or debt");
+        } else throw sayWhat(change, "what: income, spending, category, asset, debt or stock");
         continue;
       }
       const ref = need(change.ref, change, "a ref");
@@ -590,6 +688,7 @@ export function createDriver(host: Host) {
         continue;
       }
       if (found.kind === "c") lists.categoryChanges.push({ ref, name, inside: place, saving, target });
+      else if (found.kind === "g") lists.stock.push({ ref, name, stock: change.stock });
       else if (found.kind === "a") lists.assetChanges.push({ ref, name, kind, value: amount, yearlyChange });
       else if (found.kind === "i" && plan().budgetItems.find(({ id }) => id === found.id)?.debt) {
         lists.debtChanges.push({ ref, name, owed: amount, interest, monthly: payment });
@@ -605,6 +704,7 @@ export function createDriver(host: Host) {
       lists.assets.length > 0 && jobs.addAssets(lists.assets),
       lists.assetChanges.length > 0 && jobs.changeAssets(lists.assetChanges),
       lists.debts.length > 0 && jobs.addDebts(lists.debts),
+      lists.stock.length > 0 && jobs.setStock(lists.stock),
       lists.debtChanges.length > 0 && jobs.changeDebts(lists.debtChanges),
       // Last, so that nothing is taken away from under what's still to come
       lists.gone.length > 0 && jobs.remove(lists.gone),
@@ -663,31 +763,11 @@ export function createDriver(host: Host) {
 
   async function tryInLab(input: ToolInput<"try_in_lab">): Promise<ToolResult> {
     if (!hasPlanData(plan())) throw new Problem("Lab needs some income and spending first. Offer to add those.");
-    const { name, kind, amount, loan, monthlyCosts, monthlySavings, keep = false } = input;
-    if (amount === 0) throw new Problem("That needs a price or an amount.");
+    const { name, kind, keep = false } = input;
     const thisMonth = toMonthKey(new Date());
-    const startMonth = input.month && input.month > thisMonth ? input.month : addMonths(thisMonth, 1);
-    const income = getTotalIncome(plan());
-    const rent = plan().budgetItems.find(({ label, categoryId }) => /\b(rent|mortgage)\b/i.test(label) && !isSavingsCategory(plan(), categoryId))?.amount ?? 0;
-    const template: ScenarioTemplate = kind === "car" || kind === "home" || kind === "purchase" ? kind : "monthly";
-    const taken = (plan().scenarios ?? []).map(tintOf);
-    const blank = { ...createBlankScenario(template, { id: createId(), startMonth, income, rent }), label: name, tint: avoidTints(getStartTint(2), taken) };
-    let scenario: Scenario;
-    if (blank.kind === "cash") {
-      scenario = { ...blank, amount, repeats: kind === "one-off" ? "once" : "monthly" };
-    } else {
-      const price = Math.abs(amount);
-      const usual = blank.loan;
-      const asked = loan ?? (kind === "home" ? { down: price * 0.2, months: usual!.months, interest: undefined } : undefined);
-      scenario = {
-        ...blank,
-        price,
-        loan: asked && { downPayment: Math.min(price, asked.down), annualRate: asked.interest ?? usual?.annualRate ?? 10, months: asked.months },
-        ...(monthlyCosts !== undefined && { monthlyCosts }),
-        ...(monthlySavings !== undefined && { monthlySavings }),
-      };
-      if (!scenario.loan) delete scenario.loan;
-    }
+    const made = toScenario(input, plan(), thisMonth);
+    if ("problem" in made) throw new Problem(made.problem);
+    const { template, scenario } = made;
 
     await visit(goTo("lab"));
     // Lab asks its questions one by one, except about money that comes or goes just once
@@ -701,7 +781,7 @@ export function createDriver(host: Host) {
     const basis = getProjection(getLabBasis(plan(), thisMonth), 120);
     const result = simulate({ ...basis, scenarios: [scenario] });
     const facts: string[] = [];
-    if (scenario.kind !== "cash") {
+    if (isPurchase(scenario)) {
       const cost = getCost(scenario);
       const months = getMonthsToSave(buyNow(scenario).price, left);
       if (scenario.loan) {
@@ -709,13 +789,20 @@ export function createDriver(host: Host) {
         facts.push(`${formatWholeMoney(cost.interest)} more than paying outright`);
       }
       if (months && scenario.kind === "purchase") facts.push(`${plural(months, "month")} of what’s left over buys it outright`);
-    } else facts.push(`${formatWholeMoney(Math.abs(scenario.amount))} ${scenario.amount < 0 ? "less" : "more"}${scenario.repeats === "monthly" ? " each month" : ""}`);
+    } else if (scenario.kind !== "cash") facts.push(...getBreakdown(scenario).map(({ label, amount }) => `${label} ${formatWholeMoney(amount)}`));
+    else facts.push(`${formatWholeMoney(Math.abs(scenario.amount))} ${scenario.amount < 0 ? "less" : "more"}${scenario.repeats === "monthly" ? " each month" : ""}`);
     return {
       did: `Tried ${name} in Lab`,
       summary: `${name}: ${facts.join(", ")}.`,
       facts: {
         startsIn: monthName(scenario.startMonth),
-        ...(scenario.kind !== "cash" && {
+        ...((scenario.kind === "pay" || scenario.kind === "shares" || scenario.kind === "grant") && {
+          estimate: Object.fromEntries(getBreakdown(scenario).map(({ label, amount }) => [label, cents(amount)])),
+          salaryNow: scenario.pay.gross,
+          ...(scenario.isEstimated && { salaryNowIs: "worked back from take-home pay" }),
+          ...(scenario.kind === "shares" && scenario.counted && { alreadyInNetWorth: scenario.counted.value }),
+        }),
+        ...(isPurchase(scenario) && {
           price: scenario.price,
           totalCost: cents(getCost(scenario).total),
           interestInAll: cents(getCost(scenario).interest),
@@ -762,7 +849,7 @@ export function createDriver(host: Host) {
       case "change_plan":
         try {
           await bringPurchases(input as ToolInput<"change_plan">);
-          return await carryOut(changePlan(input as ToolInput<"change_plan">));
+          return await carryOut(changePlan(await withPrices(input as ToolInput<"change_plan">)));
         } finally {
           coming = new Set();
         }

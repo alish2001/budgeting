@@ -13,7 +13,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **The answer first**: the dashboard opens on what you spend a month (or a year), with income, saving and what's left over beside it
 - **Quick entry**: type `Groceries 550`, press Enter, repeat. Amounts accept sums and periods (`45+10`, `1200/yr`, `biweekly`)
 - **Live editing**: open a row to edit it inline with a field or slider; every figure follows as you go
-- **Four views** (`?view=`): **Plan** (editable sheet), **Flow** (income → categories → items), **Future** (net worth projection, what-if slider, milestones), **Lab** (try a purchase, loan, home or pay change on the plan)
+- **Four views** (`?view=`): **Plan** (editable sheet), **Flow** (income → categories → items), **Future** (net worth projection, what-if slider, milestones), **Lab** (try a purchase, loan, home, raise or company stock on the plan)
 - **Pay before tax** (Canada): enter a salary, province and RRSP match; the plan gets take-home pay and counts both RRSP contributions as saving
 - **Debts** (optional): balance, interest and how it’s repaid (monthly, each statement, interest plus extras, all at once) give a payoff date and count against net worth
 - **Transactions** (`?view=transactions&month=YYYY-MM`), optional and off the main tabs: import bank CSVs or type purchases, and compare a month with the plan. Never shared
@@ -150,6 +150,9 @@ oversight/
 │   │   ├── assets.ts              # What you own, usual rates by type, and the net worth outlook
 │   │   ├── lab.ts                 # Lab simulation: scenarios on a timeline, what they cost, when to wait, how much to set aside
 │   │   ├── lab-share.ts, share-code.ts # Links to a simulation; packing anything into a link
+│   │   ├── stock.ts               # Stock that vests: schedules, tax on each part, words for them
+│   │   ├── lab-own.ts             # The salaries and investments a scenario is tied to
+│   │   ├── lab-request.ts         # A what-if asked for in words, as a scenario
 │   │   ├── lab-colors.ts          # A scenario’s colour, closing in as it’s described
 │   │   ├── plan-summary.ts        # Headline figures and the shareable text
 │   │   ├── flow-layout.ts         # Geometry for the flow diagram
@@ -369,6 +372,13 @@ The application uses a dedicated context for UI design language selection:
 - **Savings** are categories with `kind: "save"`, or named like savings when unset; use `isSavingsCategory()`.
 - **A new Lab scenario goes through `LabFlow`**, full screen with one question at a time. It keeps its own draft and saves once, then shrinks into the scenario’s card. Editing afterwards happens in the card (`ScenarioEditor`), never in the flow. Steps that open with a text field must mount it synchronously (`flushSync`) from the tap, or iOS won’t open its keyboard. Results say what something costs, what financing adds and when saving up would cover it, never that spending puts someone “behind” (`getAnswer`, `getWait`). Nothing is filled in for people: the ideas on the start screen are only inspiration. Naming a home or a car (`guessTemplate`) swaps in its questions. Each answer moves the scenario’s colour by less than the last (`lib/lab-colors.ts`), and the glow and stray paths close in with it. The result is stored as `tint` on save, so later edits don’t change it. `SimulationField` bends are drawn larger than life; charts are to scale.
 - **Lab scenarios** (`plan.scenarios`) are what-ifs: they never change the plan’s own figures and are never serialized into a plan’s link. They have a link of their own (`#lab=`, `lib/lab-share.ts`): the scenarios that are on, plus monthly totals. Net worth goes in only when the sender ticks it, with nothing named. Anything new that Lab’s results depend on has to go through `LabBasis`, so a shared simulation keeps matching the sender’s.
+- **A what-if is made of a few blocks**, and Lab adds up whatever is switched on: money in or out (`cash`), something owned with an optional loan (`purchase`, `home`), pay through the tax tables (`pay`) and company stock sold at a price (`shares`). Before adding a kind, check that these can’t be combined into it. Test for a purchase with `isPurchase`, never `kind !== "cash"`.
+- **Pay and stock come down to money** (`toMoney`): that’s all the timeline and a share link see, so a link never holds a salary or a number of shares. Both keep a copy of the salary and asset they’re tied to; read them through `getScenarios(plan)` (`lib/lab-own.ts`), which looks those up again. Tax on stock is `getTaxOnShares` in `lib/pay.ts`, on top of the salary. Without a salary before tax, `estimateGross` works one back from take-home and the UI says so. RRSP money from a raise counts in net worth, never as spendable.
+- **Stock that matches an investment by name** (`findCounted`) replaces what the plan expects of it, so it isn’t counted twice.
+- **Stock pay is a list of grants on a salary** (`pay.grants`, maths in `lib/stock.ts`). It's never part of the income's amount, since it comes in lumps and ends. Each part counts from the month after today on, after tax at today's price (`getPayouts`), as `extraIn` of `getNetWorthOutlook`, so Future and Lab agree. Parts that vested already belong in the assets: that's what keeps them from counting twice. A private company's grants count nowhere. US prices keep their own exchange rate, `rate`.
+- **More stock in Lab** is a `grant` scenario: the same schedule, taxed on top of the salary's own grants. In a link it's a `cash` amount in `parts`. With a grant on the salary, its price and schedule are filled in, because they're the person's own.
+- **Ticker prices are optional** (`lib/stock-price.ts`): they only fill in an empty price field, with the credit the provider asks for. Typing always works.
+- **`toScenario`** (`lib/lab-request.ts`) turns a request in words into a scenario, for the assistant’s `try_in_lab` or any other agent. It returns a `problem` rather than guess what’s missing.
 - **`LabBoard`** shows Lab’s results for your own plan (`LabView`) and for a shared simulation (`SharedLabView`, which works on a copy). Text about whose money it is takes a `voice`.
 - Saved plans keep their scenarios beside `data` (`SavedBudget.scenarios`), because `data` is also the share format.
 - **Lab spends reachable money only.** `simulate` takes its plan from `getNetWorthOutlook()`: a shortfall ignores RRSPs, homes and cars, and opportunity cost is what the money would have grown to where it was, so cash misses less than investments.

@@ -390,6 +390,8 @@ function Path({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
           <p className="pb-4 text-xs text-muted-foreground">
             A projection, not a promise. The faint paths show returns up to two points a year lower or higher.
             Assumes no tax, and that what you save each month rises with inflation.
+            {state.incomeItems.some(({ pay }) => pay?.grants) &&
+              " Stock from a salary counts once it vests, after tax and at today’s price. A private company’s doesn’t."}
           </p>
         </Fold>
       </div>
