@@ -41,6 +41,7 @@ import {
   type SortScope,
   type Transaction,
 } from "@/lib/spending";
+import { useSyncStatus } from "@/lib/sync-status";
 import { openTransactions, setDashboardView, useTransactionsMonth } from "@/lib/url-state";
 import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
 
@@ -86,6 +87,7 @@ export function SpendingSoFar() {
 
 /** What was actually spent, a month at a time, next to what was planned. */
 export function TransactionsView() {
+  const syncStatus = useSyncStatus();
   const month = useTransactionsMonth();
   const { state, spending, updateSpending } = useBudget();
   const { openBank, openLunchMoney } = useDetailDialogs();
@@ -246,7 +248,7 @@ export function TransactionsView() {
 
       <div className="mt-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-muted-foreground">
         <p className="max-w-prose">
-          Purchases are saved in this browser and in backups you download. They’re never part of a
+          Purchases are saved {syncStatus === "saved" || syncStatus === "saving" ? "in your account" : "in this browser"} and in backups you download. They’re never part of a
           share link.
         </p>
         <div className="-mx-3 flex flex-wrap">

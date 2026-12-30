@@ -27,6 +27,36 @@ jobs:
       - run: bun run lint
       - run: bun run test
 
+  accounts:
+    name: Accounts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: oversight
+          POSTGRES_DB: oversight
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+    env:
+      NEXT_PUBLIC_BACKEND: "on"
+      DATABASE_URL: postgres://postgres:oversight@localhost:5432/oversight
+      BETTER_AUTH_URL: http://localhost:3000
+      # Only ever signs in made-up people on this machine
+      BETTER_AUTH_SECRET: only-for-this-test-run-Zk3vQ9tLw2Xr7Bn5
+      TEST_ACCOUNTS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile
+      - run: bun run db migrate
+      - run: bun run build
+      - run: bunx playwright install --with-deps chromium
+      - run: bunx playwright test accounts
+
   browser:
     name: Build and browser tests
     runs-on: ubuntu-latest

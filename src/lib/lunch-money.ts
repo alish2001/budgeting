@@ -44,6 +44,11 @@ interface ReadOptions {
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
 
+interface AskOptions extends Pick<ReadOptions, "key" | "signal" | "wait"> {
+  /** Another address to ask, for tests. */
+  api?: string;
+}
+
 const pause = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     const stop = () => {
@@ -58,14 +63,14 @@ const pause = (ms: number, signal: AbortSignal) =>
   });
 
 /** The key is only ever in this request's header: not stored, logged or put in a URL. */
-async function get(
+export async function askLunchMoney(
   path: string,
-  { key, signal, wait = pause }: ReadOptions,
+  { key, signal, wait = pause, api = API }: AskOptions,
 ): Promise<Record<string, unknown>> {
   for (let waits = 0; ; waits += 1) {
     let response: Response;
     try {
-      response = await fetch(`${API}${path}`, {
+      response = await fetch(`${api}${path}`, {
         headers: { Authorization: `Bearer ${key}` },
         credentials: "omit",
         cache: "no-store",
@@ -90,7 +95,7 @@ async function get(
   }
 }
 
-function listOf(body: Record<string, unknown>, name: string): Record<string, unknown>[] {
+export function listOf(body: Record<string, unknown>, name: string): Record<string, unknown>[] {
   const list = body[name];
   // A renamed field should stop the import, not look like an empty account.
   if (!Array.isArray(list)) throw new LunchMoneyError("failed");
@@ -124,10 +129,14 @@ function kindOf(type: string, name: string): AssetKind {
   return kind === "invested" && guess === "retirement" ? "retirement" : kind;
 }
 
+export function accountLabel(raw: Record<string, unknown>): string {
+  return text(raw.display_name) || [text(raw.institution_name), text(raw.name)].filter(Boolean).join(" ");
+}
+
 function readAccount(raw: Record<string, unknown>, source: "manual" | "plaid"): ImportedAccount | null {
   const balance = amountOf(raw, "balance");
   const name = text(raw.name);
-  const label = text(raw.display_name) || [text(raw.institution_name), name].filter(Boolean).join(" ");
+  const label = accountLabel(raw);
   if (balance === null || !label) return null;
   const type = text(raw.type).toLowerCase();
   const isClosed = raw.status === "closed" || raw.status === "deactivated";
@@ -218,14 +227,14 @@ export async function readLunchMoney(options: ReadOptions): Promise<ImportedData
     onProgress(Object.assign(progress, change) && { ...progress });
 
   // On its own first, so a wrong key fails once and quickly.
-  const me = await get("/me", options);
+  const me = await askLunchMoney("/me", options);
 
   const [accounts, categories] = await Promise.all([
     Promise.all([
-      get("/manual_accounts", options),
-      get("/plaid_accounts", options),
-      get("/crypto/manual", options),
-      get("/crypto/synced", options),
+      askLunchMoney("/manual_accounts", options),
+      askLunchMoney("/plaid_accounts", options),
+      askLunchMoney("/crypto/manual", options),
+      askLunchMoney("/crypto/synced", options),
     ]).then(([manual, plaid, cryptoManual, cryptoSynced]) => {
       const crypto = readCrypto(
         listOf(cryptoManual, "crypto_manual"),
@@ -239,7 +248,7 @@ export async function readLunchMoney(options: ReadOptions): Promise<ImportedData
       report({ accounts: found.filter(({ value }) => value > 0).length });
       return { found, unpriced: crypto.unpriced };
     }),
-    get("/categories?format=nested", options).then((body) => {
+    askLunchMoney("/categories?format=nested", options).then((body) => {
       const found = readCategories(listOf(body, "categories"));
       report({ categories: found.size });
       return found;
@@ -257,7 +266,7 @@ export async function readLunchMoney(options: ReadOptions): Promise<ImportedData
       limit: String(PAGE_SIZE),
       offset: String(page * PAGE_SIZE),
     });
-    const body = await get(`/transactions?${query}`, options);
+    const body = await askLunchMoney(`/transactions?${query}`, options);
     for (const raw of listOf(body, "transactions")) {
       const transaction = readTransaction(raw, categories);
       if (!transaction) continue;

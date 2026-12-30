@@ -12,7 +12,7 @@ let cached: { text: string | null; lens: Lens | null } = { text: null, lens: nul
 /** Used when the browser won't store it, so it still works until the page closes. */
 let unsaved: Lens | null = null;
 
-function readStored(): Lens | null {
+export function readStoredLens(): Lens | null {
   if (unsaved) return unsaved;
   let text: string | null = null;
   try {
@@ -43,7 +43,7 @@ function subscribe(onChange: () => void) {
 }
 
 export function useStoredLens(): Lens | null {
-  return useSyncExternalStore(subscribe, readStored, () => null);
+  return useSyncExternalStore(subscribe, readStoredLens, () => null);
 }
 
 /** Returns whether it will still be here next time. */

@@ -172,3 +172,11 @@ export function getNetWorthOutlook(plan: BudgetPlan, months: number): NetWorthOu
     lockedIn,
   };
 }
+
+/** What the plan says each account is worth, debts below zero. */
+export function getWorths(plan: BudgetPlan): { id: string; value: number }[] {
+  return [
+    ...(plan.settings.assets ?? []).map(({ id, value }) => ({ id, value })),
+    ...plan.budgetItems.flatMap(({ id, debt }) => (debt ? [{ id, value: -debt.balance }] : [])),
+  ];
+}

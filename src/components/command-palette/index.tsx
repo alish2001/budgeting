@@ -6,6 +6,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as VisuallyHidden from "@radix-ui/react-visually-hidden";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "next-themes";
+import { useRouter } from "next/navigation";
 import {
   Plus,
   Pencil,
@@ -33,11 +34,17 @@ import {
   Landmark,
   Gem,
   Receipt,
+  History,
   ZoomIn,
+  LogIn,
+  Settings,
 } from "lucide-react";
 import type { BudgetLineItem, IncomeItem } from "@/types/budget";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { useBudget } from "@/lib/budget-context";
+import { useOwner } from "@/lib/account";
+import { useLunchMoneySync } from "@/lib/lunch-money-sync";
+import { HAS_BACKEND } from "@/lib/has-backend";
 import {
   getCategoriesInTreeOrder,
   getCategoryPathLabel,
@@ -88,6 +95,8 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
   const [search, setSearch] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const { theme, setTheme } = useTheme();
+  const router = useRouter();
+  const owner = useOwner();
   const { designLanguage, setDesignLanguage } = useDesignLanguage();
   const {
     state,
@@ -106,6 +115,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
     isHydrated,
     openSamplePlan,
   } = useBudget();
+  const isLunchMoneySaved = useLunchMoneySync().connection?.isSaved ?? false;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -280,6 +290,17 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           closePalette();
           openSamplePlan();
           break;
+        case "rewind":
+          closePalette();
+          router.push("/rewind");
+          break;
+        case "settings":
+          closePalette();
+          setDashboardView("settings");
+          break;
+        case "sign-in":
+          router.push("/sign-in");
+          break;
         case "toggle-theme":
           setTheme(theme === "dark" ? "light" : "dark");
           closePalette();
@@ -296,7 +317,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           break;
       }
     },
-    [theme, setTheme, closePalette, setDesignLanguage, onOpen, openPay, openDebt, openAsset, openBank, onStartTour, openSamplePlan],
+    [theme, setTheme, closePalette, setDesignLanguage, onOpen, openPay, openDebt, openAsset, openBank, onStartTour, openSamplePlan, router],
   );
 
   const handleClearConfirm = useCallback(() => {
@@ -668,7 +689,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                         </Command.Item>
                         <Command.Item value="Import from Lunch Money" keywords={["lunchmoney", "sync", "accounts", "balances", "transactions"]} onSelect={() => handleSelect("lunch-money")} className={itemClass}>
                           <Download className="size-4 text-muted-foreground" />
-                          <span className="flex-1">Import from Lunch Money</span>
+                          <span className="flex-1">{isLunchMoneySaved ? "Lunch Money Sync" : "Import from Lunch Money"}</span>
                         </Command.Item>
                         <Command.Item value="Import Budget" onSelect={() => handleSelect("import")} className={itemClass}>
                           <Download className="size-4" />
@@ -716,6 +737,22 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                           <Sparkles className="size-4" />
                           <span className="flex-1">Open a Sample Plan</span>
                         </Command.Item>
+                        <Command.Item value="Rewind Net Worth" keywords={["history", "past", "database"]} onSelect={() => handleSelect("rewind")} className={itemClass}>
+                          <History className="size-4" />
+                          <span className="flex-1">{HAS_BACKEND ? "Rewind Net Worth" : "Rewind Made-up Net Worth"}</span>
+                        </Command.Item>
+                        {HAS_BACKEND && (
+                          <Command.Item value="Settings" keywords={["account", "profile", "name", "password", "sign out", "log out"]} onSelect={() => handleSelect("settings")} className={itemClass}>
+                            <Settings className="size-4" />
+                            <span className="flex-1">Settings</span>
+                          </Command.Item>
+                        )}
+                        {HAS_BACKEND && !owner && (
+                          <Command.Item value="Sign in" keywords={["log in", "account", "sign up"]} onSelect={() => handleSelect("sign-in")} className={itemClass}>
+                            <LogIn className="size-4" />
+                            <span className="flex-1">Sign In</span>
+                          </Command.Item>
+                        )}
                       </Command.Group>
 
                       <Command.Group heading="Actions" className={groupClass}>

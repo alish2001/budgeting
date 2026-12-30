@@ -24,6 +24,7 @@ import {
   Sun,
   Undo2,
 } from "lucide-react";
+import { AccountMenu } from "@/components/account/account-menu";
 import { InlineField } from "@/components/dashboard/category-section";
 import { LogoMark } from "@/components/dashboard/logo-mark";
 import type { LogoPlace } from "@/components/dashboard/ring-menu";
@@ -38,6 +39,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useBudget } from "@/lib/budget-context";
+import { HAS_BACKEND } from "@/lib/has-backend";
 import { hasPlanData } from "@/lib/budget-plan";
 import { getLogoState } from "@/lib/ring-shapes";
 import { summarizePlan } from "@/lib/plan-summary";
@@ -68,7 +70,8 @@ export type DashboardDialog =
   | "debt"
   | "asset"
   | "bank"
-  | "lunch-money";
+  | "lunch-money"
+  | "sign-out";
 
 interface TopBarProps {
   /** The hero has scrolled away, so keep its figures in reach here. */
@@ -81,6 +84,7 @@ interface TopBarProps {
   onOpenMenu: (origin: LogoPlace) => void;
   onDownloadBackup: () => void;
   onStartTour: () => void;
+  onSignOut: () => void;
 }
 
 function getLogoPlace(button: HTMLElement): LogoPlace {
@@ -103,6 +107,7 @@ export function TopBar({
   onOpenMenu,
   onDownloadBackup,
   onStartTour,
+  onSignOut,
 }: TopBarProps) {
   const {
     state,
@@ -122,6 +127,7 @@ export function TopBar({
   const { spending: planned, leftover } = summarizePlan(state, period);
   const hasData = hasPlanData(state);
   const logo = useMemo(() => getLogoState(state), [state]);
+  // With an account button beside them, Redo and Share give way on medium screens
   const isDark = resolvedTheme === "dark";
 
   return (
@@ -258,7 +264,7 @@ export function TopBar({
           <Button
             variant="ghost"
             size="icon"
-            className="max-sm:hidden"
+            className={HAS_BACKEND ? "max-lg:hidden" : "max-sm:hidden"}
             onClick={redo}
             disabled={!canRedo}
             aria-label="Redo"
@@ -280,7 +286,7 @@ export function TopBar({
           <Button
             variant="ghost"
             size="icon"
-            className="max-lg:hidden"
+            className={cn("max-lg:hidden", HAS_BACKEND && "max-xl:pointer-coarse:hidden")}
             onClick={onOpenPalette}
             aria-label="Open command menu"
             data-tour="commands"
@@ -290,7 +296,7 @@ export function TopBar({
           </Button>
           <Button
             size="sm"
-            className="mx-1 rounded-full px-4 max-sm:hidden"
+            className={cn("mx-1 rounded-full px-4", HAS_BACKEND ? "max-lg:hidden" : "max-sm:hidden")}
             onClick={() => onOpen("share")}
             disabled={!hasData}
             title="Share (S)"
@@ -299,12 +305,12 @@ export function TopBar({
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="-mr-2 pointer-coarse:size-11" aria-label="More">
+              <Button variant="ghost" size="icon" className={cn("pointer-coarse:size-11", !HAS_BACKEND && "-mr-2")} aria-label="More">
                 <MoreHorizontal />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-52">
-              <DropdownMenuItem className="sm:hidden" disabled={!hasData} onSelect={() => onOpen("share")}>
+              <DropdownMenuItem className={HAS_BACKEND ? "lg:hidden" : "sm:hidden"} disabled={!hasData} onSelect={() => onOpen("share")}>
                 <Share2 className="size-4" /> Share…
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={onOpenPalette}>
@@ -343,6 +349,7 @@ export function TopBar({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          {HAS_BACKEND && <AccountMenu onSignOut={onSignOut} />}
         </div>
       </div>
     </header>

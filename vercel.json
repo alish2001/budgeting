@@ -1,5 +1,5 @@
 {
-  "buildCommand": "bun run build",
+  "buildCommand": "bun scripts/vercel-build.ts",
   "devCommand": "bun run dev",
   "installCommand": "bun install",
   "framework": "nextjs",

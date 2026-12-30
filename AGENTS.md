@@ -18,7 +18,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Debts** (optional): balance, interest and how it’s repaid (monthly, each statement, interest plus extras, all at once) give a payoff date and count against net worth
 - **Transactions** (`?view=transactions&month=YYYY-MM`), optional and off the main tabs: import bank CSVs or type purchases, and compare a month with the plan. Never shared
 - **Explore spending** (`?view=explore`), an experiment opened from the palette: purchases an AI has tagged, at any level of detail, as bubbles, streams or categories
-- **Lunch Money import** (`Cmd/Ctrl+K`): paste an API key to bring in balances as assets and debts, transactions, and a plan with the same categories and typical amounts. The key is never stored
+- **Lunch Money import** (`Cmd/Ctrl+K`): paste an API key to bring in balances as assets and debts, transactions, and a plan with the same categories and typical amounts. With an account, the key can be saved to stay in sync
 - **Assets** (optional): what you own, by type, each growing or losing value at its own rate; with debts they make up net worth
 - **Undo/redo** for every change to the current plan, plus downloadable backups
 - **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server. A Lab simulation can be shared by itself, and opens as a Lab to look around in
@@ -26,7 +26,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Custom categories** with nested subcategories, optional targets, drag and drop, and an Unassigned lane
 - **Saved plans** and a **sample plan** to explore, two design languages (Delight / Cyberpunk) in light and dark
 - **First-visit tour**: tips that point at the real controls, never block the page, and move on as you do each step; Esc skips it, the ⋯ menu brings it back
-- **Local only**: everything lives in localStorage; Vercel Analytics receives URLs with shared plans removed
+- **Local first**: everything lives in localStorage, and in your account too if the site has a database and you sign in; Vercel Analytics receives URLs with shared plans removed
 
 ## 🛠 Tech Stack
 
@@ -109,6 +109,7 @@ oversight/
 │   │   │   ├── transactions-view.tsx, bank-dialog.tsx  # Actual spending and its CSV import
 │   │   │   ├── lens-view.tsx, lens-bubbles.tsx, lens-flow.tsx, lens-categories.tsx  # Explore spending, loaded only when opened
 │   │   │   ├── lunch-money-dialog.tsx  # Key, live progress, then a review before anything changes
+│   │   │   ├── lunch-money-connection.tsx  # A saved key: last sync, “Sync now” and removing it
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
 │   │   │   ├── future-view.tsx, future-field.tsx, net-worth-breakdown.tsx  # The path through the years (canvas), then today’s net worth
 │   │   │   ├── logo-mark.tsx, ring-menu.tsx, ring-canvas.tsx  # The O in the top bar, and the full-screen menu it grows into
@@ -379,7 +380,7 @@ The application uses a dedicated context for UI design language selection:
 - **Imports are decoupled.** A source (`lib/lunch-money.ts`) only produces `ImportedData`; `applyImport` puts that into a plan. A new source or a database slots in there and shouldn’t touch the plan itself.
 - **An import drafts the plan too** (`lib/plan-draft.ts`): the source’s groups become categories and its categories become items, at their average over full months, with every purchase pointed at its own item. It only adds what the plan lacks and never changes an amount already there. Unused starter categories go when the source’s groups are used.
 - **Imported ids are the source’s own**, prefixed (`lunchmoney:123`), so importing again updates and never duplicates. What was corrected here (names, kinds, rates, payments, sorting) wins over the import; balances, amounts and dates follow it.
-- **The Lunch Money key lives in the open dialog only.** Never store, log or put it in a URL. Lunch Money’s API allows calls from the browser (CORS), so it needs no server of ours. Only ever send GET requests.
+- **The Lunch Money key lives in the open dialog**, or encrypted on the server when someone chooses to keep in sync. Never put it in localStorage, a log or a URL. Lunch Money’s API allows calls from the browser (CORS), so it needs no server of ours. Only ever send GET requests.
 - **A debt without a payment** (`isBalanceOnly`) shows among Debts only: not in its category, and not in share links.
 - **One purchase, two sources**: `findTwins` pairs a bank file’s row with an app’s by amount, then shop name and date (up to 3 days apart), whichever came first. Prefixed ids are how it tells an app’s purchases from the rest.
 - Purchases with an imported `category` wait in “To sort” by category instead of by shop.
@@ -465,6 +466,35 @@ The sharing system uses compression and URL-safe encoding:
 - Item add/remove: 0.12s with minimal delay
 - Chart transitions: 0.15s
 - Theme toggle: 0.15s
+
+### Permanent Storage (`src/backend/`, optional)
+
+Off unless the app is built with `NEXT_PUBLIC_BACKEND=on` and runs with `DATABASE_URL`. Plain SQL on Postgres 16+, no ORM.
+
+- **One idea**: you hold *units* of an *asset* in an *account*. Cash is units of CAD, a card is negative units, a condo is one unit. Value is units × price
+- **Three separate parts**: imports (`imports/`) turn a source into one `Batch` and `writeBatch` stores it; storage is `migrations/*.sql`; anything that works out a price or balance (`prices/`) only writes rows to `prices` or `balances`
+- **Recorded beats worked out**: rows with `is_estimate` can be deleted and rebuilt at any time, and never replace a recorded one
+- **Anything that changes over time is dated**: interest (`account_rates`), loan payments (`loan_payments`), the plan (`plan_item_history`, read with `plan_in(day)`), stock splits (`asset_splits`). Add a row, don't overwrite. Units and prices stay as they were on their day; `holding_history` lines them up across splits
+- **Sources**: `source_records` keeps each account and transaction exactly as the source gave it, and which row it became. Several can point at one row. One that points at nothing was removed by the person, so imports skip it
+- **Reading**: `holding_history(since, until, step_days)` answers net worth on any day; the `holdings` and `spending` views cover today
+- **Spaces**: rows belong to a `space_id`, not a person; `members` says who may see one. Everyone starts with their own (`addPerson`). A space's id is never the user's id
+- **Privacy**: every table has row-level security. Go through `Database.asUser`, which sets who is asking for one transaction and hands you the space id. A new table with a `space_id` calls `keep_in_space('its_name')`. `asSystem` skips it: migrations and shared prices only
+- **Same SQL in the browser**: `/rewind` runs it in PGlite in a worker when there is no backend, so migrations must work in both
+- **App sync** (`src/lib/backend-sync.tsx`): the app still works from localStorage. `/api/state` refuses a save made from an old revision (409); the app then puts its own changes on top of what’s stored (`rebase.ts`), and only when both changed the same thing is its copy kept as a saved plan. Saving is silent; a note shows only when it isn’t working (`sync-status.ts`)
+- **Ids**: ids that aren’t UUIDs (`lunchmoney:123`) become one per space, and `app_ids` gives the app its own back. Lunch Money ids map to `source_records` instead (`toRecord`), so importing in the app and on the server is the same row
+- **Lunch Money sync** (`imports/connection.ts`, `imports/sync.ts`): the app asks for one when it opens or comes back to the front and the last is over an hour old, or on “Sync now”. The server reads everything since the chosen start with the saved key, then makes the database match in one transaction, deletions included. It only ever reads from Lunch Money
+- **Who wins in a sync**: the source, except for what a person changed here, which stands until the source itself says something new about that purchase. A `source_records` row pointing at nothing was removed or left out by the person and stays out. Plan amounts never change
+- **Saved keys** (`vault.ts`): sealed with `KEYS_SECRET`, in `connection_keys`, which only `asSystem` can read. The API says whether there is one, never what it is
+- **Imports bump `plans.revision`**: a save sends everything the app knows, so one made before it saw an import would delete it
+- **Login is separate** (`auth.ts`): the site signs in under `/api/auth` and gets a 15-minute token; every other request carries it (`callApi` in `src/lib/api.ts`), and the backend only checks its signature. So the backend can be rewritten in any language against the same `/api` addresses, and login can move, without the site or the tables changing. Neon’s hosted Better Auth is used where `NEON_AUTH_BASE_URL` is set, our own everywhere else (Docker, or after leaving Neon)
+- **Accounts are optional** (`src/lib/account.ts`, `src/components/account/`): signed out, everything works and stays in the browser. `/sign-in` signs in, signs up and resets passwords; `?view=settings` holds the profile, password, Lunch Money key, looks and backups. None of it shows without a backend
+- **Whose data a browser holds** (`src/lib/device.ts`): `oversight-owner` is the person the stored plan belongs to. `callApi` refuses a token for anyone else, so two people on one browser never mix. Signing out saves first (it asks if that fails), then removes every `oversight-*` key except those in `STAYS`: name new personal keys that way and they go too. After `forgetDevice()` the page may neither store nor send anything, and has to load afresh. Other tabs reload when the owner changes
+- **A plan made before signing in** goes into a new account. If the account already has one, the browser’s becomes a saved plan, and its transactions and assets are added
+- **Testing accounts**: `tests/e2e/accounts.spec.ts` is skipped unless `TEST_ACCOUNTS=1`, because it needs a site built with a database
+- **Staying able to leave Neon**: refer to people only by id, with no foreign keys into `neon_auth`, no `auth.uid()`, and none of Neon’s Data API, Functions or Realtime
+- **Previews** (`scripts/vercel-build.ts`): a preview with a database switches storage on, runs the migrations and adds the made-up sample. The live site stays off until `NEXT_PUBLIC_BACKEND=on` is set for Production. Neon’s Vercel integration gives each git branch its own database copy, and has to have `NEON_AUTH_BASE_URL` ticked in its settings. Neon only lets people sign in from addresses on its trusted list: the integration adds each deployment’s own address, but not the `-git-<branch>` one. Previews copy Neon’s default branch, which is also the live database: fine while the only real money in it is Ali’s, to be revisited before anyone else’s goes in. `bun run db sample` adds nothing to a database where anyone but the demo person has accounts
+- **Changing the schema**: add a new numbered migration, never edit one that has run on real data
+- Never put real finances or keys in this public repo. `sample.ts` is invented
 
 ### Data Persistence
 
