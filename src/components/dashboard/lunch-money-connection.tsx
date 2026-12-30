@@ -41,14 +41,38 @@ export function LunchMoneyConnection({ onImport }: { onImport?: () => void }) {
       </div>
     );
   }
-  const isRunning = isSyncing || isWanted;
-  const problem = isUnreachable
-    ? "Couldn’t sync just now. Check your connection, then try again."
-    : connection.problem && SYNC_FAILURES[connection.problem];
   const remove = async () => {
     setRemoval("removing");
     setRemoval((await removeSavedKey()) ? null : "failed");
   };
+  if (connection.isPaused) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="min-w-0 flex-1 basis-56 text-sm text-muted-foreground">
+          Your key is saved, but nothing syncs until you import again.
+        </p>
+        <div className="flex gap-2">
+          <Button
+            variant="ghost"
+            className="text-muted-foreground pointer-coarse:h-11"
+            disabled={removal === "removing"}
+            onClick={() => void remove()}
+          >
+            {removal === "failed" ? "Couldn’t remove it. Try again" : "Remove key"}
+          </Button>
+          {onImport && (
+            <Button className="pointer-coarse:h-11" onClick={onImport}>
+              Import…
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
+  const isRunning = isSyncing || isWanted;
+  const problem = isUnreachable
+    ? "Couldn’t sync just now. Check your connection, then try again."
+    : connection.problem && SYNC_FAILURES[connection.problem];
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
       <div className="flex items-center gap-4 border-y border-border py-4">

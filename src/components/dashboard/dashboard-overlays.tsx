@@ -1,6 +1,7 @@
 "use client";
 
 import { SignOutDialog } from "@/components/account/sign-out-dialog";
+import { StartOverDialog } from "@/components/account/start-over-dialog";
 import { AddDialog } from "@/components/dashboard/add-dialog";
 import { AssetDialog } from "@/components/dashboard/asset-dialog";
 import { BankDialog } from "@/components/dashboard/bank-dialog";
@@ -22,6 +23,7 @@ interface DashboardOverlaysProps {
   /** What the pay, debt or asset dialog is about; null adds something new. */
   detailId: string | null;
   onDialogChange: (dialog: DashboardDialog | null) => void;
+  onDownloadBackup: () => void;
   isTouring: boolean;
   onStartTour: () => void;
   onEndTour: () => void;
@@ -32,6 +34,7 @@ export function DashboardOverlays({
   dialog,
   detailId,
   onDialogChange,
+  onDownloadBackup,
   isTouring,
   onStartTour,
   onEndTour,
@@ -57,6 +60,7 @@ export function DashboardOverlays({
       <TargetsDialog {...dialogProps("targets")} />
       <ShortcutsDialog {...dialogProps("shortcuts")} />
       <SignOutDialog {...dialogProps("sign-out")} />
+      <StartOverDialog {...dialogProps("start-over")} onDownloadBackup={onDownloadBackup} />
       {isTouring && <Tour onClose={onEndTour} />}
     </>
   );

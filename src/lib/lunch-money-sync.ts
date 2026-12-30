@@ -1,11 +1,13 @@
 import { useSyncExternalStore } from "react";
 import { callApi } from "@/lib/api";
-import type { LunchMoneyFailure } from "@/lib/lunch-money";
+import type { ImportedData } from "@/lib/account-import";
+import { LunchMoneyError, type LunchMoneyFailure } from "@/lib/lunch-money";
 import type { LunchMoneyConnection } from "@/lib/lunch-money-connection";
 
 /** A key waiting to be saved, once what was imported with it is. */
 export interface KeyToSave {
-  key: string;
+  /** Null for the one that's saved already. */
+  key: string | null;
   since: string;
   leftOut: string[];
 }
@@ -58,6 +60,17 @@ export async function replaceKey(key: string): Promise<LunchMoneyFailure | null>
   if (!response.ok || !answer) return "failed";
   setLunchMoneySync({ connection: answer });
   return null;
+}
+
+/** What the importer reads, with the saved key, which only the server can use. */
+export async function readWithSavedKey(since: string, signal: AbortSignal): Promise<ImportedData> {
+  const response = await callApi(`/api/lunch-money/import?since=${since}`).catch(() => null);
+  if (signal.aborted) throw signal.reason;
+  if (!response) throw new LunchMoneyError("unreachable");
+  const answer: unknown = await response.json().catch(() => null);
+  if (response.status === 422) throw new LunchMoneyError((answer as LunchMoneyConnection | null)?.problem ?? "failed");
+  if (!response.ok || !answer) throw new LunchMoneyError("failed");
+  return answer as ImportedData;
 }
 
 export async function removeSavedKey(): Promise<boolean> {

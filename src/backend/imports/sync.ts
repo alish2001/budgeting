@@ -21,12 +21,19 @@ const TOO_MANY_TO_LOSE = 20;
  * deleted there. Anything added only here is left alone, and so is what was removed here.
  * All of it happens or none of it does.
  */
-export async function syncLunchMoney(database: Database, userId: string, data: LunchMoneyData, today: string): Promise<ImportCounts> {
+export async function syncLunchMoney(database: Database, userId: string, data: LunchMoneyData, today: string,
+  /** The connection it was read for. Nothing is stored if that has gone or was paused since. */
+  readFor?: string,
+): Promise<ImportCounts> {
   const batch = readLunchMoneyData(data, today);
   const assets = await findBatchAssets(database, batch);
   await saveQuotes(database, assets, batch, today);
 
   return database.asUser(userId, async (db, spaceId) => {
+    if (readFor) {
+      const [still] = await db.query("select 1 from connections where id = $1 and not is_paused for update", [readFor]);
+      if (!still) return { accounts: 0, added: 0, updated: 0, duplicates: 0, removed: 0 };
+    }
     const [connection] = await db.query<{ id: string }>(
       `insert into connections (space_id, source) values ($1, $2)
        on conflict (space_id, source, external_id) do update set source = excluded.source returning id`, [spaceId, LUNCH_MONEY]);

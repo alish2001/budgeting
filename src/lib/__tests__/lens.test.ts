@@ -74,7 +74,7 @@ describe("reading a file", () => {
 
   test("keeps purchases from a shop nobody described", () => {
     const lens = read({ ...FILE, purchases: [{ date: "2026-01-01", amount: 5, merchant: "Mystery" }] });
-    expect(buildLensTree(lens).children[0].label).toBe("Not sorted yet");
+    expect(buildLensTree(lens).children[0].label).toBe("Uncategorized");
   });
 
   test("turns away other files", () => {

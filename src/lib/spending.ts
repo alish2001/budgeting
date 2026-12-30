@@ -414,8 +414,10 @@ export function chooseImportedTarget(
   const usual = category && log.rules[categoryKey(category)];
   if (usual) return usual;
   if (row.kind !== "spending") return row.kind === "excluded" ? TRANSFER : NOT_SPENDING;
-  if (!row.category) return chooseTarget(plan, log, row);
-  return matchCategory(plan, row.category);
+  if (row.category) return matchCategory(plan, row.category);
+  // Uncategorized there is uncategorized here, rather than a guess from the shop's name.
+  if (CARD_PAYMENT.test(row.label)) return TRANSFER;
+  return row.amount < 0 ? NOT_SPENDING : undefined;
 }
 
 /**

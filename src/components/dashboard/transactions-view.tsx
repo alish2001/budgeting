@@ -40,6 +40,7 @@ import {
   summarizeMonth,
   TRANSFER,
   transferWith,
+  type MonthSummary,
   type SpendingGroup,
   type SpendingLine,
   type SortScope,
@@ -64,11 +65,14 @@ function shiftMonth(month: string, by: number): string {
   return localToday(new Date(year, number - 1 + by, 1)).slice(0, 7);
 }
 
+const sumUnsorted = (unsorted: MonthSummary["unsorted"]) => unsorted.reduce((sum, { total }) => sum + total, 0);
+
 /** On the plan, once there's something to say. Until then transactions stay out of the way. */
 export function SpendingSoFar() {
   const { state, spending } = useBudget();
   const month = localToday().slice(0, 7);
-  const { planned, spent } = useMemo(() => summarizeMonth(state, spending, month), [state, spending, month]);
+  const { planned, spent, unsorted } = useMemo(() => summarizeMonth(state, spending, month), [state, spending, month]);
+  const uncategorized = sumUnsorted(unsorted);
   if (!spending.transactions.some(({ date }) => date.startsWith(month))) return null;
 
   return (
@@ -81,6 +85,7 @@ export function SpendingSoFar() {
         Actually spent in {monthName(month)}:{" "}
         <span className="font-medium tabular-nums text-foreground">{formatWholeMoney(spent)}</span> of{" "}
         <span className="tabular-nums">{formatWholeMoney(planned)}</span>
+        {uncategorized >= 1 && <span className="tabular-nums">, {formatWholeMoney(uncategorized)} uncategorized</span>}
       </span>
       <ArrowRight
         aria-hidden="true"
@@ -202,7 +207,7 @@ export function TransactionsView() {
       <AnimatePresence initial={false}>
         {unsorted.length > 0 && (
           <Reveal key="unsorted">
-            <section aria-label="To sort" className="pt-10">
+            <section id="to-sort" aria-label="To sort" className="scroll-mt-20 pt-10">
               <h2 className="text-base font-semibold">
                 To sort{" "}
                 <span className="font-normal tabular-nums text-muted-foreground">{unsorted.length}</span>
@@ -244,13 +249,28 @@ export function TransactionsView() {
         )}
       </AnimatePresence>
 
-      {inMonth.length > 0 && groups.length > 0 && (
+      {inMonth.length > 0 && (groups.length > 0 || unsorted.length > 0) && (
         <section aria-label="Planned and actual" className="mt-10">
           <h2 className="text-base font-semibold">Against your plan</h2>
           <ul className="mt-3 divide-y divide-border border-y border-border">
             {groups.map((group) => (
               <GroupRow key={group.id} group={group} color={colorOf(group)} onSort={sort} />
             ))}
+            {unsorted.length > 0 && (
+              <li>
+                <button
+                  type="button"
+                  onClick={() => document.getElementById("to-sort")?.scrollIntoView({ behavior: "smooth" })}
+                  className="flex min-h-14 w-full items-center justify-between gap-4 rounded-md py-2.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span>
+                    <span className="block font-medium">Uncategorized</span>
+                    <span className="block text-xs text-muted-foreground">Not in your plan. Sort them above</span>
+                  </span>
+                  <span className="font-medium tabular-nums">{formatWholeMoney(sumUnsorted(unsorted))}</span>
+                </button>
+              </li>
+            )}
           </ul>
         </section>
       )}

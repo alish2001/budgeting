@@ -501,14 +501,16 @@ async function saveSpending(db: Db, spaceId: string, ids: Ids, log: SpendingLog,
 
 export interface StoredState extends AppState {
   revision: number;
+  /** Anything a device saw before this revision was wiped since. */
+  freshFrom: number | null;
 }
 
 /** Null when nothing has been stored yet. */
 export async function loadState(db: Db, spaceId: string): Promise<StoredState | null> {
   const [row] = await db.query<{
-    id: string; name: string | null; revision: number; updated_at: string | Date;
+    id: string; name: string | null; revision: number; fresh_from: number | null; updated_at: string | Date;
     settings: BudgetPlan["settings"] & { planId?: string; planCreatedAt?: string; seenAccounts?: Record<string, number> };
-  }>("select id, name, revision, settings, updated_at from plans where is_current");
+  }>("select id, name, revision, fresh_from, settings, updated_at from plans where is_current");
   if (!row) return null;
 
   const categories = await db.query<{
@@ -586,6 +588,7 @@ export async function loadState(db: Db, spaceId: string): Promise<StoredState | 
   const ids = await readIds(db, spaceId);
   return {
     revision: row.revision,
+    freshFrom: row.fresh_from,
     currentPlan: ids.toApp(currentPlan),
     savedBudgets: saved.map(({ id, name, document, created_at, modified_at }) => ({
       id: ids.toApp(id), name, ...document, createdAt: new Date(created_at).toISOString(), lastModifiedAt: new Date(modified_at).toISOString(),
