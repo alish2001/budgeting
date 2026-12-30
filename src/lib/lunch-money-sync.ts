@@ -6,6 +6,7 @@ import type { LunchMoneyConnection } from "@/lib/lunch-money-connection";
 
 /** A key waiting to be saved, once what was imported with it is. */
 export interface KeyToSave {
+  once?: boolean;
   /** Null for the one that's saved already. */
   key: string | null;
   since: string;

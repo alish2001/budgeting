@@ -155,9 +155,12 @@ export async function storeBatch(db: Db, spaceId: string, assets: Map<string, st
 /** What the source had between two days and doesn't any more. Another source may still have it. */
 async function removeMissing(db: Db, connectionId: string, present: string[], { since, until }: { since: string; until: string }): Promise<number> {
   const missing = await db.query<{ external_id: string; transaction_id: string }>(
-    `select r.external_id, r.transaction_id from source_records r join transactions t on t.id = r.transaction_id
-     where r.connection_id = $1 and r.kind = 'transaction' and t.on_date between $2 and $3
-       and not exists (select 1 from jsonb_array_elements_text($4::jsonb) as p(id) where p.id = r.external_id)`,
+    // Both sets contain only non-null identifiers. Avoid a nested join on
+    // newly inserted rows before Postgres has statistics for the new space.
+    `select external_id, transaction_id from source_records
+     where connection_id = $1 and kind = 'transaction' and transaction_id is not null
+       and external_id not in (select jsonb_array_elements_text($4::jsonb))
+       and transaction_id not in (select id from transactions where on_date not between $2 and $3)`,
     [connectionId, since, until, JSON.stringify(present)]);
   if (missing.length === 0) return 0;
   // The record goes too: one that points at nothing would mean the person removed it.

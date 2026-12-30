@@ -1,3 +1,5 @@
+import { reviewSummary } from "@/backend/imports/preview";
+import { importOnce } from "@/backend/imports/connection";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import type { Database } from "@/backend/db";
@@ -505,4 +507,19 @@ test("manual sync reads old corrections, keeps absent history until full reconci
   expect(find(await read(me), 360)).toBeDefined();
   expect(await sync(database, me, vault, TODAY, [], true)).toMatchObject({ counts: { removed: 1 } });
   expect(find(await read(me), 360)).toBeUndefined();
+});
+
+test("review summary preserves drafts without payees, one-time import needs no saved key", async () => {
+  const me = await person();
+  const currentPlan = createDefaultPlan();
+  await save(me, { currentPlan, spending: EMPTY_SPENDING }, 0);
+  const data = await readLunchMoney({ key: FAKE_KEY, since: SINCE, until: TODAY, signal: AbortSignal.timeout(5000),
+    onProgress: () => {}, api: process.env.LUNCH_MONEY_API });
+  const preview = reviewSummary(data);
+  expect(preview.preview?.count).toBe(360);
+  expect(JSON.stringify(preview)).not.toContain("Noodle House");
+  for (const months of [3, 6, 12, 24]) expect(draftPlan(currentPlan, preview, months)).toEqual(draftPlan(currentPlan, data, months));
+  expect(await importOnce(database, me, FAKE_KEY, SINCE, TODAY)).toMatchObject({ changed: 360 });
+  expect((await read(me)).spending.transactions).toHaveLength(360);
+  expect((await getConnection(database, me, vault)).isSaved).toBe(false);
 });

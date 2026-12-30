@@ -196,7 +196,7 @@ async function followCategoryChanges(db: Db, spaceId: string, connectionId: stri
 /** A purchase that was typed in or came from a bank file is the same one, not a second. */
 async function linkTwins(db: Db, spaceId: string, connectionId: string, transactions: ImportBatch["transactions"]) {
   const known = new Set((await db.query<{ external_id: string }>(
-    "select external_id from source_records where connection_id = $1 and kind = 'transaction'", [connectionId])).map(({ external_id }) => external_id));
+    "select external_id from source_records where connection_id = $1 and kind = 'transaction' and external_id = any($2::text[])", [connectionId, transactions.map(row => row.id)])).map(({ external_id }) => external_id));
   const fresh = transactions.filter(({ id }) => !known.has(id));
   if (fresh.length === 0) return;
   const others = await db.query<{ id: string; date: string; label: string; amount: number }>(
@@ -239,10 +239,10 @@ async function emptyOtherHoldings(db: Db, spaceId: string, connectionId: string,
 /** Puts new purchases where the app would have: by shop, then by their category. */
 async function sortIntoPlan(db: Db, spaceId: string, batch: ImportBatch, { connectionId, unsorted }: Stored) {
   if (unsorted.length === 0) return;
-  const state = await loadState(db, spaceId);
+  const state = await loadState(db, spaceId, false);
   if (!state) return;
   const { currentPlan: plan, spending: log } = state;
-  const ids = await readIds(db, spaceId);
+  const ids = await readIds(db, spaceId, false);
   const links = await db.query<{ external_id: string; transaction_id: string }>(
     "select external_id, transaction_id from source_records where connection_id = $1 and kind = 'transaction' and transaction_id = any($2::uuid[])",
     [connectionId, unsorted]);
@@ -280,6 +280,8 @@ async function sortIntoPlan(db: Db, spaceId: string, batch: ImportBatch, { conne
 
 /** Makes both sides of a move one event, for whatever hasn't been looked at yet. */
 async function linkSides(db: Db) {
+  const [fresh] = await db.query("select 1 from transactions where not is_paired limit 1");
+  if (!fresh) return;
   const sides = await db.query<Side>(
     `select t.id, t.on_date as date, t.label, -coalesce(t.base_units, t.units)::float8 as amount,
             case when ac.kind <> 'untracked' then t.account_id end as account, t.kind = 'transfer' as "isTransfer",
@@ -287,6 +289,7 @@ async function linkSides(db: Db) {
             not t.is_paired as "isNew"
      from transactions t join assets a on a.id = t.asset_id join accounts ac on ac.id = t.account_id
      where a.kind = 'currency' and t.event_id is null and t.kind in ('spending', 'transfer', 'other')
+       and ac.kind <> 'untracked' and (t.kind = 'transfer' or (t.source_category is null and t.plan_item_id is null and t.category_id is null))
      order by t.on_date, t.id`);
   const pairs = pairTransfers(sides).map(([out, into]) => ({ one: out.id, two: into.id }));
   await db.query(

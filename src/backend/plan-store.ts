@@ -47,13 +47,13 @@ interface Ids {
   toApp<T>(value: T): T;
 }
 
-export async function readIds(db: Db, spaceId: string): Promise<Ids> {
+export async function readIds(db: Db, spaceId: string, includePurchases = true): Promise<Ids> {
   const rows = await db.query<{ id: string; app_id: string | null; source: string; kind: RecordName["kind"]; external_id: string }>(`
     select id, app_id, null as source, null as kind, null as external_id from app_ids
     union all
     select coalesce(r.transaction_id, r.account_id), null, c.source, r.kind, r.external_id
     from source_records r join connections c on c.id = r.connection_id
-    where coalesce(r.transaction_id, r.account_id) is not null and r.kind in ('account', 'transaction')`);
+    where coalesce(r.transaction_id, r.account_id) is not null and (r.kind = 'account' or ($1 and r.kind = 'transaction'))`, [includePurchases]);
   const toUuids = new Map<string, string>();
   const toAppIds = new Map<string, string>();
   for (const { id, app_id, source, kind, external_id } of rows) {
@@ -512,7 +512,7 @@ export interface StoredState extends AppState {
 }
 
 /** Null when nothing has been stored yet. */
-export async function loadState(db: Db, spaceId: string): Promise<StoredState | null> {
+export async function loadState(db: Db, spaceId: string, includePurchases = true): Promise<StoredState | null> {
   const [row] = await db.query<{
     id: string; name: string | null; revision: number; fresh_from: number | null; updated_at: string | Date;
     settings: BudgetPlan["settings"] & { planId?: string; planCreatedAt?: string; seenAccounts?: Record<string, number> };
@@ -591,7 +591,7 @@ export async function loadState(db: Db, spaceId: string): Promise<StoredState | 
     id: string; name: string; document: Pick<SavedBudget, "data" | "scenarios">; created_at: string; modified_at: string;
   }>("select id, name, document, created_at, modified_at from saved_plans order by created_at, id");
 
-  const ids = await readIds(db, spaceId);
+  const ids = await readIds(db, spaceId, includePurchases);
   return {
     revision: row.revision,
     freshFrom: row.fresh_from,
@@ -599,7 +599,7 @@ export async function loadState(db: Db, spaceId: string): Promise<StoredState | 
     savedBudgets: saved.map(({ id, name, document, created_at, modified_at }) => ({
       id: ids.toApp(id), name, ...document, createdAt: new Date(created_at).toISOString(), lastModifiedAt: new Date(modified_at).toISOString(),
     })),
-    spending: ids.toApp(await loadSpending(db, ids, categories, items)),
+    spending: ids.toApp(await loadSpending(db, ids, categories, items, includePurchases)),
   };
 }
 
@@ -608,8 +608,9 @@ async function loadSpending(
   ids: Ids,
   categories: { id: string; name: string; parent_id: string | null }[],
   items: { id: string; label: string; category_id: string | null }[],
+  includePurchases: boolean,
 ): Promise<SpendingLog> {
-  const transactions = await db.query<{ id: string; date: string; label: string; amount: number; kind: string; target: string | null; category: string | null; note: string | null; account: string | null; link: string | null; other: string | null }>(`
+  const transactions = !includePurchases ? [] : await db.query<{ id: string; date: string; label: string; amount: number; kind: string; target: string | null; category: string | null; note: string | null; account: string | null; link: string | null; other: string | null }>(`
     select t.id, t.on_date as date, t.label, -coalesce(t.base_units, t.units)::float8 as amount, t.kind, t.source_category as category, t.note, coalesce(t.plan_item_id, t.category_id) as target,
            case when ac.kind <> 'untracked' then t.account_id end as account, t.event_id as link, t.other_account_id as other
     from transactions t join assets a on a.id = t.asset_id join accounts ac on ac.id = t.account_id
@@ -626,7 +627,7 @@ async function loadSpending(
   };
   const itemsById = new Map(items.map((item) => [item.id, item]));
   const names: SpendingLog["names"] = {};
-  const tags = await loadTags(db);
+  const tags = includePurchases ? await loadTags(db) : undefined;
   for (const target of new Set([...transactions, ...rules].map((row) => row.target))) {
     if (!target) continue;
     const item = itemsById.get(target);

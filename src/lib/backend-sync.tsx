@@ -288,6 +288,14 @@ export function BackendSync() {
     const { keyToSave, full } = getLunchMoneySync();
     setLunchMoneySync({ isSyncing: true, isWanted: false, isUnreachable: false });
     try {
+      if (keyToSave?.once) {
+        const response = await callApi("/api/lunch-money/import", {
+          method: "POST", body: { key: keyToSave.key, since: keyToSave.since },
+        });
+        if (!response.ok) throw new Error(`Import: ${response.status}`);
+        await catchUp();
+        return;
+      }
       if (keyToSave) {
         const response = await callApi("/api/lunch-money", { method: "PUT", body: keyToSave });
         const answer = (await response.json()) as LunchMoneyConnection;
@@ -306,7 +314,7 @@ export function BackendSync() {
     } catch {
       setLunchMoneySync({ isUnreachable: true });
     } finally {
-      setLunchMoneySync({ isSyncing: false });
+      setLunchMoneySync({ isSyncing: false, ...(keyToSave?.once && { keyToSave: null }) });
     }
   }, [catchUp]);
 

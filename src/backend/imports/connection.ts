@@ -1,3 +1,6 @@
+import { loadState, saveState } from "@/backend/plan-store";
+import { syncTransactions } from "@/lib/spending";
+import { transactionDelta } from "@/lib/spending-patch";
 import type { Database } from "@/backend/db";
 import { askWhoseKey, fetchLunchMoney, LUNCH_MONEY, toRecord } from "@/backend/imports/lunch-money";
 import { syncLunchMoney } from "@/backend/imports/sync";
@@ -149,4 +152,21 @@ function open(vault: Vault, sealed: string, owner: string): string {
     // Sealed with another server's secret, such as in a preview's copy of the database.
     throw new LunchMoneyError("key");
   }
+}
+
+/** One-time imports use the signed-in person's saved plan and never retain the key. */
+export async function importOnce(database: Database, userId: string, key: string, since: string, today: string) {
+  const data = await readLunchMoney({
+    key, since, until: today, signal: AbortSignal.timeout(TIME_LIMIT_MS), onProgress: () => {}, wait, api: process.env.LUNCH_MONEY_API,
+  });
+  return database.asUser(userId, async (db, space) => {
+    const state = await loadState(db, space);
+    if (!state) throw new Error("Save the plan before importing");
+    const spending = syncTransactions(state.spending, state.currentPlan, data);
+    const delta = transactionDelta(state.spending.transactions, spending.transactions);
+    await saveState(db, space, {
+      spending: { ...spending, transactions: delta.upserts }, deletedIds: delta.deletes, keepRules: true,
+    }, { revision: state.revision, today });
+    return { changed: delta.upserts.length, removed: delta.deletes.length };
+  });
 }
