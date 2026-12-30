@@ -15,7 +15,7 @@ import { useElementWidth } from "@/lib/use-element-width";
 import { useTweened } from "@/lib/use-tweened";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { getGradientEnd, getUnassignedColor, resolveCategoryColor } from "@/lib/design-language";
-import { formatPercent, formatWholeMoney } from "@/lib/utils";
+import { formatMoney, formatPercent } from "@/lib/utils";
 
 const NODE = 8;
 // Bars end round, however short they are.
@@ -98,8 +98,8 @@ export function FlowDiagram({ plan, multiplier = 1 }: FlowDiagramProps) {
           aria-label={`Money flow. ${layout.groups
             .map(
               (group) =>
-                `${group.label} ${formatWholeMoney(group.value * multiplier)}: ${group.leaves
-                  .map((leaf) => `${leaf.label} ${formatWholeMoney(leaf.value * multiplier)}`)
+                `${group.label} ${formatMoney(group.value * multiplier)}: ${group.leaves
+                  .map((leaf) => `${leaf.label} ${formatMoney(leaf.value * multiplier)}`)
                   .join(", ")}`,
             )
             .join(". ")}`}
@@ -129,7 +129,7 @@ export function FlowDiagram({ plan, multiplier = 1 }: FlowDiagramProps) {
                       {source.label.length > 14 ? `${source.label.slice(0, 13)}…` : source.label}
                     </tspan>
                     <tspan x={x0 - 12} dy={17} fill="var(--muted-foreground)" className="tabular-nums">
-                      {formatWholeMoney(source.value * multiplier)}
+                      {formatMoney(source.value * multiplier)}
                     </tspan>
                   </text>
                 )}
@@ -205,7 +205,7 @@ export function FlowDiagram({ plan, multiplier = 1 }: FlowDiagramProps) {
                       <text x={x2 + NODE + 10} y={labelY} dominantBaseline="central" fontSize={isCompact ? 12 : 13} fill="var(--foreground)">
                         {(() => {
                           // Whatever the amount leaves free, at roughly 7px a character.
-                          const amountLength = formatWholeMoney(leaf.value * multiplier).length;
+                          const amountLength = formatMoney(leaf.value * multiplier).length;
                           const limit = Math.floor((labelColumn - NODE - 22) / 7) - amountLength;
                           return leaf.label.length > limit
                             ? `${leaf.label.slice(0, Math.max(2, limit - 1)).trimEnd()}…`
@@ -224,7 +224,7 @@ export function FlowDiagram({ plan, multiplier = 1 }: FlowDiagramProps) {
                         {activeId === leaf.id && !isCompact
                           ? `${shareOf(leaf.value)} · `
                           : ""}
-                        {formatWholeMoney(leaf.value * multiplier)}
+                        {formatMoney(leaf.value * multiplier)}
                       </text>
                     </g>
                   );
@@ -239,12 +239,6 @@ export function FlowDiagram({ plan, multiplier = 1 }: FlowDiagramProps) {
                     fontSize={isCompact ? 12 : 13}
                     fontWeight={600}
                     fill="var(--foreground)"
-                    // An outline in the page's colour, for names longer than their band is wide
-                    stroke="var(--background)"
-                    strokeOpacity={0.55}
-                    strokeWidth={4}
-                    strokeLinejoin="round"
-                    paintOrder="stroke"
                     pointerEvents="none"
                   >
                     {group.label.length > 16 ? `${group.label.slice(0, 15)}…` : group.label}
