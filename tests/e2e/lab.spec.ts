@@ -316,6 +316,54 @@ test("a raise goes through tax, and can be edited, switched off, removed and und
   await expect(headline(page)).toHaveText("$2,000");
 });
 
+test("a refresher on top of the stock a salary comes with", async ({ page }) => {
+  await page.getByRole("button", { name: "Add a salary before tax" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Salary before tax").fill("120k");
+  await dialog.getByLabel("Province or territory").selectOption("ON");
+  await dialog.getByRole("button", { name: /^Company stock/ }).click();
+  await dialog.getByRole("button", { name: "Add a grant" }).click();
+  await dialog.getByLabel("Company or ticker").fill("SHOP");
+  // Started, so it has to say how many before it can be saved
+  await expect(dialog.getByRole("button", { name: "Add to plan" })).toBeDisabled();
+  await dialog.getByLabel("Shares in all").fill("1600");
+  await dialog.getByLabel("Share price today").fill("100");
+  await expect(dialog).toContainText(/Next: 400 shares in \w+ \d{4}, about \$[\d,]+ after tax/);
+  await expect(dialog.getByLabel("Your pay")).toContainText("Stock, after tax");
+  await dialog.getByRole("button", { name: "Add to plan" }).click();
+  await expect(page.getByLabel("Income", { exact: true })).toContainText("$120,000 a year, plus stock");
+
+  // It's still there after a reload
+  await page.waitForTimeout(400);
+  await page.reload();
+  await page.getByRole("button", { name: /^Edit Salary: / }).click();
+  await dialog.getByRole("button", { name: /^SHOP, 1,600 shares/ }).click();
+  await expect(dialog.getByLabel("Vests over")).toHaveValue("48");
+  await dialog.getByRole("button", { name: "Save" }).click();
+
+  await expect(dialog).toHaveCount(0);
+
+  // Lab knows the company, the price and the schedule, so it only asks how many
+  await openLab(page);
+  await add(page, /more stock that vests/i);
+  await expect(flow(page).getByRole("heading", { name: "How many shares would you get?" })).toBeVisible();
+  await flow(page).getByRole("radio", { name: "What it’s worth" }).click();
+  await flow(page).getByLabel("Worth").fill("40000");
+  await expect(flow(page)).toContainText("About 400 shares at $100 each");
+  await flow(page).getByRole("button", { name: "Next", exact: true }).click();
+  await expect(flow(page).getByRole("heading", { name: "How would they vest?" })).toBeVisible();
+  await flow(page).getByRole("button", { name: "No cliff" }).click();
+  await flow(page).getByRole("button", { name: "Next", exact: true }).click();
+  await flow(page).getByRole("button", { name: "See what happens" }).click();
+  await expect(flow(page)).toContainText("$40,000 before it, vesting until");
+  await flow(page).getByRole("button", { name: "Save to Lab" }).click();
+  await expect(flow(page)).toHaveCount(0);
+
+  await expect(page.getByRole("button", { name: /^Edit SHOP refresher: 400 shares over 4 years/ })).toBeVisible();
+  await page.getByText("SHOP refresher: what tax leaves").click();
+  await expect(page.getByText(/Taxed as pay in the year each part vests, after the stock you already get/)).toBeVisible();
+});
+
 test("company stock that reaches a price, sold after tax", async ({ page }) => {
   await openLab(page);
   await add(page, /company stock/i);
@@ -525,6 +573,23 @@ for (const [name, width, height] of [
       await add(page, /change in pay/i);
       await page.keyboard.type("150000");
       await expectToFit("amount");
+      await next();
+      await next("See what happens");
+      await expectToFit("result");
+      await next("Save to Lab");
+      await expect(flow(page)).toHaveCount(0);
+
+      await add(page, /more stock that vests/i);
+      await page.keyboard.type("Acme");
+      await next();
+      await page.keyboard.type("1600");
+      await expectToFit("count");
+      await next();
+      await flow(page).getByRole("radio", { name: "US dollars" }).tap();
+      await flow(page).getByLabel("Amount").fill("120.5");
+      await expectToFit("amount");
+      await next();
+      await expectToFit("vesting");
       await next();
       await next("See what happens");
       await expectToFit("result");

@@ -10,10 +10,10 @@ export const USUAL_USD_RATE = 1.43;
 export const USUAL_VESTING: Pick<Vesting, "months" | "every" | "cliff"> = { months: 48, every: 3, cliff: 12 };
 
 export const VEST_EVERY = [
-  { value: 1, label: "Every month" },
-  { value: 3, label: "Every 3 months" },
-  { value: 6, label: "Every 6 months" },
-  { value: 12, label: "Every year" },
+  { value: 1, label: "Monthly" },
+  { value: 3, label: "Quarterly" },
+  { value: 6, label: "Twice a year" },
+  { value: 12, label: "Yearly" },
 ];
 
 export interface Vest {
@@ -114,7 +114,7 @@ export function describeMonths(months: number): string {
   return `${months / 12} ${months === 12 ? "year" : "years"}`;
 }
 
-/** "Every 3 months over 4 years, after a 1 year cliff". */
+/** "Quarterly over 4 years, after a 1 year cliff". */
 export function describeVesting({ months, every, cliff }: Pick<Vesting, "months" | "every" | "cliff">): string {
   const often = VEST_EVERY.find(({ value }) => value === every)?.label ?? `Every ${describeMonths(every)}`;
   const wait = cliff >= months ? null : cliff > 0 ? `, after a ${describeMonths(cliff).replace(/s$/, "")} cliff` : "";
@@ -145,4 +145,37 @@ export function describeNext(pay: PayDetails, grant: StockGrant, thisMonth: stri
 export function getStockThisYear(pay: PayDetails, thisMonth: string): number {
   const until = addMonths(thisMonth, 12);
   return getPayouts(pay, thisMonth).reduce((sum, { month, after }) => (month <= until ? sum + after : sum), 0);
+}
+
+/** A grant in the words of whoever asks for it, such as the assistant. */
+export interface StockAsk {
+  shares?: number;
+  price?: number;
+  usd?: boolean;
+  /** Months until the last ones vest. */
+  over?: number;
+  every?: number;
+  cliff?: number;
+}
+
+/** Fills in what wasn't said from an earlier grant, or from the most common schedule. */
+export function toVesting({ shares, price, usd, over, every, cliff }: StockAsk, usual?: Vesting): Vesting {
+  const currency = usd === undefined ? (usual?.currency ?? "CAD") : usd ? "USD" : "CAD";
+  const months = over ?? usual?.months ?? USUAL_VESTING.months;
+  return {
+    shares: shares ?? usual?.shares ?? 0,
+    price: price ?? usual?.price ?? 0,
+    currency,
+    ...(currency === "USD" && { rate: usual?.rate ?? USUAL_USD_RATE }),
+    months,
+    every: Math.min(months, every ?? usual?.every ?? USUAL_VESTING.every),
+    // A schedule that was spelled out without a cliff has none
+    cliff: Math.min(months, cliff ?? (every === undefined && over === undefined ? (usual?.cliff ?? USUAL_VESTING.cliff) : 0)),
+  };
+}
+
+/** "1,600 shares at US$120, quarterly over 4 years, after a 1 year cliff". */
+export function describeGrant(vesting: Vesting): string {
+  const price = vesting.price > 0 ? ` at ${formatSharePrice(vesting)}` : "";
+  return `${countShares(vesting.shares)}${price}, ${describeVesting(vesting).replace(/^./, (first) => first.toLowerCase())}`;
 }

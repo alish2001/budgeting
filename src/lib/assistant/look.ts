@@ -15,6 +15,7 @@ import {
 } from "@/lib/budget-plan";
 import { getDebts } from "@/lib/debt";
 import { CATEGORY_SEPARATOR, createResolver, merchantKey, NOT_SPENDING, type Place, type SpendingLog, type Transaction } from "@/lib/spending";
+import { describeGrant } from "@/lib/stock";
 import { findUntidyMoves } from "@/lib/assistant/moves";
 import { getDebtPayments, getOwnAccounts } from "@/lib/transfers";
 import type { ToolInput } from "@/lib/assistant/tools";
@@ -22,8 +23,8 @@ import { getUsualMonth, type UsualMonth } from "@/lib/usual-month";
 
 /** What the assistant gets to read, always as short text or plain rows. */
 
-/** Income, plan item, category, asset, scenario, purchase and shop. */
-export type RefKind = "n" | "i" | "c" | "a" | "s" | "t" | "h";
+/** Income, stock grant, plan item, category, asset, scenario, purchase and shop. */
+export type RefKind = "n" | "g" | "i" | "c" | "a" | "s" | "t" | "h";
 
 /** Short names for long ids, the same all through a conversation. */
 export class Refs {
@@ -64,6 +65,9 @@ export function describeScreen(plan: BudgetPlan, log: SpendingLog, refs: Refs, p
   const income = getSortedIncomeItems(plan);
   for (const item of income) {
     lines.push(`  ${refs.of("n", item.id)} ${quote(item.label)} ${round(item.amount)}${item.pay ? " (worked out from a salary)" : ""}`);
+    for (const grant of item.pay?.grants ?? []) {
+      lines.push(`    ${refs.of("g", grant.id)} ${quote(grant.name)} stock that vests, not in the amount: ${describeGrant(grant)}, began ${grant.start}${grant.isPrivate ? ", private company" : ""}`);
+    }
   }
   if (income.length === 0) lines.push("  none yet");
 

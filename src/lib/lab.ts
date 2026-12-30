@@ -788,7 +788,7 @@ export function createScenario(
         ...base,
         kind: "grant",
         // Theirs already, so it isn't a suggestion
-        label: name ? `${name} refresher` : "",
+        label: name ? `${name.replace(/ refresher$/i, "")} refresher` : "",
         vesting: { shares, price, currency, ...(rate !== undefined && { rate }), months, every, cliff },
         ...tied,
       };

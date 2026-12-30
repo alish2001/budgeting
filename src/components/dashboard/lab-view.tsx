@@ -90,7 +90,7 @@ export function LabView({
     const { innerWidth, innerHeight } = window;
     const middle = { top: innerHeight * 0.45, bottom: innerHeight * 0.55, left: innerWidth * 0.4, right: innerWidth * 0.6 };
     const { id, startMonth, tint } = scenario;
-    const blank = createBlankScenario(template, { id, startMonth, income: getTotalIncome(state), rent: 0, salary: getMainSalary(own) });
+    const blank = createBlankScenario(template, { id, startMonth, income: getTotalIncome(state), rent: 0, salary: getMainSalary(own, template) });
     setFlow({
       template,
       origin: middle,
@@ -131,7 +131,7 @@ export function LabView({
       startMonth: addMonths(thisMonth, 1),
       income,
       rent,
-      salary: getMainSalary(own),
+      salary: getMainSalary(own, template),
     });
     const initial = { ...scenario, tint: avoidTints(tint, takenTints) };
     // Now, while the tap still counts: a phone only opens its keyboard then

@@ -41,10 +41,22 @@ const loan = z.object({
   months: z.number().int().min(1).max(480),
 });
 
+/** RSUs and the like. */
+const stock = z.object({
+  shares: z.number().positive().max(1e9).optional().describe("In all, over the whole grant"),
+  price: money.optional().describe("What one share is worth today. Leave out for a ticker, to have it looked up"),
+  usd: z.boolean().optional().describe("The price is in US dollars"),
+  start: month.optional().describe("When vesting began or begins. Leave out for this month"),
+  over: z.number().int().min(1).max(240).optional().describe("Months until the last shares vest: 48 for four years"),
+  every: z.number().int().min(1).max(60).optional().describe("Months between vests: 3 for quarterly"),
+  cliff: z.number().int().min(0).max(240).optional().describe("Months before the first vest: 12 for a one-year cliff. 0 for none"),
+  private: z.boolean().optional().describe("A private company, so there is nothing to sell yet"),
+});
+
 /** One line of a change. Flat on purpose: every provider reads it, and small models get it right. */
 const planChange = z.object({
   do: z.enum(["add", "change", "remove"]),
-  what: z.enum(["income", "spending", "category", "asset", "debt"]).optional().describe("For add"),
+  what: z.enum(["income", "spending", "category", "asset", "debt", "stock"]).optional().describe("For add"),
   ref: ref.optional().describe("For change and remove"),
   name: name.optional(),
   amount: money.optional().describe("Income or spending: how much each time. Asset: what it's worth today. Debt: what is still owed"),
@@ -56,6 +68,7 @@ const planChange = z.object({
   payment: money.optional().describe("Debt, paid each month. 0 when not known"),
   saving: z.boolean().optional().describe("Category whose money is kept rather than spent"),
   target: rate.optional().describe("Category, percent of income"),
+  stock: stock.optional().describe("With what: stock, for shares that vest on top of a salary, such as RSUs. name is the company or ticker, in is the salary when there are several"),
 });
 
 export const assistantTools = {
@@ -133,12 +146,12 @@ export const assistantTools = {
 
   try_in_lab: tool({
     description:
-      'Play a decision through in Lab, in front of the person: "Can I buy this?", "What if I got…", a home, a car, a raise, a new monthly cost, company stock reaching a price or listing. Works out Canadian tax on a raise and on stock. Returns what it does to their money. Use the usual price of a well-known product and say that you assumed it; ask only when you have no idea of the price.',
+      'Play a decision through in Lab, in front of the person: "Can I buy this?", "What if I got…", a home, a car, a raise, a new monthly cost, company stock reaching a price or listing, more stock that vests (a refresher). Works out Canadian tax on a raise and on stock. Returns what it does to their money. Use the usual price of a well-known product and say that you assumed it; ask only when you have no idea of the price.',
     inputSchema: z.object({
       name,
       kind: z.enum(LAB_REQUEST_KINDS),
       amount: z.number().finite().min(-1e9).max(1e9)
-        .describe("Price of a purchase, car or home. For a monthly change or a one-off: positive when money comes in, negative when it goes out. Raise: percent, negative for a pay cut. New salary: a year, before tax. Company stock: the price each share reaches"),
+        .describe("Price of a purchase, car or home. For a monthly change or a one-off: positive when money comes in, negative when it goes out. Raise: percent, negative for a pay cut. New salary: a year, before tax. Company stock: the price each share reaches. Stock grant: what a share is worth today"),
       month: month.optional().describe("When. Leave out for next month"),
       loan: loan.optional().describe("Leave out when paid in full. A home always has one"),
       monthlyCosts: money.optional().describe("Insurance, upkeep, tax, a subscription it needs"),
@@ -148,6 +161,7 @@ export const assistantTools = {
         cost: money.optional().describe("What each cost, or an option's exercise price. 0 when they came for nothing"),
         holds: z.enum(["shares", "options", "units"]).optional().describe("units: RSUs that have yet to vest"),
       }).optional().describe("For company stock; ask when the person hasn't said how many"),
+      stock: stock.omit({ price: true, start: true, private: true }).optional().describe("For a stock grant. Leave out what wasn't said: it follows the grant they already have"),
       keep: z.boolean().optional().describe("Save it in Lab. Otherwise the person decides"),
     }),
   }),

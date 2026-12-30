@@ -50,7 +50,7 @@ export function StockPay({
     setOpenId(grant.id);
   };
   return (
-    <div className="space-y-2">
+    <div className="-mt-1 space-y-1">
       {grants.map((grant) => (
         <GrantRow
           key={grant.id}
@@ -92,12 +92,13 @@ function GrantRow({
   const name = grant.name.trim() || "New grant";
   const set = (patch: Partial<StockGrant>) => onChange((now) => withSchedule(now, patch));
   return (
-    <div className="rounded-lg bg-muted/60 px-3">
+    // No box of its own: on a phone the fields need the width
+    <div className="border-b border-border">
       <button
         type="button"
         aria-expanded={isOpen}
         onClick={onToggle}
-        className="-mx-2 flex min-h-12 w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="-mx-1 flex min-h-12 w-[calc(100%+0.5rem)] items-center gap-3 rounded-lg px-1 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium">

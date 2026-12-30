@@ -1,5 +1,6 @@
 import type { BudgetPlan, CountedAsset, GrantScenario, PayScenario, Scenario, SharesScenario } from "@/types/budget";
 import { getAssets, toHolding } from "@/lib/assets";
+import { getLatestGrant, type ScenarioTemplate } from "@/lib/lab";
 import { guessRegion, toSalary, type Salary } from "@/lib/pay";
 
 /** What a what-if about pay or stock can be tied to in the plan. */
@@ -30,8 +31,10 @@ export function getLabOwn(plan: BudgetPlan): LabOwn {
 }
 
 /** The salary to start from. Without any income, tax starts from nothing. */
-export function getMainSalary({ salaries }: LabOwn): Salary {
+export function getMainSalary({ salaries }: LabOwn, template?: ScenarioTemplate): Salary {
   return (
+    // More stock comes from wherever there is some already
+    (template === "grant" ? salaries.find(({ pay }) => getLatestGrant(pay)) : undefined) ??
     salaries[0] ?? {
       label: "",
       pay: { country: "CA", region: guessRegion(), gross: 0, ownRrspPercent: 0, employerRrspPercent: 0 },
