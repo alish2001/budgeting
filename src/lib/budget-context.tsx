@@ -60,6 +60,7 @@ import {
   normalizePlan,
   normalizeSavedBudget,
 } from "@/lib/budget-normalize";
+import { isDeviceForgotten } from "@/lib/device";
 import { isUntouchedSample, SAMPLE_PLAN } from "@/lib/sample-plan";
 import { syncPay, withSavingsCategory } from "@/lib/pay";
 import {
@@ -128,7 +129,7 @@ export interface BudgetStoreState {
 export type CategoryLook = Partial<Pick<BudgetCategory, "icon" | "colorToken">>;
 
 type BudgetAction =
-  | { type: "HYDRATE"; storeState: BudgetStoreState }
+  | { type: "HYDRATE"; storeState: BudgetStoreState; message?: string }
   | { type: "ADD_INCOME_ITEM"; item: IncomeItem }
   | { type: "UPDATE_INCOME_ITEM"; id: string; label: string; amount: number; coalesceKey?: string }
   | { type: "REMOVE_INCOME_ITEM"; id: string }
@@ -1109,9 +1110,13 @@ export function historyReducer(state: HistoryState, action: HistoryAction): Hist
   }
 
   if (action.type === "HYDRATE") {
-    // Undoing past what just came in would take it out again, so only the message stays.
-    const notice = state.notice && { ...state.notice, canUndo: false };
-    return { ...createHistory(action.storeState), notice, noticeCount: state.noticeCount };
+    const { message } = action;
+    const noticeCount = state.noticeCount + (message ? 1 : 0);
+    // Undoing past what just came in would take it out again, so an older message only stays as words
+    const notice = message
+      ? { id: noticeCount, message, canUndo: false }
+      : state.notice && { ...state.notice, canUndo: false };
+    return { ...createHistory(action.storeState), noticeCount, notice };
   }
 
   if (action.type === "UPDATE_SPENDING") {
@@ -1261,7 +1266,11 @@ interface BudgetContextType {
   createBackup: () => string;
   restoreBackup: (text: string) => boolean;
   /** Swaps in what was saved elsewhere, as if it had been here all along. */
-  openStored: (stored: Pick<BudgetStoreState, "currentPlan" | "savedBudgets" | "spending">) => void;
+  openStored: (
+    stored: Pick<BudgetStoreState, "currentPlan" | "savedBudgets" | "spending">,
+    /** Something to say about it. */
+    message?: string,
+  ) => void;
   clearAllData: () => void;
   importBudget: (data: AnySerializedBudget) => void;
   /** Swap in made-up numbers. A plan of your own is saved first. */
@@ -1310,7 +1319,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   }, [storeState]);
 
   const flushPersistedState = useCallback(() => {
-    if (!hasLoadedFromStorage.current || typeof window === "undefined") {
+    if (!hasLoadedFromStorage.current || typeof window === "undefined" || isDeviceForgotten()) {
       return;
     }
 
@@ -1792,9 +1801,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const openStored = useCallback<BudgetContextType["openStored"]>((stored) => {
+  const openStored = useCallback<BudgetContextType["openStored"]>((stored, message) => {
     const { revision } = latestStoreStateRef.current;
-    dispatch({ type: "HYDRATE", storeState: { ...stored, revision: revision + 1 } });
+    dispatch({ type: "HYDRATE", storeState: { ...stored, revision: revision + 1 }, message });
   }, []);
 
   const updateSpending = useCallback(

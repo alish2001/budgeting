@@ -4,25 +4,38 @@ import { useCallback, useEffect, useRef } from "react";
 import Link from "next/link";
 import { CloudOff } from "lucide-react";
 import type { AppChanges, StoredState } from "@/backend/plan-store";
+import { fetchPerson, useOwner } from "@/lib/account";
 import { callApi } from "@/lib/api";
 import { useBudget } from "@/lib/budget-context";
 import { getWorths } from "@/lib/assets";
 import { isRecord, normalizePlan } from "@/lib/budget-normalize";
-import { hasPlanData } from "@/lib/budget-plan";
+import { hasPlanData, serializePlan } from "@/lib/budget-plan";
+import {
+  forgetDevice,
+  hasUnsaved,
+  isDeviceForgotten,
+  readOwner,
+  setOwner,
+  setUnsaved,
+  SYNCED_KEY,
+  watchOwner,
+} from "@/lib/device";
 import { getLunchMoneySync, setLunchMoneySync, useLunchMoneySync } from "@/lib/lunch-money-sync";
 import { isSyncDue, type LunchMoneyConnection } from "@/lib/lunch-money-connection";
 import { rebase, type Rebased } from "@/lib/rebase";
 import { isUntouchedSample } from "@/lib/sample-plan";
 import { mergeSpending } from "@/lib/spending";
-import { setSyncStatus as setStatus, useSyncStatus } from "@/lib/sync-status";
-import type { BudgetPlan } from "@/types/budget";
+import { setSaver, setSyncStatus as setStatus, useSyncStatus } from "@/lib/sync-status";
+import { markTourSeen } from "@/lib/tour-storage";
+import { cn } from "@/lib/utils";
+import type { Asset, BudgetPlan } from "@/types/budget";
 
-/** The version this device last agreed on with the database, and what it showed for each account. */
-const SYNCED_KEY = "oversight-synced";
-/** Set while something here hasn't reached the database, so it still counts after a reload. */
-const UNSAVED_KEY = "oversight-unsaved";
 const SAVE_AFTER_MS = 900;
 const TRY_AGAIN_MS = 15_000;
+const SAVE_TRIES = 12;
+const SAVE_WAIT_MS = 200;
+const NOTE_CLASS =
+  "fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] left-4 z-40 inline-flex h-9 items-center gap-2 rounded-full border border-border bg-popover px-3 text-xs text-muted-foreground md:bottom-4";
 /** One failed sync doesn't call for another right away. */
 const SYNC_AGAIN_MS = 15 * 60_000;
 
@@ -43,6 +56,18 @@ function readSynced(): Synced | null {
 const seenIn = (plan: BudgetPlan) => Object.fromEntries(getWorths(plan).map(({ id, value }) => [id, value]));
 const isSame = (a: Partial<Rebased>, b: Rebased) =>
   a.plan === b.plan && a.savedBudgets === b.savedBudgets && a.spending === b.spending;
+const describe = (plan: BudgetPlan) => JSON.stringify(serializePlan(plan, { includePrivate: true }));
+
+/** What someone owns is theirs, not the plan's, so a saved copy of the plan doesn't hold it. */
+export function bringAssets(account: BudgetPlan, device: BudgetPlan): BudgetPlan {
+  const listed = account.settings.assets ?? [];
+  const isListed = (asset: Asset) =>
+    listed.some(({ id, label }) => id === asset.id || label.trim().toLowerCase() === asset.label.trim().toLowerCase());
+  const added = (device.settings.assets ?? []).filter((asset) => !isListed(asset));
+  const currentNetWorth = account.settings.currentNetWorth ?? device.settings.currentNetWorth;
+  if (added.length === 0 && currentNetWorth === account.settings.currentNetWorth) return account;
+  return { ...account, settings: { ...account.settings, currentNetWorth, assets: [...listed, ...added] } };
+}
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -54,6 +79,7 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export function BackendSync() {
   const { state: plan, savedBudgets, spending, isHydrated, openStored, saveCurrentBudget } = useBudget();
   const status = useSyncStatus();
+  const owner = useOwner();
   const lunchMoney = useLunchMoneySync();
   const latest = useRef<Rebased>({ plan, savedBudgets, spending });
   /** What the database has, as far as this device knows. Empty means all of it needs sending. */
@@ -65,16 +91,18 @@ export function BackendSync() {
   const isBusy = useRef(false);
   const lastTried = useRef(0);
 
+  useEffect(() => watchOwner(), []);
+
   useEffect(() => {
     latest.current = { plan, savedBudgets, spending };
     if (!isHydrated) return;
     if (!hasOpened.current) {
       hasOpened.current = true;
-      if (readSynced() && !window.localStorage.getItem(UNSAVED_KEY)) opened.current = latest.current;
+      if (readSynced() && !hasUnsaved()) opened.current = latest.current;
       return;
     }
     const from = agreed.current ?? opened.current;
-    if (from && !isSame(from, latest.current)) window.localStorage.setItem(UNSAVED_KEY, "1");
+    if (from && !isSame(from, latest.current) && !isDeviceForgotten()) setUnsaved(true);
   }, [plan, savedBudgets, spending, isHydrated]);
 
   const agree = useCallback((next: number, state: Rebased) => {
@@ -84,6 +112,17 @@ export function BackendSync() {
   }, []);
 
   const pull = useCallback(async () => {
+    if (isDeviceForgotten()) return;
+    const person = await fetchPerson().catch(() => undefined);
+    if (person === undefined) return setStatus("offline");
+    if (person === null) return setStatus("signed-out");
+    const owner = readOwner();
+    if (owner && owner.id !== person.id) {
+      // Signed in as someone else without passing the sign-in page: start clean rather than mix the two
+      forgetDevice();
+      return window.location.reload();
+    }
+    setOwner(person);
     const response = await callApi("/api/state").catch(() => null);
     if (!response) return setStatus("offline");
     if (response.status === 401) return setStatus("signed-out");
@@ -94,8 +133,10 @@ export function BackendSync() {
       // A new account starts with whatever is on this device.
       agreed.current = {};
       revision.current = 0;
+      setUnsaved(true);
       return setStatus("saving");
     }
+    markTourSeen();
     const here = latest.current;
     if (agreed.current?.plan && stored.revision === revision.current) return setStatus("saving");
     const theirs: Rebased = { plan: storedPlan, savedBudgets: stored.savedBudgets, spending: stored.spending };
@@ -106,23 +147,25 @@ export function BackendSync() {
       revision.current = stored.revision;
       return setStatus("saving");
     }
-    const open = (next: Rebased) => {
+    const open = (next: Rebased, message?: string) => {
       agree(stored.revision, theirs);
-      if (next === theirs) window.localStorage.removeItem(UNSAVED_KEY);
-      openStored({ currentPlan: next.plan, savedBudgets: next.savedBudgets, spending: next.spending });
+      if (next === theirs) setUnsaved(false);
+      openStored({ currentPlan: next.plan, savedBudgets: next.savedBudgets, spending: next.spending }, message);
       setStatus("saving");
     };
     if (base && isSame(base, here)) return open(theirs);
     const rebased = base && rebase(base, here, theirs);
     if (rebased) return open(rebased);
-    const isWorthKeeping = hasPlanData(here.plan) && !isUntouchedSample(here.plan);
+    const isWorthKeeping =
+      hasPlanData(here.plan) && !isUntouchedSample(here.plan) && describe(here.plan) !== describe(storedPlan);
     const kept = isWorthKeeping ? [saveCurrentBudget(`${here.plan.name ?? "Plan"} (from this device)`)] : [];
     const known = new Set(stored.savedBudgets.map(({ id }) => id));
     open({
-      plan: storedPlan,
+      // Only on signing in: later on, an asset missing from the account was removed on another device
+      plan: readSynced() ? storedPlan : bringAssets(storedPlan, here.plan),
       savedBudgets: [...kept, ...stored.savedBudgets, ...here.savedBudgets.filter(({ id }) => !known.has(id))],
       spending: mergeSpending(stored.spending, here.spending),
-    });
+    }, isWorthKeeping ? "This browser’s plan is in Saved plans" : undefined);
   }, [agree, openStored, saveCurrentBudget]);
 
   useEffect(() => {
@@ -132,14 +175,14 @@ export function BackendSync() {
   }, [isHydrated, pull]);
 
   const push = useCallback(async (isRetry = false) => {
-    if (!agreed.current || isBusy.current) return;
+    if (!agreed.current || isBusy.current || isDeviceForgotten()) return;
     const now = latest.current;
     const changes: AppChanges = {};
     if (now.plan !== agreed.current.plan) changes.currentPlan = now.plan;
     if (now.savedBudgets !== agreed.current.savedBudgets) changes.savedBudgets = now.savedBudgets;
     if (now.spending !== agreed.current.spending) changes.spending = now.spending;
     if (Object.keys(changes).length === 0) {
-      window.localStorage.removeItem(UNSAVED_KEY);
+      setUnsaved(false);
       return setStatus("saved");
     }
     isBusy.current = true;
@@ -158,7 +201,7 @@ export function BackendSync() {
         const next = joined && isLatest ? { ...now, plan: joined } : now;
         agree(saved.revision, next);
         if (next !== now) openStored({ currentPlan: next.plan, savedBudgets: next.savedBudgets, spending: next.spending });
-        if (isLatest) window.localStorage.removeItem(UNSAVED_KEY);
+        if (isLatest) setUnsaved(false);
         setStatus(isLatest ? "saved" : "saving");
       }
     } catch {
@@ -167,6 +210,26 @@ export function BackendSync() {
       isBusy.current = false;
     }
   }, [agree, openStored, pull]);
+
+  // Signing out waits for this
+  useEffect(() => {
+    setSaver(async () => {
+      const isSaved = () => agreed.current !== null && isSame(agreed.current, latest.current);
+      for (let tries = 0; tries < SAVE_TRIES && !isSaved(); tries++) {
+        if (isBusy.current) await pause(SAVE_WAIT_MS);
+        else if (agreed.current) await push(true);
+        else {
+          await pull();
+          // Offline, or the session ran out
+          if (!agreed.current) return !hasUnsaved();
+        }
+        // What was just opened or typed takes a moment to be noticed
+        if (!isSaved()) await pause(SAVE_WAIT_MS);
+      }
+      return isSaved();
+    });
+    return () => setSaver(null);
+  }, [push, pull]);
 
   // Also runs when a save ends, for whatever changed while it was on its way.
   useEffect(() => {
@@ -261,21 +324,18 @@ export function BackendSync() {
   }, [status, push, pull]);
 
   // Saving is quiet when it works
-  if (status === "signed-out")
-    return (
-      <Link
-        href="/rewind"
-        className="fixed bottom-4 left-4 z-40 hidden h-9 items-center gap-2 rounded-full px-3 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:inline-flex"
-      >
-        <CloudOff className="size-3.5" aria-hidden /> Sign in to keep this everywhere
-      </Link>
-    );
   return (
     <div role="status">
       {status === "offline" && (
-        <p className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] left-4 z-40 inline-flex h-9 items-center gap-2 rounded-full border border-border bg-popover px-3 text-xs text-muted-foreground md:bottom-4">
+        <p className={NOTE_CLASS}>
           <CloudOff className="size-3.5" aria-hidden /> Not saved to your account yet
         </p>
+      )}
+      {/* The session ran out. Someone who never signed in has the button at the top. */}
+      {status === "signed-out" && owner && (
+        <Link href="/sign-in" className={cn(NOTE_CLASS, "outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring")}>
+          <CloudOff className="size-3.5" aria-hidden /> Sign in again to keep saving
+        </Link>
       )}
     </div>
   );
