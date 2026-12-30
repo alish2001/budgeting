@@ -20,6 +20,9 @@ function describe(row: HoldingRow, count = row.units): string | null {
   return `${units.format(count)} ${word}${row.price ? ` at ${price.format(row.price)} ${row.quote}` : ""}`;
 }
 
+/** Without a price it isn't worth nothing; nobody knows. */
+const isUnpriced = (row: HoldingRow) => row.assetKind !== "currency" && row.price === null;
+
 function describeFacts(facts: AccountFacts | undefined): string[] {
   if (!facts) return [];
   const { rate, payment, paymentsPerYear, product } = facts;
@@ -85,7 +88,7 @@ export function HoldingsList({ rows, facts, angle }: HoldingsListProps) {
                   <span className="block min-h-4 truncate text-xs text-muted-foreground tabular-nums">{note}</span>
                 </span>
                 <span className="text-right tabular-nums">
-                  <span className="block font-medium">{formatWholeMoney(value)}</span>
+                  <span className="block font-medium">{parts.every(isUnpriced) ? "No price" : formatWholeMoney(value)}</span>
                   <span className="block min-h-4 text-xs text-muted-foreground">{isEstimate ? "worked out" : ""}</span>
                 </span>
                 <ChevronDown aria-hidden className={cn("size-4 text-muted-foreground transition-transform", isOpen && "rotate-180")} />
@@ -107,7 +110,7 @@ export function HoldingsList({ rows, facts, angle }: HoldingsListProps) {
                               {[describe(part), ...describeFacts(facts.find(({ accountId }) => accountId === part.accountId))].filter(Boolean).join(" · ")}
                             </span>
                           </span>
-                          <span className="tabular-nums">{formatWholeMoney(part.value)}</span>
+                          <span className="tabular-nums">{isUnpriced(part) ? "No price" : formatWholeMoney(part.value)}</span>
                         </li>
                       ))}
                     </ul>

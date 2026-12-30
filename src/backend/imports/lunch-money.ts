@@ -1,4 +1,4 @@
-import { currency, type AccountKind, type AssetRef, type ImportBatch } from "@/backend/imports/batch";
+import { assetKey, currency, type AccountKind, type AssetRef, type ImportBatch } from "@/backend/imports/batch";
 import { accountIn, accountLabel, askLunchMoney, groupLink, listOf, LunchMoneyError, unfoldTransfers } from "@/lib/lunch-money";
 
 /**
@@ -173,7 +173,7 @@ export function readLunchMoneyData(data: LunchMoneyData, today: string): ImportB
     const units = Number(raw.balance);
     if (typeof raw.to_base !== "number" || !Number.isFinite(units) || Math.abs(units) < 1e-9) return;
     const value = Math.abs(raw.to_base / units);
-    if (value > 0 && asset.symbol !== base.toUpperCase()) quotes.set(`${asset.kind}:${asset.symbol}`, { asset, value });
+    if (value > 0 && asset.symbol !== base.toUpperCase()) quotes.set(assetKey(asset), { asset, value });
   };
 
   const addAccount = (id: string, raw: Json, type: string, closedOn?: string) => {
@@ -189,7 +189,16 @@ export function readLunchMoneyData(data: LunchMoneyData, today: string): ImportB
   };
   const coin = (raw: Json): AssetRef => ({
     kind: "crypto", symbol: text(raw.symbol).toUpperCase(), name: text(raw.name) || undefined, quote: "USD",
+    coinId: text(raw.coingecko_id) || undefined,
   });
+  /** By account and ticker: the balance history only has the ticker. */
+  const coins = new Map<string, AssetRef>();
+  const addCoin = (account: string, raw: Json) => {
+    const asset = coin(raw);
+    coins.set(`${account}|${asset.symbol}`, asset);
+    addBalance(account, asset, today, raw.balance);
+    addQuote(asset, raw);
+  };
 
   for (const [prefix, list] of [["manual", data.manualAccounts], ["plaid", data.plaidAccounts]] as const) {
     for (const raw of list) {
@@ -208,16 +217,12 @@ export function readLunchMoneyData(data: LunchMoneyData, today: string): ImportB
   }
   for (const raw of data.cryptoManual) {
     addAccount(`crypto_manual:${raw.id}`, raw, "cryptocurrency");
-    addBalance(`crypto_manual:${raw.id}`, coin(raw), today, raw.balance);
-    addQuote(coin(raw), raw);
+    addCoin(`crypto_manual:${raw.id}`, raw);
   }
   for (const raw of data.cryptoSynced) {
     const id = `crypto_synced:${raw.id}`;
     addAccount(id, { ...raw, name: text(raw.display_name) || text(raw.provider) }, "cryptocurrency");
-    for (const balance of listIn(raw.balances)) {
-      addBalance(id, coin(balance), today, balance.balance);
-      addQuote(coin(balance), balance);
-    }
+    for (const balance of listIn(raw.balances)) addCoin(id, balance);
   }
 
   for (const entry of data.balanceHistory) {
@@ -237,7 +242,7 @@ export function readLunchMoneyData(data: LunchMoneyData, today: string): ImportB
       const units = row.crypto_balance;
       // A coin without its amount is only a value, which says nothing about how many.
       if (text(source.symbol) || type.startsWith("crypto")) {
-        if (typeof units === "string" && text(source.symbol)) addBalance(id, coin(source), on, units);
+        if (typeof units === "string" && text(source.symbol)) addBalance(id, coins.get(`${id}|${text(source.symbol).toUpperCase()}`) ?? coin(source), on, units);
       } else addBalance(id, currency(text(row.currency) || base), on, row.balance);
     }
   }

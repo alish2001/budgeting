@@ -40,9 +40,14 @@ export function useAccountCount() {
   return useSyncExternalStore(subscribe, () => count, () => 0);
 }
 
-let loadHistory: (() => Promise<boolean>) | null = null;
+/** Explore needs every purchase. Up to this many are quick to read. */
+const FEW = 1_000;
+let loadHistory: { load: () => Promise<boolean>; isLoaded: () => boolean } | null = null;
 export function setHistoryLoader(loader: typeof loadHistory) { loadHistory = loader; }
-export async function ensureHistory() { return loadHistory ? loadHistory() : true; }
+/** Whether everything is here, or could be in a moment. */
+export const hasHistory = () => !loadHistory || loadHistory.isLoaded() || count <= FEW;
+export async function ensureHistory() { return loadHistory ? loadHistory.load() : true; }
+
 
 export type MonthRows = Pick<StoredState["spending"], "transactions" | "names">;
 

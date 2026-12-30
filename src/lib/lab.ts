@@ -1,7 +1,15 @@
-import type { PurchaseScenario, Scenario, ScenarioLoan } from "@/types/budget";
+import type {
+  CashScenario, GrantScenario, PayDetails, PayScenario, PurchaseScenario, Scenario, ScenarioLoan, SharesHeld,
+  SharesScenario, StockGrant,
+} from "@/types/budget";
 import { loanBalances, loanPayment } from "@/lib/loan";
+import { isSameCompany, pickSalary } from "@/lib/lab-own";
+import { getMonthlyPay, getTaxOnShares, getYearlyPay, getYearlyRrsp, type Salary } from "@/lib/pay";
 import { projectNetWorth, type ProjectionInput } from "@/lib/projection";
-import { formatWholeMoney } from "@/lib/utils";
+import {
+  formatSharePrice, getAddedPayouts, getPayouts, USUAL_VESTING, type Payout,
+} from "@/lib/stock";
+import { formatMoney, formatWholeMoney } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
 // Months
@@ -23,8 +31,27 @@ export function monthName(key: string, month: "long" | "short" = "long"): string
   );
 }
 
+const UNTITLED: Record<Scenario["kind"], string> = {
+  cash: "Untitled change",
+  pay: "Change in pay",
+  shares: "Company stock",
+  grant: "Stock grant",
+  purchase: "Untitled purchase",
+  home: "Untitled purchase",
+};
+
 export function nameOf(scenario: Scenario): string {
-  return scenario.label.trim() || (scenario.kind === "cash" ? "Untitled change" : "Untitled purchase");
+  const name = scenario.label.trim() || UNTITLED[scenario.kind];
+  return scenario.kind === "shares" && scenario.price > 0 ? `${name} at ${formatPrice(scenario.price)}` : name;
+}
+
+/** "$50", or "$12.50". */
+export function formatPrice(price: number): string {
+  return Number.isInteger(price) ? formatWholeMoney(price) : formatMoney(price);
+}
+
+export function isPurchase(scenario: Scenario): scenario is PurchaseScenario {
+  return scenario.kind === "purchase" || scenario.kind === "home";
 }
 
 /** Whole months from one "YYYY-MM" to another; negative when it's earlier. */
@@ -108,6 +135,165 @@ export function getAmortization(
 }
 
 // ---------------------------------------------------------------------------
+// Pay and company stock
+// ---------------------------------------------------------------------------
+
+export interface PayChange {
+  /** All yearly, and negative for a pay cut. */
+  gross: number;
+  /** Tax, CPP and EI. */
+  deductions: number;
+  ownRrsp: number;
+  employerRrsp: number;
+  takeHome: number;
+  monthlyTakeHome: number;
+  /** Own and employer's. */
+  monthlyRrsp: number;
+}
+
+export function getPayChange({ pay, gross }: Pick<PayScenario, "pay" | "gross">): PayChange {
+  const next = { ...pay, gross };
+  const rrspNow = getYearlyRrsp(pay);
+  const rrspThen = getYearlyRrsp(next);
+  const takeHome = getYearlyPay(next).takeHome - getYearlyPay(pay).takeHome;
+  const ownRrsp = rrspThen.own - rrspNow.own;
+  const monthNow = getMonthlyPay(pay);
+  const monthThen = getMonthlyPay(next);
+  return {
+    gross: gross - pay.gross,
+    deductions: gross - pay.gross - ownRrsp - takeHome,
+    ownRrsp,
+    employerRrsp: rrspThen.employer - rrspNow.employer,
+    takeHome,
+    monthlyTakeHome: monthThen.takeHome - monthNow.takeHome,
+    monthlyRrsp: monthThen.ownRrsp + monthThen.employerRrsp - monthNow.ownRrsp - monthNow.employerRrsp,
+  };
+}
+
+export interface SharesOutcome {
+  /** What they sell for. */
+  value: number;
+  /** What it takes to use options. Shares were paid for before. */
+  exercise: number;
+  tax: number;
+  /** What reaches you. */
+  after: number;
+}
+
+export function getSharesOutcome({ holds, count, cost, price, pay }: SharesScenario): SharesOutcome {
+  // Nobody uses an option that costs more than the share
+  if (holds === "options" && price <= cost) return { value: 0, exercise: 0, tax: 0, after: 0 };
+  const value = count * price;
+  const exercise = holds === "options" ? count * cost : 0;
+  const tax = getTaxOnShares(pay, holds, holds === "units" ? value : value - count * cost);
+  return { value, exercise, tax, after: value - exercise - tax };
+}
+
+export interface GrantOutcome {
+  /** What all of it is worth at today's price. */
+  value: number;
+  tax: number;
+  after: number;
+  /** What it adds, month by month. */
+  payouts: Payout[];
+}
+
+/** A new grant, on top of the salary and the stock that already comes with it. */
+export function getGrantOutcome({ id, label, startMonth, vesting, pay }: GrantScenario): GrantOutcome {
+  const payouts = getAddedPayouts(pay, startMonth, { ...vesting, id, name: label, start: startMonth });
+  const value = payouts.reduce((sum, payout) => sum + payout.value, 0);
+  const after = payouts.reduce((sum, payout) => sum + payout.after, 0);
+  return { value, tax: value - after, after, payouts };
+}
+
+/** The stock someone gets now, to go by when there's more. The latest, when there are several. */
+export function getLatestGrant(pay: PayDetails): StockGrant | undefined {
+  return (pay.grants ?? [])
+    .filter(({ isPrivate, price }) => !isPrivate && price > 0)
+    .reduce<StockGrant | undefined>((latest, grant) => (latest && latest.start >= grant.start ? latest : grant), undefined);
+}
+
+/** What the plan already expects from unvested stock that a what-if sells at another price. */
+export function getExpectedVests({ holds, label, count, pay }: SharesScenario, thisMonth: string): number {
+  if (holds !== "units" || !label.trim()) return 0;
+  const ids = new Set((pay.grants ?? []).filter(({ name }) => isSameCompany(name, label)).map(({ id }) => id));
+  const coming = getPayouts(pay, thisMonth).filter(({ grantId }) => ids.has(grantId));
+  const shares = coming.reduce((sum, payout) => sum + payout.shares, 0);
+  if (shares === 0) return 0;
+  return coming.reduce((sum, { after }) => sum + after, 0) * Math.min(1, count / shares);
+}
+
+/** Pay and stock come down to money in or out, which is all a simulation or a link needs. */
+export function toMoney(
+  scenario: CashScenario | PayScenario | SharesScenario | GrantScenario,
+  { thisMonth, annualInflation = 0 }: Pick<SimulationInput, "thisMonth" | "annualInflation">,
+): CashScenario {
+  if (scenario.kind === "cash") return scenario;
+  const { id, startMonth, isOff, tint } = scenario;
+  const base = { id, label: nameOf(scenario), startMonth, isOff, tint, kind: "cash" as const };
+  if (scenario.kind === "pay") {
+    const { monthlyTakeHome, monthlyRrsp } = getPayChange(scenario);
+    return { ...base, amount: monthlyTakeHome, repeats: "monthly", ...(monthlyRrsp !== 0 && { intoRrsp: monthlyRrsp }) };
+  }
+  if (scenario.kind === "grant") {
+    const { after: amount, payouts } = getGrantOutcome(scenario);
+    const parts = payouts.map(({ month, after }) => ({
+      after: monthsBetween(startMonth, month),
+      share: amount === 0 ? 0 : after / amount,
+    }));
+    return { ...base, amount, repeats: "once", parts };
+  }
+  const { counted } = scenario;
+  // What the plan already expects them to be worth by then
+  const expected = counted
+    ? counted.value *
+      ((1 + counted.annualRate / 1200) / (1 + annualInflation / 100) ** (1 / 12)) ** getStart(scenario, thisMonth)
+    : 0;
+  const amount = getSharesOutcome(scenario).after - expected - getExpectedVests(scenario, thisMonth);
+  return { ...base, amount, repeats: "once" };
+}
+
+export interface BreakdownLine {
+  label: string;
+  amount: number;
+}
+
+/** Where a raise or a sale goes, from the whole of it to what reaches you. */
+export function getBreakdown(scenario: PayScenario | SharesScenario | GrantScenario): BreakdownLine[] {
+  const lines = (all: BreakdownLine[]) => all.filter(({ amount }, index) => index === 0 || Math.abs(amount) >= 0.5);
+  if (scenario.kind === "pay") {
+    const { gross, deductions, ownRrsp, takeHome, employerRrsp } = getPayChange(scenario);
+    return [
+      ...lines([
+        { label: gross < 0 ? "Less before tax" : "More before tax", amount: gross },
+        { label: scenario.pay.region === "QC" ? "Tax, QPP, EI and QPIP" : "Tax, CPP and EI", amount: -deductions },
+        { label: "Into your RRSP", amount: -ownRrsp },
+      ]),
+      { label: "Take-home a year", amount: takeHome },
+      ...(Math.abs(employerRrsp) >= 0.5 ? [{ label: "Employer’s RRSP match, on top", amount: employerRrsp }] : []),
+    ];
+  }
+  if (scenario.kind === "grant") {
+    const { vesting } = scenario;
+    const { value, tax, after } = getGrantOutcome(scenario);
+    return [
+      { label: `${vesting.shares.toLocaleString("en-US")} at ${formatSharePrice(vesting)}`, amount: value },
+      { label: "Tax, as they vest", amount: -tax },
+      { label: "Reaches you", amount: after },
+    ];
+  }
+  const { value, exercise, tax, after } = getSharesOutcome(scenario);
+  return [
+    ...lines([
+      { label: `${scenario.count.toLocaleString("en-US")} at ${formatPrice(scenario.price)}`, amount: value },
+      { label: "To use the options", amount: -exercise },
+      { label: "Tax", amount: -tax },
+    ]),
+    { label: "Reaches you", amount: after },
+  ];
+}
+
+// ---------------------------------------------------------------------------
 // Simulation
 // ---------------------------------------------------------------------------
 
@@ -116,12 +302,16 @@ export interface Timeline {
   start: number;
   /** Paid (negative) or received once, in the first month. */
   once: number;
+  /** Received in parts, on top of `once`, such as stock that vests. */
+  parts: number[];
   /** Regular money in or out, as you'd see it in your account. */
   recurring: number[];
   /** The same in today's dollars. */
   realRecurring: number[];
   /** Resale value less what's owed on it, in today's dollars. */
   equity: number[];
+  /** Saved each month where it can't be spent, in today's dollars. */
+  lockedIn: number[];
 }
 
 /**
@@ -137,15 +327,21 @@ export function getTimeline(
   const byMonth = (valueAt: (sinceStart: number) => number) =>
     Array.from({ length: months + 1 }, (_, month) => (month < start ? 0 : valueAt(month - start)));
 
-  if (scenario.kind === "cash") {
-    const isMonthly = scenario.repeats === "monthly";
-    const recurring = byMonth(() => (isMonthly ? scenario.amount : 0));
+  if (!isPurchase(scenario)) {
+    const { amount, repeats, intoRrsp = 0, parts } = toMoney(scenario, { thisMonth, annualInflation });
+    const isMonthly = repeats === "monthly";
+    const recurring = byMonth(() => (isMonthly ? amount : 0));
+    const isSplit = !isMonthly && parts !== undefined;
     return {
       start,
-      once: isMonthly ? 0 : scenario.amount,
+      once: isMonthly || isSplit ? 0 : amount,
+      parts: byMonth((since) =>
+        isSplit ? parts.reduce((sum, { after, share }) => (after === since ? sum + amount * share : sum), 0) : 0,
+      ),
       recurring,
       realRecurring: recurring,
       equity: byMonth(() => 0),
+      lockedIn: byMonth(() => intoRrsp),
     };
   }
 
@@ -171,6 +367,7 @@ export function getTimeline(
   return {
     start,
     once: -(summary ? price - summary.borrowed : price),
+    parts: byMonth(() => 0),
     recurring: byMonth((since) => running - paymentAt(since)),
     realRecurring: byMonth((since) => running - paymentAt(since) / inflated(since)),
     equity: byMonth((since) => {
@@ -178,6 +375,7 @@ export function getTimeline(
         yearlyValueChange === undefined ? 0 : price * (1 + yearlyValueChange / 100) ** (since / 12);
       return (value - (balances?.[since] ?? 0)) / inflated(since);
     }),
+    lockedIn: byMonth(() => 0),
   };
 }
 
@@ -246,9 +444,11 @@ export function simulate(input: SimulationInput): Simulation {
     timelines.reduce((sum, timeline) => sum + timeline.recurring[month], 0);
   const cashAt = (month: number) =>
     timelines.reduce(
-      (sum, timeline) => sum + (timeline.start === month ? timeline.once : 0),
+      (sum, timeline) => sum + (timeline.start === month ? timeline.once : 0) + timeline.parts[month],
       0,
     ) + timelines.reduce((sum, timeline) => sum + timeline.realRecurring[month], 0);
+  const lockedInAt = (month: number) =>
+    timelines.reduce((sum, timeline) => sum + timeline.lockedIn[month], 0);
   const owedAt = (month: number) =>
     -timelines.reduce((sum, timeline) => sum + timeline.equity[month], 0);
 
@@ -259,7 +459,7 @@ export function simulate(input: SimulationInput): Simulation {
   const baseline = projectNetWorth({ ...plan, owedAt: planOwed });
   const values = projectNetWorth({
     ...plan,
-    extraIn,
+    extraIn: (month) => extraIn(month) + lockedInAt(month),
     owedAt: (month) => planOwed(month) + owedAt(month),
   });
   // Without resale value or debts: what could actually be spent.
@@ -279,7 +479,7 @@ export function simulate(input: SimulationInput): Simulation {
   const shownMonth = recurringAt(tightest) < 0 ? tightest : lastStart;
 
   const loans = scenarios.flatMap((scenario) =>
-    scenario.kind !== "cash" && scenario.loan ? [summarizeLoan(scenario, scenario.loan)] : [],
+    isPurchase(scenario) && scenario.loan ? [summarizeLoan(scenario, scenario.loan)] : [],
   );
   const sum = (amounts: number[]) => amounts.reduce((total, amount) => total + amount, 0);
 
@@ -290,7 +490,10 @@ export function simulate(input: SimulationInput): Simulation {
     monthlyShares: Object.fromEntries(
       scenarios.map((scenario, index) => [scenario.id, timelines[index].recurring[shownMonth]]),
     ),
-    upfront: -sum(timelines.map((timeline) => Math.min(0, timeline.once))),
+    // Stock that ends up worth less than expected isn't something you pay
+    upfront: -sum(
+      timelines.map((timeline, index) => (scenarios[index].kind === "shares" ? 0 : Math.min(0, timeline.once))),
+    ),
     loanPayments: sum(loans.map((loan) => loan.payment)),
     interest: sum(loans.map((loan) => loan.interest)),
     opportunityCost: cashNow[months] - cash[months] - spent,
@@ -317,10 +520,10 @@ export function getMonthsToSave(amount: number, left: number): number | null {
 /** Whose money it is: yours, someone else's in a shared simulation, or mine in a message. */
 export type Voice = "you" | "they" | "I";
 
-export const VOICES: Record<Voice, { have: string; would: string; bring: string; theirs: string }> = {
-  you: { have: "you have", would: "you’d", bring: "you bring", theirs: "Yours" },
-  they: { have: "they have", would: "they’d", bring: "they bring", theirs: "Theirs" },
-  I: { have: "I have", would: "I’d", bring: "I bring", theirs: "Mine" },
+export const VOICES: Record<Voice, { have: string; would: string; bring: string; theirs: string; own: string }> = {
+  you: { have: "you have", would: "you’d", bring: "you bring", theirs: "Yours", own: "your" },
+  they: { have: "they have", would: "they’d", bring: "they bring", theirs: "Theirs", own: "their" },
+  I: { have: "I have", would: "I’d", bring: "I bring", theirs: "Mine", own: "my" },
 };
 
 /** "About 4 months of what you have left over": a price in terms of your own month. */
@@ -386,7 +589,7 @@ export function keepSavingUp(
   left: number,
   thisMonth: string,
 ): Scenario {
-  if (after.kind === "cash" || !after.savingUp || !before || before.kind === "cash") return after;
+  if (!isPurchase(after) || !after.savingUp || !before || !isPurchase(before)) return after;
   if (after.loan || after.startMonth !== before.startMonth) return { ...after, savingUp: undefined };
   if (after.price === before.price || left <= 0) return after;
   return saveUpFor(buyNow(after), left, thisMonth, after.savingUp.share);
@@ -438,7 +641,7 @@ export function getAnswer(
     const interest = bought.reduce((sum, cost) => sum + cost.interest, 0);
     const avoided = active.reduce(
       (sum, scenario) =>
-        scenario.kind !== "cash" && scenario.savingUp ? sum + getCost(buyNow(scenario)).interest : sum,
+        isPurchase(scenario) && scenario.savingUp ? sum + getCost(buyNow(scenario)).interest : sum,
       0,
     );
     return {
@@ -453,9 +656,55 @@ export function getAnswer(
       isShort: false,
     };
   }
+  const would = VOICES[voice].would.replace(/^./, (first) => first.toUpperCase());
+  const [only] = active;
+  if (active.length === 1 && only.kind === "pay") {
+    const { gross, takeHome, monthlyTakeHome } = getPayChange(only);
+    const isMore = gross >= 0;
+    return {
+      label: `${isMore ? "More" : "Less"} in ${VOICES[voice].own} pocket each month`,
+      amount: Math.abs(monthlyTakeHome),
+      detail:
+        Math.abs(gross) < 1
+          ? "The same as now"
+          : `${formatWholeMoney(Math.abs(takeHome))} a year after tax, from ${formatWholeMoney(Math.abs(gross))} ${isMore ? "more" : "less"} before it`,
+      isShort: false,
+    };
+  }
+  const stock = active.filter((scenario) => scenario.kind === "shares").map(getSharesOutcome);
+  const isStockOnly = stock.length === active.length;
+  const grants = active.filter((scenario) => scenario.kind === "grant").map(getGrantOutcome);
+  const vested = grants.reduce((sum, { after }) => sum + after, 0);
+  if (grants.length > 0 && grants.length === active.length) {
+    const last = grants.flatMap(({ payouts }) => payouts.map(({ month }) => month)).sort().at(-1);
+    return {
+      label: `${would} get after tax`,
+      amount: vested,
+      detail: `${formatWholeMoney(grants.reduce((sum, { value }) => sum + value, 0))} before it${last ? `, vesting until ${monthName(last)}` : ""}`,
+      isShort: false,
+    };
+  }
+  const received = stock.reduce((sum, { after }) => sum + after, 0) + once + vested;
+  if (stock.length > 0 && isStockOnly) {
+    const value = stock.reduce((sum, outcome) => sum + outcome.value, 0);
+    const tax = stock.reduce((sum, outcome) => sum + outcome.tax, 0);
+    return {
+      label: `${would} have after tax`,
+      amount: received,
+      detail:
+        value > 0
+          ? `Sold for ${formatWholeMoney(value)}, with about ${formatWholeMoney(tax)} in tax`
+          : "At that price the options aren’t worth using",
+      isShort: false,
+    };
+  }
+  if (received > 0.5 && Math.abs(monthlyChange) < 0.5) {
+    const isSplit = active.some((scenario) => scenario.kind === "grant" || (scenario.kind === "cash" && scenario.parts));
+    const detail = isSplit ? "In parts, on top of a normal month" : "Once, on top of a normal month";
+    return { label: `${would} get`, amount: received, detail, isShort: false };
+  }
   const then = left + monthlyChange;
   const isShort = then < -0.5;
-  const would = VOICES[voice].would.replace(/^./, (first) => first.toUpperCase());
   return {
     label: `${would} ${isShort ? "be short" : "have left"} each month`,
     amount: Math.abs(then),
@@ -471,7 +720,7 @@ export function getAnswer(
 // Starting points
 // ---------------------------------------------------------------------------
 
-export type ScenarioTemplate = "purchase" | "car" | "home" | "pay" | "monthly";
+export type ScenarioTemplate = "purchase" | "car" | "home" | "pay" | "monthly" | "shares" | "grant";
 
 /** Typical Canadian rates, December 2026. Only a starting point: all editable. */
 const CAR_LOAN_RATE = 6.5;
@@ -479,10 +728,21 @@ const MORTGAGE_RATE = 5;
 
 export const DEFAULT_LOAN: Omit<ScenarioLoan, "downPayment"> = { annualRate: 10, months: 12 };
 
+const NO_SALARY: Salary = {
+  label: "",
+  pay: { country: "CA", region: "ON", gross: 0, ownRrspPercent: 0, employerRrspPercent: 0 },
+};
+
 /** Ready to edit. The ones with a price of 0 wait for theirs before they count. */
 export function createScenario(
   template: ScenarioTemplate,
-  { id, startMonth, income, rent }: { id: string; startMonth: string; income: number; rent: number },
+  {
+    id,
+    startMonth,
+    income,
+    rent,
+    salary,
+  }: { id: string; startMonth: string; income: number; rent: number; salary?: Salary },
 ): Scenario {
   const base = { id, startMonth };
   switch (template) {
@@ -508,7 +768,41 @@ export function createScenario(
         monthlyCosts: 900,
         ...(rent > 0 ? { monthlySavings: rent } : {}),
       };
+    case "shares":
+      return {
+        ...base,
+        kind: "shares",
+        label: "",
+        holds: "shares",
+        count: 1_000,
+        cost: 0,
+        price: 50,
+        ...pickSalary(salary ?? NO_SALARY),
+      };
+    case "grant": {
+      const tied = pickSalary(salary ?? NO_SALARY);
+      const { name, shares = 1_000, ...now } = getLatestGrant(tied.pay) ?? {};
+      const { price = 40, currency = "CAD", rate, ...schedule } = { ...USUAL_VESTING, ...now };
+      const { months, every, cliff } = schedule;
+      return {
+        ...base,
+        kind: "grant",
+        // Theirs already, so it isn't a suggestion
+        label: name ? `${name.replace(/ refresher$/i, "")} refresher` : "",
+        vesting: { shares, price, currency, ...(rate !== undefined && { rate }), months, every, cliff },
+        ...tied,
+      };
+    }
     case "pay":
+      if (salary && salary.pay.gross > 0) {
+        return {
+          ...base,
+          kind: "pay",
+          label: "Raise",
+          gross: Math.round((salary.pay.gross * 1.1) / 100) * 100,
+          ...pickSalary(salary),
+        };
+      }
       return {
         ...base,
         kind: "cash",
@@ -525,6 +819,12 @@ export function createScenario(
 export function createBlankScenario(...args: Parameters<typeof createScenario>): Scenario {
   const scenario = createScenario(...args);
   if (scenario.kind === "cash") return { ...scenario, amount: 0 };
+  if (scenario.kind === "pay") return { ...scenario, gross: 0 };
+  if (scenario.kind === "shares") return { ...scenario, count: 0, price: 0 };
+  if (scenario.kind === "grant") {
+    const price = getLatestGrant(scenario.pay)?.price ?? 0;
+    return { ...scenario, vesting: { ...scenario.vesting, shares: 0, price } };
+  }
   const { loan } = scenario;
   return { ...scenario, price: 0, ...(loan && { loan: { ...loan, downPayment: 0 } }) };
 }
@@ -543,5 +843,30 @@ export function guessTemplate(name: string): "home" | "car" | "purchase" {
 }
 
 export function hasAmount(scenario: Scenario): boolean {
-  return scenario.kind === "cash" ? scenario.amount !== 0 : scenario.price > 0;
+  switch (scenario.kind) {
+    case "cash":
+      return scenario.amount !== 0;
+    case "pay":
+      return scenario.gross > 0;
+    case "shares":
+      return scenario.count > 0 && scenario.price > 0;
+    case "grant":
+      return scenario.vesting.shares > 0 && scenario.vesting.price > 0;
+    default:
+      return scenario.price > 0;
+  }
 }
+
+/** A salary's usual names follow which way it goes; a name of your own stays. */
+export function withGross(scenario: PayScenario, gross: number): PayScenario {
+  const isNamed = !/^(raise|pay cut)?$/i.test(scenario.label.trim());
+  return { ...scenario, gross, label: isNamed ? scenario.label : gross < scenario.pay.gross ? "Pay cut" : "Raise" };
+}
+
+export const SHARES_HELD: readonly SharesHeld[] = ["shares", "options", "units"];
+
+export const HOLDS: Record<SharesHeld, { label: string; cost: string | null }> = {
+  shares: { label: "Shares", cost: "What did each one cost you?" },
+  options: { label: "Options", cost: "What’s the exercise price?" },
+  units: { label: "RSUs", cost: null },
+};

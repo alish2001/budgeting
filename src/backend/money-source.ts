@@ -1,7 +1,7 @@
 import type { Database } from "@/backend/db";
 import { refreshEstimates } from "@/backend/prices/estimates";
 import {
-  addPastPurchase, getAccountFacts, getHoldings, getMoments, getSpendingByTag, getWorthHistory, type PastPurchase,
+  addPastPurchase, getAccountFacts, getHoldings, getMoments, getPriceGaps, getSpendingByTag, getWorthHistory, type PastPurchase,
 } from "@/backend/queries";
 import { callApi } from "@/lib/api";
 
@@ -16,6 +16,7 @@ export function createMoneySource(database: Database, userId: string, today: str
       ask((db) => getWorthHistory(db, since, today, Math.max(1, Math.round(stepDays)))),
     holdings: ({ on }: { on: string }) => ask((db) => getHoldings(db, on)),
     moments: () => ask((db) => getMoments(db)),
+    priceGaps: () => ask((db) => getPriceGaps(db)),
     facts: () => ask((db) => getAccountFacts(db)),
     spending: (range: { since: string; until: string; within?: string | null }) => ask((db) => getSpendingByTag(db, range)),
     addPurchase: (purchase: PastPurchase) =>
@@ -36,7 +37,7 @@ export function createRemoteSource(): MoneySource {
     return response.json();
   };
   return {
-    history: send("history"), holdings: send("holdings"), moments: send("moments"), facts: send("facts"),
+    history: send("history"), holdings: send("holdings"), moments: send("moments"), priceGaps: send("priceGaps"), facts: send("facts"),
     spending: send("spending"), addPurchase: send("addPurchase"),
   };
 }

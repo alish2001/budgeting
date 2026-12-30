@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useReducedMotion } from "framer-motion";
 import { Pause, Play, Plus } from "lucide-react";
 import type { MoneySource } from "@/backend/money-source";
-import type { AccountFacts, HoldingRow, Moment, PastPurchase, WorthPoint } from "@/backend/queries";
+import type { AccountFacts, HoldingRow, Moment, PastPurchase, PriceGap, WorthPoint } from "@/backend/queries";
 import { Segmented } from "@/components/dashboard/segmented";
 import { HoldingsList, type Angle } from "@/components/rewind/holdings-list";
 import { LookInside } from "@/components/rewind/look-inside";
@@ -36,6 +36,7 @@ interface RewindProps {
 export function Rewind({ source, today, isSample }: RewindProps) {
   const [points, setPoints] = useState<WorthPoint[]>([]);
   const [moments, setMoments] = useState<Moment[]>([]);
+  const [gaps, setGaps] = useState<PriceGap[]>([]);
   const [facts, setFacts] = useState<AccountFacts[]>([]);
   const [index, setIndex] = useState(0);
   const [holdings, setHoldings] = useState<{ on: string; rows: HoldingRow[] } | null>(null);
@@ -51,6 +52,8 @@ export function Rewind({ source, today, isSample }: RewindProps) {
     const earliest = [daysBefore(today, 10), found[0]?.on, from].filter((day) => day !== undefined).sort()[0];
     const stepDays = Math.max(1, Math.round((Date.parse(today) - Date.parse(earliest)) / DAY / POINTS));
     const history = await source.history({ since: earliest, stepDays });
+    // After the history, which may have fetched prices.
+    setGaps(await source.priceGaps());
     setMoments(found);
     setFacts(about);
     setPoints(history);
@@ -173,6 +176,15 @@ export function Rewind({ source, today, isSample }: RewindProps) {
             </li>
           ))}
         </ul>
+        {gaps.length > 0 && (
+          <ul aria-label="What isn’t counted" className="mx-auto max-w-5xl space-y-1 px-5 pt-3 text-xs text-muted-foreground sm:px-8">
+            {gaps.map(({ asset, pricedFrom }) => (
+              <li key={asset}>
+                {pricedFrom ? `${asset} isn’t counted before ${monthOf(pricedFrom)}: there’s no earlier price for it` : `${asset} isn’t counted: there’s no price for it`}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <div className="mx-auto max-w-5xl space-y-14 px-5 pt-12 sm:px-8">
@@ -188,6 +200,12 @@ export function Rewind({ source, today, isSample }: RewindProps) {
               options={[{ value: "asset", label: "By thing" }, { value: "account", label: "By account" }]} />
           </div>
           <HoldingsList rows={holdings?.rows ?? []} facts={facts} angle={angle} />
+          {holdings?.rows.some(({ market }) => market === "coinmarketcap") && (
+            // Their terms ask for the credit and the link.
+            <p className="pt-4 text-xs text-muted-foreground">
+              Coin prices from <a href="https://coinmarketcap.com" target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-foreground">CoinMarketCap</a>
+            </p>
+          )}
         </section>
 
         {"sql" in source && <LookInside sql={source.sql} />}

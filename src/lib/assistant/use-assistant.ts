@@ -3,11 +3,13 @@ import { flushSync } from "react-dom";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, lastAssistantMessageIsCompleteWithToolCalls } from "ai";
 import { createDriver, type Driver, type Question } from "@/lib/assistant/drive";
+import { describePurchases } from "@/lib/assistant/look";
 import { readSettings } from "@/lib/assistant/settings";
 import { flyHome, pointAt, setBoard } from "@/lib/assistant/stage";
 import type { AssistantMessage, ToolName } from "@/lib/assistant/tools";
 import { forgetToken, getToken } from "@/lib/api";
-import { ensureHistory, useAccountCount } from "@/lib/account-read";
+import { accountBooks } from "@/lib/account-books";
+import { ensureHistory, hasHistory } from "@/lib/account-read";
 import { useBudget } from "@/lib/budget-context";
 import { useDashboardView } from "@/lib/url-state";
 
@@ -15,13 +17,13 @@ import { useDashboardView } from "@/lib/url-state";
 const MOST_REMEMBERED = 30;
 
 /** From a question of the person's on, without what the site looked like back then. */
-export function trimConversation(messages: AssistantMessage[]): AssistantMessage[] {
+export function trimConversation(messages: AssistantMessage[], screen?: string): AssistantMessage[] {
   let recent = messages.slice(-MOST_REMEMBERED);
   const first = recent.findIndex(({ role }) => role === "user");
   recent = recent.slice(Math.max(0, first));
   const latest = recent.findLastIndex(({ role }) => role === "user");
   return recent.map((message, index) =>
-    index === latest ? { ...message, metadata: { screen: message.metadata?.screen } } : { ...message, metadata: undefined });
+    index === latest ? { ...message, metadata: { screen: screen ?? message.metadata?.screen } } : { ...message, metadata: undefined });
 }
 
 async function send(url: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -54,10 +56,16 @@ const describeTalk = (spoken: string) =>
 
 export type Asked = Question & { answer: (isAllowed: boolean) => void };
 
+/** What there is to ask about, read while a question is on its way. The same for all of one request. */
+let summary: { run: string; text: Promise<string> } | null = null;
+function startSummary(run: string) {
+  summary = { run, text: accountBooks.summarize().then(describePurchases, () => "Purchases: ask query_purchases") };
+}
+const readSummary = async (run?: string) => (summary?.run === run ? summary?.text : undefined);
+
 /** The conversation, and the driver that carries out what comes back. */
 export function useAssistant() {
   const budget = useBudget();
-  const total = useAccountCount();
   const view = useDashboardView();
   const latest = useRef({ budget, view });
   useLayoutEffect(() => {
@@ -74,6 +82,8 @@ export function useAssistant() {
   const getDriver = useCallback((): Driver => {
     driver.current ??= createDriver({
       budget: () => latest.current.budget,
+      books: accountBooks,
+      hasHistory,
       page: () => latest.current.view,
       apply: (change) => flushSync(change),
       isManual: () => readSettings().isManual,
@@ -97,10 +107,11 @@ export function useAssistant() {
       new DefaultChatTransport<AssistantMessage>({
         api: "/api/assistant",
         fetch: send as typeof fetch,
-        prepareSendMessagesRequest: ({ messages }) => {
+        prepareSendMessagesRequest: async ({ messages }) => {
           // The same all through a request, whatever is picked meanwhile
-          const { model, effort } = messages.findLast(({ role }) => role === "user")?.metadata ?? {};
-          return { body: { messages: trimConversation(messages), model, effort } };
+          const { model, effort, run, screen } = messages.findLast(({ role }) => role === "user")?.metadata ?? {};
+          const purchases = await readSummary(run);
+          return { body: { messages: trimConversation(messages, purchases ? `${screen}\n${purchases}` : screen), model, effort } };
         },
       }),
     [],
@@ -117,8 +128,8 @@ export function useAssistant() {
       setWorking((count) => count + 1);
       if (toolName !== "query_purchases" && toolName !== "calculate" || JSON.stringify(input).includes('"present"')) setIsFolded(true);
       queue.current = queue.current.then(async () => {
-        const needsHistory = toolName === "query_purchases" || toolName === "organize_purchases" ||
-          (toolName === "show" && (input as { page?: string })?.page === "explore");
+        // Explore draws every purchase. Everything else is asked where the purchases are.
+        const needsHistory = toolName === "show" && (input as { page?: string })?.page === "explore";
         const output = needsHistory && !await ensureHistory().catch(() => false)
           ? { did: "Couldn’t load purchase history", problem: "Please try again." }
           : await getDriver().run(toolName as ToolName, input);
@@ -156,11 +167,8 @@ export function useAssistant() {
     const run = crypto.randomUUID();
     beginRun(run, said.length > 40 ? `${said.slice(0, 39).trimEnd()}…` : said);
     const screen = getDriver().describeScreen();
-    const context = total > budget.spending.transactions.length
-      ? screen.replace(/Purchases: [^\n]*(\nShops: [^\n]*)?$/, () =>
-        `Purchases: ${total} in the account. Use query_purchases for the complete history.`)
-      : screen;
-    void sendMessage({ text: said, metadata: { screen: context + (aloud ? describeTalk(aloud.spoken) : ""), run, model, effort } });
+    startSummary(run);
+    void sendMessage({ text: said, metadata: { screen: screen + (aloud ? describeTalk(aloud.spoken) : ""), run, model, effort } });
   };
 
   const halt = () => {

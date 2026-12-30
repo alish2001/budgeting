@@ -172,9 +172,10 @@ function RowSummary({
 export function describePay(pay: PayDetails, multiplier: number): string {
   const { takeHome, ownRrsp, employerRrsp } = getMonthlyPay(pay);
   const rrsp = ownRrsp + employerRrsp;
+  const stock = pay.grants ? ", plus stock" : "";
   return rrsp > 0
-    ? `${formatWholeMoney(takeHome * multiplier)} take-home + ${formatWholeMoney(rrsp * multiplier)} RRSP`
-    : `Take-home from ${formatWholeMoney(pay.gross)} a year`;
+    ? `${formatWholeMoney(takeHome * multiplier)} take-home + ${formatWholeMoney(rrsp * multiplier)} RRSP${stock}`
+    : `Take-home from ${formatWholeMoney(pay.gross)} a year${stock}`;
 }
 
 /** Move focus among rows and add fields, in reading order. */

@@ -1,5 +1,5 @@
 import { insertRows, type Database, type Db } from "@/backend/db";
-import type { AssetRef, ImportBatch } from "@/backend/imports/batch";
+import { assetKey, codeOf, type AssetRef, type ImportBatch } from "@/backend/imports/batch";
 import { toUuid } from "@/backend/ids";
 import { merchantKey } from "@/lib/spending";
 
@@ -18,8 +18,6 @@ export interface Stored extends ImportCounts {
   /** Rows that are new, or that the source put in another category. */
   unsorted: string[];
 }
-
-export const assetKey = ({ kind, symbol, market }: AssetRef) => `${market ?? kind}:${symbol.toUpperCase()}`;
 
 /** Stores what a source brought in. Bringing the same thing in twice changes nothing. */
 export async function writeBatch(
@@ -193,7 +191,7 @@ export function saveRecords(
 /** Shared assets by key, adding the ones nobody has held before. */
 export async function findAssets(database: Database, wanted: AssetRef[]): Promise<Map<string, string>> {
   const unique = [...new Map(wanted.map((asset) => [assetKey(asset), asset])).values()];
-  const codes = unique.map((asset) => ({ scheme: asset.market ?? asset.kind, code: asset.symbol.toUpperCase() }));
+  const codes = unique.map(codeOf);
   return database.asSystem(async (db) => {
     const read = async () => {
       const rows = await db.query<{ scheme: string; code: string; asset_id: string }>(
@@ -201,12 +199,24 @@ export async function findAssets(database: Database, wanted: AssetRef[]): Promis
            on r.scheme = c.scheme and r.code = c.code`, [JSON.stringify(codes)]);
       return new Map(rows.map(({ scheme, code, asset_id }) => [`${scheme}:${code}`, asset_id]));
     };
-    const known = await read();
+    let known = await read();
+    // Coins used to be known only by ticker. The first to bring its id is the same one.
+    const named = unique.flatMap((asset) =>
+      asset.coinId && !known.has(assetKey(asset)) ? [{ code: asset.coinId, symbol: asset.symbol.toUpperCase() }] : []);
+    if (named.length > 0) {
+      await db.query(
+        `insert into asset_codes (scheme, code, asset_id)
+         select distinct on (c.asset_id) 'coingecko', n.code, c.asset_id from jsonb_to_recordset($1::jsonb) as n(code text, symbol text)
+         join asset_codes c on c.scheme = 'crypto' and c.code = n.symbol
+         where not exists (select 1 from asset_codes o where o.asset_id = c.asset_id and o.scheme = 'coingecko')
+         on conflict do nothing`, [JSON.stringify(named)]);
+      known = await read();
+    }
     const added = unique.flatMap((asset, index) => {
       const { scheme, code } = codes[index];
       if (known.has(`${scheme}:${code}`)) return [];
       return [{
-        id: crypto.randomUUID(), kind: asset.kind, symbol: code, name: asset.name ?? code, scheme, code,
+        id: crypto.randomUUID(), kind: asset.kind, symbol: asset.symbol.toUpperCase(), name: asset.name ?? asset.symbol.toUpperCase(), scheme, code,
         quote: asset.kind === "currency" ? "USD" : (asset.quote ?? "USD").toUpperCase(),
       }];
     });

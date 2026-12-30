@@ -7,13 +7,21 @@ import { AmountSlider, MonthField, NumberField, SelectField, TextField } from "@
 import { Reveal } from "@/components/dashboard/reveal";
 import { Segmented } from "@/components/dashboard/segmented";
 import { Button } from "@/components/ui/button";
+import { PriceFields, ScheduleFields, withSchedule } from "@/components/dashboard/vesting-fields";
 import { Slider } from "@/components/ui/slider";
-import { DEFAULT_LOAN, hasAmount } from "@/lib/lab";
-import { formatPercent } from "@/lib/utils";
-import type { CashScenario, PurchaseScenario, Scenario, ScenarioLoan } from "@/types/budget";
+import { REGIONS, type RegionCode } from "@/lib/canada-tax";
+import { DEFAULT_LOAN, hasAmount, HOLDS, SHARES_HELD, withGross } from "@/lib/lab";
+import { pickSalary, type LabOwn } from "@/lib/lab-own";
+import { estimateGross } from "@/lib/pay";
+import { formatPercent, formatWholeMoney } from "@/lib/utils";
+import type {
+  CashScenario, GrantScenario, PayScenario, PurchaseScenario, Scenario, ScenarioLoan, SharesScenario, Vesting,
+} from "@/types/budget";
 
 interface ScenarioEditorProps {
   scenario: Scenario;
+  /** The salaries and investments it can be tied to. */
+  own?: LabOwn;
   color: string;
   thisMonth: string;
   onChange: (scenario: Scenario) => void;
@@ -23,9 +31,12 @@ interface ScenarioEditorProps {
   onRemove: () => void;
 }
 
+const NOTHING_OWN: LabOwn = { salaries: [], investments: [] };
+
 /** Every edit counts straight away, so the figures above follow along. */
 export function ScenarioEditor({
   scenario,
+  own = NOTHING_OWN,
   color,
   thisMonth,
   onChange,
@@ -60,6 +71,12 @@ export function ScenarioEditor({
     >
       {scenario.kind === "cash" ? (
         <CashFields scenario={scenario} color={color} thisMonth={thisMonth} onChange={onChange} />
+      ) : scenario.kind === "pay" ? (
+        <PayFields scenario={scenario} own={own} color={color} thisMonth={thisMonth} onChange={onChange} />
+      ) : scenario.kind === "shares" ? (
+        <SharesFields scenario={scenario} own={own} color={color} thisMonth={thisMonth} onChange={onChange} />
+      ) : scenario.kind === "grant" ? (
+        <GrantFields scenario={scenario} own={own} color={color} thisMonth={thisMonth} onChange={onChange} />
       ) : (
         <PurchaseFields scenario={scenario} color={color} thisMonth={thisMonth} onChange={onChange} />
       )}
@@ -155,6 +172,239 @@ function CashFields({
         thisMonth={thisMonth}
         onChange={(startMonth) => onChange({ ...scenario, startMonth })}
       />
+    </>
+  );
+}
+
+/** Only there when there's something to choose. */
+function SalarySource({
+  scenario,
+  own,
+  onChange,
+}: {
+  scenario: PayScenario | SharesScenario | GrantScenario;
+  own: LabOwn;
+  onChange: (scenario: Scenario) => void;
+}) {
+  const { pay, incomeId, isEstimated } = scenario;
+  return (
+    <>
+      {own.salaries.length > 1 && (
+        <SelectField
+          label={scenario.kind === "pay" ? "Whose pay" : "Taxed on top of"}
+          value={incomeId ?? ""}
+          options={own.salaries.map((salary) => ({ value: salary.incomeId ?? "", label: salary.label }))}
+          onChange={(id) => {
+            const salary = own.salaries.find((one) => one.incomeId === id);
+            if (!salary) return;
+            const next = { ...scenario, ...pickSalary(salary) };
+            onChange(next.kind === "pay" ? withGross(next, next.gross) : next);
+          }}
+        />
+      )}
+      {(isEstimated || pay.gross === 0) && (
+        <SelectField
+          label="Province or territory"
+          value={pay.region}
+          options={Object.entries(REGIONS).map(([value, { name }]) => ({ value: value as RegionCode, label: name }))}
+          onChange={(region) => {
+            const salary = own.salaries.find((one) => one.incomeId === incomeId);
+            const gross = salary ? estimateGross(salary.takeHome ?? 0, region) : pay.gross;
+            onChange({ ...scenario, pay: { ...pay, region, gross } });
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function PayFields({
+  scenario,
+  own,
+  color,
+  thisMonth,
+  onChange,
+}: {
+  scenario: PayScenario;
+  own: LabOwn;
+  color: string;
+  thisMonth: string;
+  onChange: (scenario: Scenario) => void;
+}) {
+  return (
+    <>
+      <div className={PAIR}>
+        <TextField
+          label="Name"
+          value={scenario.label}
+          placeholder="Raise, new job…"
+          onChange={(label) => onChange({ ...scenario, label })}
+        />
+        <NumberField
+          label="New salary a year"
+          value={scenario.gross}
+          placeholder="$0"
+          onChange={(gross) => onChange(withGross(scenario, gross))}
+        />
+      </div>
+      <AmountSlider
+        label="Salary slider"
+        value={scenario.gross}
+        atLeast={scenario.pay.gross * 2}
+        color={color}
+        onChange={(gross) => onChange(withGross(scenario, gross))}
+      />
+      <MonthField
+        label="Starting"
+        value={scenario.startMonth}
+        thisMonth={thisMonth}
+        onChange={(startMonth) => onChange({ ...scenario, startMonth })}
+      />
+      {(own.salaries.length > 1 || scenario.isEstimated) && (
+        <div className={PAIR}>
+          <SalarySource scenario={scenario} own={own} onChange={onChange} />
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground">
+        Before tax. You make {scenario.isEstimated ? "about " : ""}
+        {formatWholeMoney(scenario.pay.gross)} now
+        {scenario.isEstimated ? ", worked back from the take-home pay in your plan" : ""}.
+      </p>
+    </>
+  );
+}
+
+function SharesFields({
+  scenario,
+  own,
+  color,
+  thisMonth,
+  onChange,
+}: {
+  scenario: SharesScenario;
+  own: LabOwn;
+  color: string;
+  thisMonth: string;
+  onChange: (scenario: Scenario) => void;
+}) {
+  const set = (patch: Partial<SharesScenario>) => onChange({ ...scenario, ...patch });
+  const { holds } = scenario;
+  return (
+    <>
+      <div className={PAIR}>
+        <TextField label="Company" value={scenario.label} placeholder="Where you work…" onChange={(label) => set({ label })} />
+        <NumberField label="Price they reach" value={scenario.price} placeholder="$0" onChange={(price) => set({ price })} />
+      </div>
+      <AmountSlider
+        label="Share price slider"
+        value={scenario.price}
+        atLeast={10}
+        color={color}
+        onChange={(price) => set({ price })}
+      />
+      <Segmented
+        label="What you have"
+        size="sm"
+        className="w-full"
+        value={holds}
+        options={SHARES_HELD.map((value) => ({ value, label: HOLDS[value].label }))}
+        onChange={(next) => set({ holds: next })}
+      />
+      <div className={PAIR}>
+        <NumberField
+          label="How many"
+          unit="count"
+          value={scenario.count}
+          placeholder="0"
+          className={holds === "units" ? "col-span-2" : undefined}
+          onChange={(count) => set({ count })}
+        />
+        {holds !== "units" && (
+          <NumberField
+            label={holds === "options" ? "Exercise price" : "What each cost you"}
+            value={scenario.cost}
+            onChange={(cost) => set({ cost })}
+          />
+        )}
+      </div>
+      <MonthField
+        label="When"
+        value={scenario.startMonth}
+        thisMonth={thisMonth}
+        onChange={(startMonth) => set({ startMonth })}
+      />
+      <div className={PAIR}>
+        {own.investments.length > 0 && (
+          <SelectField
+            label="Already in what you own?"
+            value={scenario.counted?.assetId ?? ""}
+            options={[
+              { value: "", label: "No" },
+              ...own.investments.map(({ assetId, label }) => ({ value: assetId, label })),
+            ]}
+            onChange={(id) => {
+              const found = own.investments.find(({ assetId }) => assetId === id);
+              set({ counted: found && { assetId: id, value: found.value, annualRate: found.annualRate } });
+            }}
+          />
+        )}
+        <SalarySource scenario={scenario} own={own} onChange={onChange} />
+      </div>
+    </>
+  );
+}
+
+function GrantFields({
+  scenario,
+  own,
+  color,
+  thisMonth,
+  onChange,
+}: {
+  scenario: GrantScenario;
+  own: LabOwn;
+  color: string;
+  thisMonth: string;
+  onChange: (scenario: Scenario) => void;
+}) {
+  const { vesting } = scenario;
+  const set = (patch: Partial<Vesting>) => onChange({ ...scenario, vesting: withSchedule(vesting, patch) });
+  return (
+    <>
+      <div className={PAIR}>
+        <TextField
+          label="Name"
+          value={scenario.label}
+          placeholder="Refresher, new job…"
+          onChange={(label) => onChange({ ...scenario, label })}
+        />
+        <NumberField
+          label="Shares in all"
+          unit="count"
+          value={vesting.shares}
+          placeholder="0"
+          onChange={(shares) => set({ shares })}
+        />
+      </div>
+      <AmountSlider
+        label="Shares slider"
+        value={vesting.shares}
+        atLeast={100}
+        color={color}
+        onChange={(shares) => set({ shares })}
+      />
+      <div className={PAIR}>
+        <PriceFields value={vesting} onChange={set} />
+        <ScheduleFields value={vesting} onChange={set}>
+          <MonthField
+            label="Starting"
+            value={scenario.startMonth}
+            thisMonth={thisMonth}
+            onChange={(startMonth) => onChange({ ...scenario, startMonth })}
+          />
+        </ScheduleFields>
+        <SalarySource scenario={scenario} own={own} onChange={onChange} />
+      </div>
     </>
   );
 }
