@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { MotionConfig } from "framer-motion";
 import { createRemoteSource } from "@/backend/money-source";
 import { openPageDatabase, type PageSource } from "@/components/rewind/page-database";
 import { Rewind } from "@/components/rewind/rewind";
-import { SignIn } from "@/components/rewind/sign-in";
 import { getToken } from "@/lib/api";
 import { HAS_BACKEND } from "@/lib/has-backend";
 import { localToday } from "@/lib/bank-csv";
@@ -36,14 +36,18 @@ function InPage({ today }: { today: string }) {
 
 function SignedIn({ today }: { today: string }) {
   const source = useMemo(() => createRemoteSource(), []);
-  const [isIn, setIsIn] = useState<boolean | null>(null);
+  const router = useRouter();
+  const [isIn, setIsIn] = useState(false);
 
   useEffect(() => {
-    getToken().then((token) => setIsIn(token !== null), () => setIsIn(false));
-  }, []);
+    getToken().then(
+      (token) => (token ? setIsIn(true) : router.replace("/sign-in?next=/rewind")),
+      // Rewind says so itself when the server can't be reached
+      () => setIsIn(true),
+    );
+  }, [router]);
 
-  if (isIn === null) return null;
-  return isIn ? <Rewind source={source} today={today} isSample={false} /> : <SignIn onDone={() => setIsIn(true)} />;
+  return isIn ? <Rewind source={source} today={today} isSample={false} /> : null;
 }
 
 const emptySubscribe = () => () => {};

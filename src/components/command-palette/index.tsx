@@ -36,10 +36,13 @@ import {
   Receipt,
   History,
   ZoomIn,
+  LogIn,
+  Settings,
 } from "lucide-react";
 import type { BudgetLineItem, IncomeItem } from "@/types/budget";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { useBudget } from "@/lib/budget-context";
+import { useOwner } from "@/lib/account";
 import { useLunchMoneySync } from "@/lib/lunch-money-sync";
 import { HAS_BACKEND } from "@/lib/has-backend";
 import {
@@ -93,6 +96,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const { theme, setTheme } = useTheme();
   const router = useRouter();
+  const owner = useOwner();
   const { designLanguage, setDesignLanguage } = useDesignLanguage();
   const {
     state,
@@ -289,6 +293,13 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
         case "rewind":
           closePalette();
           router.push("/rewind");
+          break;
+        case "settings":
+          closePalette();
+          setDashboardView("settings");
+          break;
+        case "sign-in":
+          router.push("/sign-in");
           break;
         case "toggle-theme":
           setTheme(theme === "dark" ? "light" : "dark");
@@ -730,6 +741,18 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                           <History className="size-4" />
                           <span className="flex-1">{HAS_BACKEND ? "Rewind Net Worth" : "Rewind Made-up Net Worth"}</span>
                         </Command.Item>
+                        {HAS_BACKEND && (
+                          <Command.Item value="Settings" keywords={["account", "profile", "name", "password", "sign out", "log out"]} onSelect={() => handleSelect("settings")} className={itemClass}>
+                            <Settings className="size-4" />
+                            <span className="flex-1">Settings</span>
+                          </Command.Item>
+                        )}
+                        {HAS_BACKEND && !owner && (
+                          <Command.Item value="Sign in" keywords={["log in", "account", "sign up"]} onSelect={() => handleSelect("sign-in")} className={itemClass}>
+                            <LogIn className="size-4" />
+                            <span className="flex-1">Sign In</span>
+                          </Command.Item>
+                        )}
                       </Command.Group>
 
                       <Command.Group heading="Actions" className={groupClass}>

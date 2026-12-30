@@ -18,6 +18,8 @@ import { Button } from "@/components/ui/button";
 import { readStoredPlanHasData, useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
 import { isSamplePlan } from "@/lib/sample-plan";
+import { readStoredLens } from "@/lib/lens-storage";
+import { signOut } from "@/lib/account";
 import { hasSeenTour, markTourSeen } from "@/lib/tour-storage";
 import { loadLater } from "@/lib/load-later";
 import { HAS_BACKEND } from "@/lib/has-backend";
@@ -31,6 +33,10 @@ import {
 
 const LensView = loadLater(() =>
   import("@/components/dashboard/lens-view").then((module) => module.LensView),
+);
+
+const SettingsView = loadLater(() =>
+  import("@/components/account/settings-view").then((module) => module.SettingsView),
 );
 
 const DashboardOverlays = loadLater(() =>
@@ -116,6 +122,11 @@ export function Dashboard() {
     URL.revokeObjectURL(url);
   }, [createBackup]);
 
+  /** Straight out, unless something would be lost. */
+  const leave = useCallback(async () => {
+    if (readStoredLens() || (await signOut()) !== "done") setDialog("sign-out");
+  }, []);
+
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [view]);
@@ -164,19 +175,20 @@ export function Dashboard() {
       </a>
       <TopBar
         // Lab keeps its own result in view, and the plan’s figures don’t describe real purchases
-        showSummary={!isHeroVisible && !["lab", "transactions", "explore"].includes(view)}
+        showSummary={!isHeroVisible && !["lab", "transactions", "explore", "settings"].includes(view)}
         isRenaming={isRenaming}
         onRenamingChange={setIsRenaming}
         onOpen={setDialog}
         onOpenPalette={openPalette}
         onDownloadBackup={downloadBackup}
         onStartTour={startTour}
+        onSignOut={leave}
       />
       <main id="main" className="mx-auto max-w-6xl px-4 pb-32 pt-6 sm:px-6 sm:pt-12 md:pb-16">
         <h1 className="sr-only">{state.name ?? "Your plan"}</h1>
         <AnimatePresence initial={false}>
           {/* Lab names the sample plan itself */}
-          {isSamplePlan(state) && hasData && view !== "lab" && view !== "explore" && (
+          {isSamplePlan(state) && hasData && !["lab", "explore", "settings"].includes(view) && (
             <Reveal key="sample">
               <div className="mb-8 flex items-center gap-4 rounded-xl bg-muted py-2 pl-4 pr-2 text-sm">
                 <p className="min-w-0 flex-1 text-muted-foreground">
@@ -200,6 +212,9 @@ export function Dashboard() {
           >
             {view === "transactions" && <TransactionsView />}
             {view === "explore" && <LensView />}
+            {view === "settings" && (
+              <SettingsView onOpen={setDialog} onDownloadBackup={downloadBackup} onSignOut={leave} />
+            )}
             {view === "plan" && (
               <PlanView
                 heroRef={heroRef}

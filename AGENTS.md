@@ -26,7 +26,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Custom categories** with nested subcategories, optional targets, drag and drop, and an Unassigned lane
 - **Saved plans** and a **sample plan** to explore, two design languages (Delight / Cyberpunk) in light and dark
 - **First-visit tour**: tips that point at the real controls, never block the page, and move on as you do each step; Esc skips it, the ⋯ menu brings it back
-- **Local only**: everything lives in localStorage; Vercel Analytics receives URLs with shared plans removed
+- **Local first**: everything lives in localStorage, and in your account too if the site has a database and you sign in; Vercel Analytics receives URLs with shared plans removed
 
 ## 🛠 Tech Stack
 
@@ -483,6 +483,10 @@ Off unless the app is built with `NEXT_PUBLIC_BACKEND=on` and runs with `DATABAS
 - **Saved keys** (`vault.ts`): sealed with `KEYS_SECRET`, in `connection_keys`, which only `asSystem` can read. The API says whether there is one, never what it is
 - **Imports bump `plans.revision`**: a save sends everything the app knows, so one made before it saw an import would delete it
 - **Login is separate** (`auth.ts`): the site signs in under `/api/auth` and gets a 15-minute token; every other request carries it (`callApi` in `src/lib/api.ts`), and the backend only checks its signature. So the backend can be rewritten in any language against the same `/api` addresses, and login can move, without the site or the tables changing. Neon’s hosted Better Auth is used where `NEON_AUTH_BASE_URL` is set, our own everywhere else (Docker, or after leaving Neon)
+- **Accounts are optional** (`src/lib/account.ts`, `src/components/account/`): signed out, everything works and stays in the browser. `/sign-in` signs in, signs up and resets passwords; `?view=settings` holds the profile, password, Lunch Money key, looks and backups. None of it shows without a backend
+- **Whose data a browser holds** (`src/lib/device.ts`): `oversight-owner` is the person the stored plan belongs to. `callApi` refuses a token for anyone else, so two people on one browser never mix. Signing out saves first (it asks if that fails), then removes every `oversight-*` key except those in `STAYS`: name new personal keys that way and they go too. After `forgetDevice()` the page may neither store nor send anything, and has to load afresh. Other tabs reload when the owner changes
+- **A plan made before signing in** goes into a new account. If the account already has one, the browser’s becomes a saved plan, and its transactions and assets are added
+- **Testing accounts**: `tests/e2e/accounts.spec.ts` is skipped unless `TEST_ACCOUNTS=1`, because it needs a site built with a database
 - **Staying able to leave Neon**: refer to people only by id, with no foreign keys into `neon_auth`, no `auth.uid()`, and none of Neon’s Data API, Functions or Realtime
 - **Previews** (`scripts/vercel-build.ts`): a preview with a database switches storage on, runs the migrations and adds the made-up sample. The live site stays off until `NEXT_PUBLIC_BACKEND=on` is set for Production. Neon’s Vercel integration gives each git branch its own database copy, and has to have `NEON_AUTH_BASE_URL` ticked in its settings. Neon only lets people sign in from addresses on its trusted list: the integration adds each deployment’s own address, but not the `-git-<branch>` one. Previews copy Neon’s default branch, which is also the live database: fine while the only real money in it is Ali’s, to be revisited before anyone else’s goes in. `bun run db sample` adds nothing to a database where anyone but the demo person has accounts
 - **Changing the schema**: add a new numbered migration, never edit one that has run on real data

@@ -110,7 +110,8 @@ export function clearSharedFromUrl(): void {
 
 /** Remove a shared plan from a URL before it is reported to analytics. */
 export function redactBudgetFromUrl(rawUrl: string): string {
-  return rawUrl.replace(/([?&])budget=[^&#]*&?/, "$1").replace(/#.*$/, "").replace(/[?&]$/, "");
+  // A password reset link carries a token
+  return rawUrl.replace(/([?&])(?:budget|token)=[^&#]*&?/g, "$1").replace(/#.*$/, "").replace(/[?&]$/, "");
 }
 
 export function getBudgetPreview(data: SerializedBudgetV4): BudgetPreview {
