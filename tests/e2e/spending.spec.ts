@@ -190,3 +190,37 @@ test("a category can be kept for transfers, out of the plan’s totals", async (
   await page.getByRole("menuitem", { name: "Counts as transfers" }).click();
   await expect.poll(() => spending.innerText()).toBe(before);
 });
+
+test("a transfer to a planned debt counts as its payment", async ({ page }) => {
+  await page.getByRole("button", { name: "Add debt" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Payment", { exact: true }).selectOption({ label: "Rent ($2,000)" });
+  await dialog.getByLabel("You owe").fill("24000");
+  await dialog.getByRole("button", { name: "Add debt" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.goto("/?view=transactions&month=2026-12");
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Bank CSV file" }).click();
+  await page.getByLabel("Bank CSV files").setInputFiles({
+    name: "loan.csv", mimeType: "text/csv", buffer: Buffer.from("12/10/2026,LOAN 4411,1900.00,,3000.00\n12/12/2026,LOBLAWS,40.00,,2960.00"),
+  });
+  await page.getByRole("button", { name: "Import 2" }).click();
+  await expect(dialog).toHaveCount(0);
+  const picker = page.getByLabel("Where LOAN 4411 belongs");
+  await picker.selectOption({ label: "Transfer between my accounts" });
+  await expect(page.getByRole("button", { name: "Transfers 1 · $1,900" })).toBeVisible();
+  await page.getByRole("button", { name: "Transfers 1 · $1,900" }).click();
+  await page.getByRole("button", { name: /LOAN 4411/ }).click();
+  await picker.locator("optgroup[label='Transfer to'] option", { hasText: "Rent" }).evaluate((option: HTMLOptionElement) => {
+    const select = option.closest("select")!;
+    select.value = option.value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+
+  await expect(page.getByRole("region", { name: "Transfers" })).toHaveCount(0);
+  const plan = page.getByRole("region", { name: "Planned and actual" });
+  await plan.getByRole("button", { name: /^Needs/ }).click();
+  await expect(plan.getByText("$1,900 of $2,000")).toBeVisible();
+  await expect(page.getByRole("main")).toContainText("$1,940");
+});

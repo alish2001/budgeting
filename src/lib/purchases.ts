@@ -3,6 +3,7 @@ import { getCategoryPath, isSavingsCategory } from "@/lib/budget-plan";
 import { useBudget } from "@/lib/budget-context";
 import { UNSORTED, type Lens, type LensMerchant, type LensPurchase, type LensTags } from "@/lib/lens";
 import { CATEGORY_SEPARATOR, createResolver, merchantKey, NOT_SPENDING, type SpendingLog, type Transaction } from "@/lib/spending";
+import { getDebtPayments } from "@/lib/transfers";
 import type { BudgetPlan } from "@/types/budget";
 
 /** Top levels that don’t say what something was, the way Food does. */
@@ -41,9 +42,12 @@ function getSharedPath(paths: string[][]): string[] {
  */
 export function describePurchases(plan: BudgetPlan, log: SpendingLog): Lens | null {
   const resolve = createResolver(plan, log);
+  const payments = getDebtPayments(plan, log);
   const items = new Map(plan.budgetItems.map((item) => [item.id, item]));
-  const spent = log.transactions.flatMap((transaction) => {
-    const place = resolve(transaction.target);
+  const spent = log.transactions.flatMap((line) => {
+    const payment = payments.get(line.id);
+    const transaction = payment ? { ...line, amount: payment.amount } : line;
+    const place = payment ?? resolve(line.target);
     if (place === NOT_SPENDING || (place && isSavingsCategory(plan, place.categoryId))) return [];
     const planned = [
       ...getCategoryPath(plan, place?.categoryId ?? "").map(({ name }) => name),
