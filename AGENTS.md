@@ -89,7 +89,7 @@ The application provides real-time visualization, income tracking, and detailed 
 ## 📁 Project Structure
 
 ```
-budgeting/
+oversight/
 ├── src/
 │   ├── app/                    # Next.js App Router
 │   │   ├── layout.tsx          # Root layout with ThemeProvider + DesignLanguageProvider
@@ -225,7 +225,7 @@ budgeting/
 ```bash
 # Clone the repository (if applicable)
 git clone <repository-url>
-cd budgeting
+cd oversight
 
 # Install dependencies
 bun install
