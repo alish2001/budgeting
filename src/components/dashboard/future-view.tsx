@@ -5,7 +5,7 @@ import NumberFlow from "@number-flow/react";
 import { AnimatePresence, useReducedMotion } from "framer-motion";
 import { ChevronDown } from "lucide-react";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
-import { EmptyView } from "@/components/dashboard/flow-view";
+import { EmptyView } from "@/components/dashboard/empty-view";
 import { FutureField, STEP } from "@/components/dashboard/future-field";
 import { Money } from "@/components/dashboard/money";
 import { NetWorthBreakdown } from "@/components/dashboard/net-worth-breakdown";

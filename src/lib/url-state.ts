@@ -5,10 +5,10 @@ import {
   getBudgetCodeFromUrl,
   getLabCodeFromUrl,
 } from "@/lib/budget-serialization";
-import { ALL, readRange, RECENT, thisMonth, type DateRange } from "@/lib/date-range";
+import { readRange, RECENT, thisMonth, type DateRange } from "@/lib/date-range";
 
-/** Exploring spending and settings have views of their own but no tabs. */
-export type DashboardView = "overview" | "plan" | "flow" | "future" | "lab" | "explore" | "settings";
+/** Settings have a view of their own but no tab. */
+export type DashboardView = "overview" | "plan" | "flow" | "future" | "lab" | "settings";
 export const DASHBOARD_VIEWS: DashboardView[] = ["overview", "plan", "flow", "future", "lab"];
 
 const CHANGE_EVENT = "oversight:urlchange";
@@ -21,9 +21,11 @@ function subscribe(onChange: () => void) {
 
 function readView(): DashboardView {
   const view = new URLSearchParams(window.location.search).get("view");
-  if (view === "explore" || view === "settings") return view;
+  if (view === "settings") return view;
   // What Overview was called before
   if (view === "transactions") return "overview";
+  // Exploring had a page of its own before Flow showed purchases.
+  if (view === "explore") return "flow";
   return DASHBOARD_VIEWS.find((candidate) => candidate === view) ?? "plan";
 }
 
@@ -82,7 +84,7 @@ export function setListShape(shape: ListShape): void {
 }
 
 /** Where each page starts. A month that only just began has nothing to flow yet. */
-const getUsualRange = (view: DashboardView) => (view === "flow" ? RECENT : view === "explore" ? ALL : thisMonth().code);
+const getUsualRange = (view: DashboardView) => (view === "flow" ? RECENT : thisMonth().code);
 
 /** Older links name a single month. */
 function readRangeCode(): string {
@@ -103,6 +105,30 @@ export function setRange({ code }: DateRange): void {
   url.searchParams.set("range", code);
   // What the entry remembers stays, such as how far someone zoomed in.
   window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+  window.dispatchEvent(new Event(CHANGE_EVENT));
+}
+
+/** Flow of the plan, or of what was really spent. */
+export type FlowSide = "planned" | "actual";
+
+function readFlowSide(): FlowSide | null {
+  const query = new URLSearchParams(window.location.search);
+  const side = query.get("show");
+  if (side === "planned" || side === "actual") return side;
+  return query.get("view") === "explore" ? "actual" : null;
+}
+
+/** The side somebody asked for. Null leaves it to what there is to show: see `useFlowSide`. */
+export function useAskedFlowSide(): FlowSide | null {
+  return useSyncExternalStore(subscribe, readFlowSide, () => null);
+}
+
+export function openFlow(side: FlowSide): void {
+  const url = new URL(window.location.href);
+  const isOpen = readView() === "flow";
+  url.searchParams.set("view", "flow");
+  url.searchParams.set("show", side);
+  window.history[isOpen ? "replaceState" : "pushState"](isOpen ? window.history.state : null, "", url.pathname + url.search);
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 

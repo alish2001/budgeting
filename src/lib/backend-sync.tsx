@@ -6,8 +6,8 @@ import { CloudOff } from "lucide-react";
 import type { AppChanges, StoredState } from "@/backend/plan-store";
 import { fetchPerson, useOwner } from "@/lib/account";
 import { callApi } from "@/lib/api";
-import { getMissing, getMonths, getScope } from "@/lib/date-range";
-import { useDashboardView, useRange } from "@/lib/url-state";
+import { getMissing, getMonths, getScope, thisMonth } from "@/lib/date-range";
+import { useAskedFlowSide, useDashboardView, useRange } from "@/lib/url-state";
 import { askAccount, setAccountBooks, UNREACHABLE, type Loaded } from "@/lib/account-books";
 import { BooksProblem } from "@/lib/assistant/books";
 import { publishMonths, readAccount, readMonth, setAccountCount, setHistoryLoader, type MonthRows } from "@/lib/account-read";
@@ -56,7 +56,11 @@ export function BackendSync() {
   const lunchMoney = useLunchMoneySync();
   const view = useDashboardView();
   const range = useRange();
-  const scope = view === "explore" || (typeof location !== "undefined" && location.pathname === "/wrapped") ? "all" : getScope(range);
+  const isPlanOnly = useAskedFlowSide() === "planned" && view === "flow";
+  const scope = typeof location !== "undefined" && location.pathname === "/wrapped"
+    ? "all"
+    // The plan's own flow needs no purchases
+    : getScope(isPlanOnly ? thisMonth() : range);
   const wanted = useRef(scope);
   const loaded = useRef(new Set<string>());
   /** Single purchases that are here without the rest of their month. */

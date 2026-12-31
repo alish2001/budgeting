@@ -13,7 +13,7 @@ export function BootShell() {
         Loading…
       </p>
       <div aria-hidden="true">
-        <div data-boot-in="plan empty flow future lab bare" className="border-b border-transparent pt-[env(safe-area-inset-top)]">
+        <div data-boot-in="plan empty future lab bare" className="border-b border-transparent pt-[env(safe-area-inset-top)]">
           <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:px-6 md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
             <div className="flex flex-1 items-center">
               {/* The logo draws itself in here */}
@@ -45,12 +45,12 @@ export function BootShell() {
           <Block data-boot-in="shared" className="mb-6 h-7 w-40" />
 
           <div
-            data-boot-in="plan empty flow shared"
+            data-boot-in="plan empty shared"
             className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between"
           >
             <div>
               <div className="flex items-center gap-3 text-sm text-muted-foreground">
-                <p data-boot-in="plan empty flow">You spend</p>
+                <p data-boot-in="plan empty">You spend</p>
                 <p data-boot-in="shared">Spending</p>
                 <Pill
                   optionClassName="h-7 px-3 text-xs"
@@ -72,7 +72,7 @@ export function BootShell() {
                   <Figure className="mt-1 h-8 max-w-20 text-xl sm:h-9 sm:text-2xl" />
                   <div className="mt-0.5 h-4 whitespace-nowrap text-xs">
                     {index > 0 && (
-                      <span data-boot-in="plan flow shared" className="invisible">
+                      <span data-boot-in="plan shared" className="invisible">
                         20% of income
                       </span>
                     )}

@@ -483,7 +483,6 @@ html.dark[data-design-language="delight"] {
 /* The outline shown while the app loads. The attributes come from boot-script.ts. */
 html[data-boot="plan"] .boot-shell [data-boot-in]:not([data-boot-in~="plan"]),
 html[data-boot="empty"] .boot-shell [data-boot-in]:not([data-boot-in~="empty"]),
-html[data-boot="flow"] .boot-shell [data-boot-in]:not([data-boot-in~="flow"]),
 html[data-boot="future"] .boot-shell [data-boot-in]:not([data-boot-in~="future"]),
 html[data-boot="lab"] .boot-shell [data-boot-in]:not([data-boot-in~="lab"]),
 html[data-boot="bare"] .boot-shell [data-boot-in]:not([data-boot-in~="bare"]),
