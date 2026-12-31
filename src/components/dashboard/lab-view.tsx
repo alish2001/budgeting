@@ -2,19 +2,14 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
-import { CalendarClock, Car, ChartLine, ChevronRight, House, Plus, Repeat, ShoppingBag, TrendingDown } from "lucide-react";
+import { ChevronRight, Plus } from "lucide-react";
 import { EmptyView } from "@/components/dashboard/empty-view";
 import { focusRow, LabBoard, type Horizon } from "@/components/dashboard/lab-board";
 import { NumberField } from "@/components/dashboard/lab-fields";
 import type { Box, LabFlowProps } from "@/components/dashboard/lab-flow";
+import { LAB_KINDS, LabKindMenu } from "@/components/dashboard/lab-kind-menu";
 import { LabStart } from "@/components/dashboard/lab-start";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { getTotalOwned } from "@/lib/assets";
 import { endLab, useStage } from "@/lib/assistant/stage";
 import { useBudget } from "@/lib/budget-context";
@@ -28,16 +23,6 @@ import { DEFAULT_ANNUAL_RETURN, getMonthlyContribution, MAX_ANNUAL_RATE } from "
 import { setDashboardView } from "@/lib/url-state";
 import { formatWholeMoney } from "@/lib/utils";
 import type { Scenario } from "@/types/budget";
-
-const TEMPLATES: { id: ScenarioTemplate; title: string; Icon: typeof Car }[] = [
-  { id: "car", title: "Buy a car", Icon: Car },
-  { id: "home", title: "Buy a home", Icon: House },
-  { id: "purchase", title: "Buy something", Icon: ShoppingBag },
-  { id: "pay", title: "Change in pay", Icon: TrendingDown },
-  { id: "monthly", title: "New monthly cost", Icon: Repeat },
-  { id: "shares", title: "Company stock", Icon: ChartLine },
-  { id: "grant", title: "More stock that vests", Icon: CalendarClock },
-];
 
 const NO_SCENARIOS: Scenario[] = [];
 
@@ -123,7 +108,7 @@ export function LabView({
   const add = (
     template: ScenarioTemplate,
     origin: Box,
-    tint = getStartTint(TEMPLATES.findIndex(({ id }) => id === template)),
+    tint = getStartTint(LAB_KINDS.findIndex(({ id }) => id === template)),
   ) => {
     const takenTints = saved.map(tintOf);
     const scenario = createBlankScenario(template, {
@@ -186,33 +171,23 @@ export function LabView({
         heroRef={heroRef}
         onShare={onShare}
         renderAdd={(closeEditor) => (
-          // Not modal, which would hold on to focus that the flow's first field needs
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                data-lab-add=""
-                className="mt-2 -ml-1 text-muted-foreground hover:text-foreground pointer-coarse:h-11"
-              >
-                <Plus /> Try something else
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
-              {TEMPLATES.map(({ id, title, Icon }) => (
-                <DropdownMenuItem
-                  key={id}
-                  onSelect={() => {
-                    const button = document.querySelector("[data-lab-add]");
-                    if (!button) return;
-                    closeEditor();
-                    add(id, button.getBoundingClientRect());
-                  }}
-                >
-                  <Icon className="size-4" /> {title}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <LabKindMenu
+            align="start"
+            onPick={(kind) => {
+              const button = document.querySelector("[data-lab-add]");
+              if (!button) return;
+              closeEditor();
+              add(kind, button.getBoundingClientRect());
+            }}
+          >
+            <Button
+              variant="ghost"
+              data-lab-add=""
+              className="mt-2 -ml-1 text-muted-foreground hover:text-foreground pointer-coarse:h-11"
+            >
+              <Plus /> Try something else
+            </Button>
+          </LabKindMenu>
         )}
         assumptionFields={
           <div className="grid grid-cols-2 gap-2 pt-4">

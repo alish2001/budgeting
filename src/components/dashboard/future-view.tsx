@@ -6,10 +6,11 @@ import { AnimatePresence, useReducedMotion } from "framer-motion";
 import { ChevronDown } from "lucide-react";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { EmptyView } from "@/components/dashboard/empty-view";
-import { FutureField, STEP } from "@/components/dashboard/future-field";
+import { FutureField } from "@/components/dashboard/future-field";
 import { Money } from "@/components/dashboard/money";
 import { NetWorthBreakdown } from "@/components/dashboard/net-worth-breakdown";
 import { Reveal } from "@/components/dashboard/reveal";
+import { Segmented } from "@/components/dashboard/segmented";
 import { Slider } from "@/components/ui/slider";
 import { getNetWorthOutlook, getTotalOwned } from "@/lib/assets";
 import { useBudget } from "@/lib/budget-context";
@@ -27,15 +28,24 @@ import {
   projectNetWorth,
 } from "@/lib/projection";
 import { useElementWidth } from "@/lib/use-element-width";
+import { useTimeline } from "@/lib/use-timeline";
 import { cn, formatCompactMoney, formatMoney, formatMonth, formatWholeMoney } from "@/lib/utils";
 
-/** What the page's width covers, in months. */
+/** The most the page’s width covers, in months. */
 const HORIZON = 360;
 /** The path carries on past it, to the edge of the screen. */
 const DRAWN = 540;
 /** Yearly returns to show around the expected one, in points. */
 const RETURN_SPREAD = [-2, -1.6, -1.2, -0.8, -0.4, 0, 0.4, 0.8, 1.2, 1.6, 2];
 const FIRST_LOOK = 120;
+/** How much time to show, without pinching. */
+const SPANS = [
+  { value: "6", label: "6M", hint: "The next 6 months" },
+  { value: "12", label: "1Y", hint: "The next year" },
+  { value: "60", label: "5Y", hint: "The next 5 years" },
+  { value: "120", label: "10Y", hint: "The next 10 years" },
+  { value: String(HORIZON), label: "30Y", hint: "The next 30 years" },
+];
 
 /** How far ahead milestones are searched for. */
 const SEARCH_MONTHS = 720;
@@ -53,9 +63,9 @@ export function FutureView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) 
 function Path({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
   const { state, updateSettings } = useBudget();
   const { openAsset, openDebt } = useDetailDialogs();
-  const [index, setIndex] = useState(FIRST_LOOK);
   const [areaRef, contentWidth] = useElementWidth<HTMLDivElement>();
-  const [headlineRef, headroom] = useElementHeight<HTMLDivElement>();
+  const { view, month: index, goTo, show, handlers } = useTimeline(areaRef, HORIZON, FIRST_LOOK);
+  const [headlineRef, headline] = useElementSize<HTMLDivElement>();
   const reduceMotion = useReducedMotion();
   const [extra, setExtra] = useState(0);
 
@@ -85,8 +95,6 @@ function Path({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
     [state, annualReturn, extra],
   );
   const values = paths[(paths.length - 1) / 2];
-  const sampled = useMemo(() => paths.map(sample), [paths]);
-  const sampledBaseline = useMemo(() => (extra === 0 ? null : sample(baseline)), [baseline, extra]);
 
   const value = values[index];
   let putIn = start + monthly * index;
@@ -140,22 +148,6 @@ function Path({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
   const next = ahead.at(0);
   const markers = ahead.map(({ label, months }) => ({ label, month: months! }));
 
-  const lookAt = (clientX: number, area: HTMLElement) => {
-    const { left, width } = area.getBoundingClientRect();
-    setIndex(Math.round(Math.min(1, Math.max(0, (clientX - left) / width)) * HORIZON));
-  };
-  const handleKeyDown = (event: React.KeyboardEvent) => {
-    const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 12, PageDown: -12 }[
-      event.key
-    ];
-    if (event.key === "Home") setIndex(0);
-    else if (event.key === "End") setIndex(HORIZON);
-    else if (step)
-      setIndex((current) => Math.min(HORIZON, Math.max(0, current + step * (event.shiftKey ? 12 : 1))));
-    else return;
-    event.preventDefault();
-  };
-
   return (
     <>
       <div
@@ -167,42 +159,35 @@ function Path({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
         aria-valuemax={HORIZON}
         aria-valuenow={index}
         aria-valuetext={`${formatMonth(index)}: ${formatWholeMoney(value)}`}
-        onKeyDown={handleKeyDown}
-        onPointerDown={(event) => {
-          event.currentTarget.setPointerCapture(event.pointerId);
-          lookAt(event.clientX, event.currentTarget);
-        }}
-        onPointerMove={(event) => {
-          if (event.currentTarget.hasPointerCapture(event.pointerId))
-            lookAt(event.clientX, event.currentTarget);
-        }}
-        className="group relative h-[clamp(24rem,calc(100svh-17.5rem),46rem)] sm:h-[clamp(26rem,calc(100svh-13rem),46rem)] cursor-ew-resize touch-pan-y select-none outline-none beside:h-[max(20rem,calc(100svh-11rem))]"
+        {...handlers}
+        className="group relative h-[clamp(24rem,calc(100svh-20.5rem),46rem)] sm:h-[clamp(26rem,calc(100svh-16rem),46rem)] cursor-ew-resize touch-pan-y select-none outline-none beside:h-[max(24rem,calc(100svh-11rem))]"
       >
         <FutureField
-          paths={sampled}
-          baseline={sampledBaseline}
+          paths={paths}
+          baseline={extra === 0 ? null : baseline}
           month={index}
-          horizon={HORIZON}
+          view={view}
           markers={markers}
-          headroom={headroom}
+          headroom={headline.height}
+          headlineWidth={headline.width}
           contentWidth={contentWidth}
           className="pointer-events-none absolute inset-y-0 left-1/2 h-full w-screen -translate-x-1/2 border-positive bg-background text-foreground [mask-image:linear-gradient(transparent,black_7rem)]"
         />
         <div ref={headlineRef} className="pointer-events-none relative w-fit">
           <div ref={heroRef}>
             <h2 className="display-number text-[clamp(1.75rem,8vw,4.5rem)] font-semibold text-positive beside:text-[clamp(1.75rem,8svh,4.5rem)]">
-              <When months={index} />
+              <When months={index} isExact={view.span <= 120} />
             </h2>
             <Money
               whole
               value={value}
               className={cn(
-                "display-number block sm:-mt-4 beside:-mt-3 text-[clamp(3.25rem,16vw,9rem)] font-semibold beside:text-[clamp(3rem,17svh,9rem)]",
+                "display-number block sm:-mt-4 beside:-mt-3 text-[clamp(3.25rem,16vw,9rem)] font-semibold beside:text-[clamp(3rem,14svh,9rem)]",
                 value < 0 && "text-negative",
               )}
             />
           </div>
-          <p className="min-h-10 text-sm tabular-nums text-muted-foreground sm:min-h-5 sm:text-base">
+          <p className="min-h-10 text-sm tabular-nums text-muted-foreground sm:min-h-5 sm:text-base beside:max-w-[23rem] beside:text-sm">
             {index === 0 ? (
               "Drag to go through the years."
             ) : extra !== 0 ? (
@@ -214,8 +199,7 @@ function Path({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
               <>
                 {growth > 0 && <>{formatWholeMoney(growth)} of it from growth. </>}
                 <span className="whitespace-nowrap">
-                  Between {formatCompactMoney(paths[0][index])} and{" "}
-                  {formatCompactMoney(paths[paths.length - 1][index])} as returns vary.
+                  Between {formatEnds(paths[0][index], paths[paths.length - 1][index])} as returns vary.
                 </span>
               </>
             )}
@@ -223,6 +207,15 @@ function Path({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
         </div>
         <span className="pointer-events-none absolute -inset-2 rounded-2xl ring-ring group-focus-visible:ring-2" />
       </div>
+
+      <Segmented
+        label="How much time to show"
+        size="sm"
+        value={view.from === 0 ? String(view.span) : ""}
+        options={SPANS}
+        onChange={(span) => show(Number(span))}
+        className="mt-3 flex sm:ml-auto sm:w-fit"
+      />
 
       <section
         aria-label="What if you kept more?"
@@ -295,7 +288,7 @@ function Path({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
                     type="button"
                     disabled={!canVisit}
                     onClick={() => {
-                      setIndex(milestone.months!);
+                      goTo(milestone.months!);
                       window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
                     }}
                     className="group flex w-full items-center gap-4 py-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -399,17 +392,27 @@ function Path({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
   );
 }
 
-const sample = (path: number[]) => path.filter((_, month) => month % STEP === 0);
+/** Close together, short amounts would read the same. */
+function formatEnds(low: number, high: number) {
+  const format = Math.abs(high - low) < 10_000 ? formatWholeMoney : formatCompactMoney;
+  return `${format(low)} and ${format(high)}`;
+}
 
-/** "In 10 years", with digits that roll as you go. */
-function When({ months }: { months: number }) {
+/** "In 10 years", with digits that roll as you go. Exact adds the months over. */
+function When({ months, isExact }: { months: number; isExact: boolean }) {
   if (months === 0) return "Today";
   const isShort = months < 12;
   const count = isShort ? months : Math.floor(months / 12);
+  const over = isExact && !isShort ? months % 12 : 0;
   return (
     <span className="inline-flex items-baseline gap-[0.22em]">
       In <NumberFlow value={count} /> {isShort ? "month" : "year"}
       {count === 1 ? "" : "s"}
+      {over > 0 && (
+        <span className="inline-flex items-baseline gap-[0.22em]">
+          <NumberFlow value={over} /> mo
+        </span>
+      )}
     </span>
   );
 }
@@ -511,15 +514,15 @@ function Assumption({
   );
 }
 
-function useElementHeight<T extends HTMLElement>() {
+function useElementSize<T extends HTMLElement>() {
   const ref = useRef<T>(null);
-  const [height, setHeight] = useState(0);
+  const [size, setSize] = useState({ width: 0, height: 0 });
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
-    const observer = new ResizeObserver(([entry]) => setHeight(entry.contentRect.height));
+    const observer = new ResizeObserver(([entry]) => setSize(entry.contentRect));
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  return [ref, height] as const;
+  return [ref, size] as const;
 }
