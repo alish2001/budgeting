@@ -6,6 +6,7 @@ import { forgetPlace, LensExplorer, type Look } from "@/components/dashboard/len
 import { BringPurchases, DescribeShops, useTaggedFile } from "@/components/dashboard/lens-tagging";
 import { getPlanStats, PeriodSwitch, type HeroStat } from "@/components/dashboard/plan-hero";
 import { RangePicker } from "@/components/dashboard/range-picker";
+import { EmptyView } from "@/components/dashboard/empty-view";
 import { Segmented } from "@/components/dashboard/segmented";
 import { Button } from "@/components/ui/button";
 import { useRangeStatus } from "@/lib/account-read";
@@ -22,7 +23,7 @@ import { describePlanned } from "@/lib/plan-lens";
 import { summarizePlan } from "@/lib/plan-summary";
 import { usePurchases } from "@/lib/purchases";
 import { hasTags } from "@/lib/spending-tags";
-import { openFlow, setDashboardView, usePeriod, useRange } from "@/lib/url-state";
+import { openFlow, usePeriod, useRange } from "@/lib/url-state";
 import { cn, formatPercent } from "@/lib/utils";
 
 const NOTHING: Lens = { angles: [], merchants: [], purchases: [] };
@@ -195,21 +196,6 @@ function Placeholder() {
         <div className="mt-3 h-[clamp(3.5rem,15vw,6.5rem)] w-1/2 max-w-80 rounded-xl bg-muted" />
         <div className="mt-6 h-10 w-72 max-w-full rounded-full bg-muted" />
         <div className="mt-6 h-96 rounded-2xl bg-muted/60" />
-      </div>
-    </div>
-  );
-}
-
-export function EmptyView({ text }: { text: string }) {
-  const { openSamplePlan } = useBudget();
-  return (
-    <div className="hatched flex min-h-72 flex-col items-center justify-center gap-4 rounded-2xl border border-border p-6 text-center">
-      <p className="rounded bg-background px-2 text-sm text-muted-foreground">{text}</p>
-      <div className="flex flex-wrap justify-center gap-2">
-        <Button onClick={() => setDashboardView("plan")}>Go to your plan</Button>
-        <Button variant="outline" onClick={openSamplePlan}>
-          Try a sample plan
-        </Button>
       </div>
     </div>
   );

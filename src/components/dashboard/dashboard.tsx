@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTheme } from "next-themes";
 import { AnimatePresence, motion } from "framer-motion";
 import { DetailDialogsProvider, type DetailDialogs } from "@/components/dashboard/detail-dialogs";
-import { FlowView } from "@/components/dashboard/flow-view";
 import { FutureView } from "@/components/dashboard/future-view";
 import { LabView } from "@/components/dashboard/lab-view";
 import { LunchMoneyNotice } from "@/components/dashboard/lunch-money-notice";
@@ -35,6 +34,9 @@ import {
   useDashboardView,
   usePeriod,
 } from "@/lib/url-state";
+
+const loadFlow = () => import("@/components/dashboard/flow-view").then((module) => module.FlowView);
+const FlowView = loadLater(loadFlow);
 
 const RingMenu = loadLater(() =>
   import("@/components/dashboard/ring-menu").then((module) => module.RingMenu),
@@ -154,6 +156,11 @@ export function Dashboard() {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [view]);
+
+  // Not part of the first screen, but one tap away from it
+  useEffect(() => {
+    loadFlow().catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {

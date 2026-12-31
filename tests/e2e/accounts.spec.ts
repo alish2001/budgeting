@@ -245,7 +245,7 @@ test("Explore shows the account's purchases and tags on another device", async (
       ],
     })),
   });
-  await expect(page.locator('[data-bubble="Food"]')).toBeVisible();
+  await expect(page.locator("main .display-number .sr-only")).toHaveText("$50");
   await expect.poll(() => stored(page)).not.toContain("oversight-unsaved");
 
   const other = await browser.newContext({ reducedMotion: "reduce" });
