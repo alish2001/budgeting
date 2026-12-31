@@ -115,7 +115,7 @@ oversight/
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
 │   │   │   ├── future-view.tsx, future-field.tsx, net-worth-breakdown.tsx  # The path through the years (canvas), then today’s net worth
 │   │   │   ├── logo-mark.tsx, ring-menu.tsx, ring-canvas.tsx  # The O in the top bar, and the full-screen menu it grows into
-│   │   │   ├── lab-view.tsx, lab-board.tsx, value-chart.tsx, lab-start.tsx, lab-visuals.tsx, scenario-editor.tsx, lab-fields.tsx
+│   │   │   ├── lab-view.tsx, lab-board.tsx, value-chart.tsx, lab-start.tsx, lab-kind-menu.tsx, lab-visuals.tsx, scenario-editor.tsx, lab-fields.tsx
 │   │   │   ├── lab-flow.tsx, lab-flow-inputs.tsx, lab-paths.tsx  # Full-screen first run of a scenario
 │   │   │   ├── dissolve-text.tsx, simulation-field.tsx  # Lab’s headline and animated backdrop (canvas; a still frame with reduced motion)
 │   │   │   ├── shared-plan-view.tsx, shared-lab-view.tsx  # What a share link opens
