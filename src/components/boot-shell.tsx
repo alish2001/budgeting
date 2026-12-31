@@ -25,6 +25,7 @@ export function BootShell() {
               className="max-md:hidden"
               optionClassName="h-8 px-4 text-sm"
               options={[
+                ["view", "overview", "Overview"],
                 ["view", "plan", "Plan"],
                 ["view", "flow", "Flow"],
                 ["view", "future", "Future"],

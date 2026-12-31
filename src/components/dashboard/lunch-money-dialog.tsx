@@ -48,7 +48,7 @@ import {
   type PlannedRow,
 } from "@/lib/plan-draft";
 import { plainName } from "@/lib/spending";
-import { openTransactions, setDashboardView } from "@/lib/url-state";
+import { openOverview, setDashboardView } from "@/lib/url-state";
 import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
 import type { BudgetPlan } from "@/types/budget";
 
@@ -366,7 +366,7 @@ function Review({ data, keep, onClose }: ReviewProps) {
     }
     onClose();
     const latest = data.preview?.latest ?? data.transactions.reduce((last, { date }) => (date > last ? date : last), "");
-    if (withTransactions && latest && readable.length === 0) openTransactions(latest.slice(0, 7));
+    if (withTransactions && latest && readable.length === 0) openOverview(latest.slice(0, 7));
     else setDashboardView("plan");
   };
 

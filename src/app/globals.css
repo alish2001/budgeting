@@ -519,6 +519,7 @@ html:is([data-boot="shared"], [data-boot="shared-lab"]) .boot-sample {
   }
 }
 
+html[data-view="overview"] [data-boot-option="view-overview"],
 html[data-view="plan"] [data-boot-option="view-plan"],
 html[data-view="flow"] [data-boot-option="view-flow"],
 html[data-view="future"] [data-boot-option="view-future"],

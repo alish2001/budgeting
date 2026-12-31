@@ -13,7 +13,8 @@ export const BOOT_SCRIPT = `(() => {
   try {
     const query = new URLSearchParams(location.search);
     const asked = query.get("view");
-    if (["flow", "future", "lab", "transactions", "settings"].includes(asked)) view = asked;
+    if (["overview", "flow", "future", "lab", "settings"].includes(asked)) view = asked;
+    else if (asked === "transactions") view = "overview";
     else if (asked === "explore") view = "flow";
     root.dataset.period = query.get("per") === "year" ? "year" : "month";
     let hasPlan = false;
@@ -30,7 +31,7 @@ export const BOOT_SCRIPT = `(() => {
     else if (query.has("budget") || new URLSearchParams(location.hash.slice(1)).has("budget")) boot = "shared";
     else if (view === "future") boot = hasPlan ? "future" : "bare";
     // Flow shows the plan or real spending, and this can't tell which.
-    else if (["flow", "transactions", "settings"].includes(view)) boot = "bare";
+    else if (["overview", "flow", "settings"].includes(view)) boot = "bare";
     // With something to try, the lab opens on a figure, just as the future does.
     else if (view === "lab") boot = !hasPlan ? "bare" : hasScenarios ? "future" : "lab";
     else if (hasPlan) boot = "plan";

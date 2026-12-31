@@ -13,10 +13,10 @@ The application provides real-time visualization, income tracking, and detailed 
 - **The answer first**: the dashboard opens on what you spend a month (or a year), with income, saving and what's left over beside it
 - **Quick entry**: type `Groceries 550`, press Enter, repeat. Amounts accept sums and periods (`45+10`, `1200/yr`, `biweekly`)
 - **Live editing**: open a row to edit it inline with a field or slider; every figure follows as you go
-- **Four views** (`?view=`): **Plan** (editable sheet), **Flow** (income → categories → items), **Future** (net worth projection from the next months to 30 years, what-if slider, milestones), **Lab** (try a purchase, loan, home, raise or company stock on the plan)
+- **Five views** (`?view=`): **Overview** (what really happened, and net worth), **Plan** (editable sheet), **Flow** (income → categories → items), **Future** (net worth projection from the next months to 30 years, what-if slider, milestones), **Lab** (try a purchase, loan, home, raise or company stock on the plan)
 - **Pay before tax** (Canada): enter a salary, province and RRSP match; the plan gets take-home pay and counts both RRSP contributions as saving
 - **Debts** (optional): balance, interest and how it’s repaid (monthly, each statement, interest plus extras, all at once) give a payoff date and count against net worth
-- **Transactions** (`?view=transactions&month=YYYY-MM`), optional and off the main tabs: import bank CSVs or type purchases, and compare a month with the plan. Never shared
+- **Overview** (`?view=overview&range=2026-12`, was Transactions; old links still work): what was spent against the plan and net worth, sharing one graph (`overview-hero.tsx`), then every transaction, newest first or by category (`list=category`). Import bank CSVs or type purchases. Never shared. `/` still opens Plan
 - **Planned or actual**: Flow shows the plan, or what was really spent on any dates, as streams, bubbles or categories at any level of detail
 - **Your year** (`/wrapped`), opened from the palette or the end of Future: your own purchases played back as a full-screen story, with a picture to save
 - **Lunch Money import** (`Cmd/Ctrl+K`): paste an API key to bring in balances as assets and debts, transactions, and a plan with the same categories and typical amounts. With an account, the key can be saved to stay in sync
@@ -108,7 +108,7 @@ oversight/
 │   │   │   ├── income-section.tsx # Income on one line
 │   │   │   ├── plan-section.tsx, plan-order.tsx, reveal.tsx  # Columns, headings and folding; what comes first
 │   │   │   ├── category-section.tsx, ledger-row.tsx, quick-entry.tsx
-│   │   │   ├── transactions-view.tsx, bank-dialog.tsx  # Actual spending and its CSV import
+│   │   │   ├── overview-view.tsx, overview-hero.tsx, entry-list.tsx, branch-list.tsx, transaction-row.tsx, bank-dialog.tsx  # Overview and its CSV import
 │   │   │   ├── lens-explorer.tsx, lens-bubbles.tsx, lens-flow.tsx, lens-categories.tsx, lens-tagging.tsx  # The looks inside Flow, and describing shops with AI
 │   │   │   ├── range-picker.tsx   # Which dates to look at, shared by every page about purchases
 │   │   │   ├── lunch-money-dialog.tsx  # Key, live progress, then a review before anything changes
@@ -397,7 +397,7 @@ The application uses a dedicated context for UI design language selection:
 - **Future’s window of time** is `useTimeline` (`from`, `span`, and the month looked at, which stays on screen); the maths is in `lib/timeline.ts`. `FutureField` glides to it and fits the amounts to what’s on screen: from zero over decades, closing in below ten years (`getValueRange`).
 - `pay`, `debt` and `fromPay` stay on the device: `serializePlan` leaves them out unless `includePrivate` is set, which only saved plans use.
 - **Your year** (`/wrapped`) is one canvas of squares, one per purchase, that travel between scenes. `lib/wrapped/story.ts` works out every figure, `lib/wrapped/layout.ts` says where each square goes, and `WrappedField` moves them. A new scene is a layout, some words in `SceneText` and a place in `getScenes`; leave it out when the purchases can’t support it. It’s told from `usePurchases()`, and whatever is playing stays put while a sync comes in. Fewer than 20 purchases isn’t a story, so a made-up year plays instead and says so. The saved picture is drawn on the device and has no amounts unless they’re ticked. Tone: what a year was full of, never what it should have been.
-- **Transactions are secondary.** The app has to make sense without them, so they get a button, not a tab, and Plan mentions them only once there are some.
+- **The app has to make sense without transactions.** Overview is a tab, but the app opens on Plan, and Plan mentions them only once there are some.
 - **Imports are decoupled.** A source (`lib/lunch-money.ts`) only produces `ImportedData`; `applyImport` puts that into a plan. A new source or a database slots in there and shouldn’t touch the plan itself.
 - **An import drafts the plan too** (`lib/plan-draft.ts`): the source’s groups become categories and its categories become items, at their average over full months, with every purchase pointed at its own item. It only adds what the plan lacks and never changes an amount already there. Unused starter categories go when the source’s groups are used.
 - **Imported ids are the source’s own**, prefixed (`lunchmoney:123`), so importing again updates and never duplicates. What was corrected here (names, kinds, rates, payments, sorting) wins over the import; balances, amounts and dates follow it.
@@ -420,7 +420,7 @@ The application uses a dedicated context for UI design language selection:
 - **Dates are shared** (`lib/date-range.ts`, `?range=`): `RangePicker` changes them, `useRange()` reads them, and they stay when moving between pages. Signed in, `BackendSync` reads only the months of the range that aren’t here yet, in one request; ask `useRangeStatus(range)` before saying there is nothing. Anything that has to see every purchase calls `ensureHistory()` first.
 - **A tagged file only describes** (`describeWithFile`). Its own purchases fill months that have none, so nothing counts twice.
 - Shop names must never reach the URL, because analytics sees it.
-- Bubbles are laid out once, all the way down, and looked at through a camera (`View` in `lens-layout.ts`): scrolling, pinching and dragging move it, and a bubble opens as it fills the view. Whatever fills the view is where you are, which `lens-view.tsx` keeps in `history.state`, so the browser’s back button works.
+- Bubbles are laid out once, all the way down, and looked at through a camera (`View` in `lens-layout.ts`): scrolling, pinching and dragging move it, and a bubble opens as it fills the view. Whatever fills the view is where you are, which `lens-explorer.tsx` keeps in `history.state`, so the browser’s back button works.
 - **Flow’s categories share Plan’s building blocks** (`COLUMNS_CLASS`, `Figures`, `IconTile`), so a change to Plan’s lines shows up there too. Clicking a line goes into it; it never folds.
 - `useMorph`, which moves the streams, writes to the DOM on every frame. Node ids leave out the angle, so a shop travels when it’s regrouped.
 - Private settings (`currentNetWorth`, `assets`, `annualReturn`, `annualInflation`, `keepUnplanned`, `showTargets`) are never serialized into links.

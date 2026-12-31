@@ -1,9 +1,12 @@
 import type { BudgetPlan } from "@/types/budget";
+import { localToday } from "@/lib/bank-csv";
 import { getNetWorthOutlook } from "@/lib/assets";
 import { getCountedCategories, getSubtreeItems, getTotalBudgeted, getTotalIncome, getUnbudgetedAmount, planFromSerialized } from "@/lib/budget-plan";
 import { resolveCategoryColor, type DesignLanguage } from "@/lib/design-language";
 import { SAMPLE_PLAN } from "@/lib/sample-plan";
 import { projectNetWorth } from "@/lib/projection";
+import { listEntries } from "@/lib/overview";
+import { summarizeMonth, type SpendingLog } from "@/lib/spending";
 import type { DashboardView } from "@/lib/url-state";
 
 export type Rgb = readonly [number, number, number];
@@ -72,6 +75,61 @@ export function getLogoShape(logo: LogoState, [outer, inner] = [0, 0]): Arc[] {
 /** Plan: each category takes its share, and the gap stays open. */
 function getPlanShape(slices: Slice[], logo: LogoState): Arc[] {
   return fill([innerRing(logo), ...slices.map(({ from, to, color }) => arc({ from, to: to - GAP, color }))]);
+}
+
+/** A day of the month: how much went out next to the biggest day, and mostly on what. */
+export interface DaySpent {
+  share: number;
+  color: Rgb;
+  isAhead: boolean;
+}
+
+export function getDays(plan: BudgetPlan, log: SpendingLog, language: DesignLanguage, today = localToday()): DaySpent[] {
+  const summary = summarizeMonth(plan, log, today.slice(0, 7));
+  const colors = new Map(plan.categories.map((category) => [
+    category.id, toRgb(resolveCategoryColor(category.colorToken, category.sortOrder, language)),
+  ]));
+  const plain = [...colors.values()][0] ?? DAY_COLOR;
+  const parts = summary.byDay.slice(1).map(() => new Map<string | null, number>());
+  for (const { transaction, amount, kind, colorOf } of listEntries(plan, log, summary)) {
+    if (kind !== "spending" && kind !== "unsorted") continue;
+    const day = parts[Number(transaction.date.slice(8)) - 1];
+    day.set(colorOf, (day.get(colorOf) ?? 0) + amount);
+  }
+  const totals = parts.map((day) => Math.max(0, [...day.values()].reduce((sum, amount) => sum + amount, 0)));
+  // The day rent goes out would leave every other one flat
+  const most = Math.sqrt(Math.max(...totals));
+  const now = Number(today.slice(8));
+  return parts.map((day, index) => {
+    const biggest = [...day].sort(([, a], [, b]) => b - a)[0]?.[0];
+    return {
+      // Nothing bought yet: a made-up rhythm, as the other shapes borrow the sample plan
+      share: most > 0 ? Math.sqrt(totals[index]) / most : 0.25 + 0.6 * Math.abs(Math.sin(index * 1.7) * Math.cos(index * 0.6)),
+      color: (biggest && colors.get(biggest)) || (most > 0 ? plain : [...colors.values()][index % Math.max(1, colors.size)] ?? DAY_COLOR),
+      isAhead: most > 0 && index >= now,
+    };
+  });
+}
+
+const DAY_COLOR: Rgb = [43, 159, 201];
+
+/** Overview: a bar for every day of the month, going round like a clock. */
+function getOverviewShape(days: DaySpent[], logo: LogoState): Arc[] {
+  const base = 0.54;
+  return fill([
+    innerRing(logo),
+    ...days.map(({ share, color, isAhead }, index) => {
+      const width = isAhead ? 0.03 : 0.05 + 0.38 * share;
+      return arc({
+        radius: base + width / 2,
+        width,
+        from: index / days.length + GAP,
+        to: (index + 1) / days.length - GAP,
+        color: isAhead ? null : color,
+        alpha: isAhead ? 0.25 : 1,
+      });
+    }),
+  ]);
 }
 
 /** Flow: income in the middle, then categories, then what's in them. */
@@ -156,7 +214,9 @@ export function getViewShape(
   plan: BudgetPlan,
   logo: LogoState,
   language: DesignLanguage,
+  days: DaySpent[] = [],
 ): Arc[] {
+  if (view === "overview" && days.length > 0) return getOverviewShape(days, logo);
   const own = getSlices(plan, language);
   const slices = own.length > 0 ? own : getSlices(getSample(), language);
   if (view === "flow") return getFlowShape(slices);

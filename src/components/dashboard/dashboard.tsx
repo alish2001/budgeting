@@ -11,7 +11,7 @@ import { MobileNav } from "@/components/dashboard/mobile-nav";
 import { PlayYear } from "@/components/dashboard/play-year";
 import { PlanView } from "@/components/dashboard/plan-view";
 import { Toaster } from "@/components/dashboard/toaster";
-import { TransactionsView } from "@/components/dashboard/transactions-view";
+import { OverviewView } from "@/components/dashboard/overview-view";
 import { TopBar, type DashboardDialog } from "@/components/dashboard/top-bar";
 import { Reveal } from "@/components/dashboard/reveal";
 import { Button } from "@/components/ui/button";
@@ -122,7 +122,7 @@ export function Dashboard() {
     );
   }, []);
 
-  // Among transactions, adding means a purchase, not a plan item.
+  // In Overview, adding means a purchase, not a plan item.
   const openAdd = useCallback(() => {
     const entry = document.querySelector<HTMLInputElement>("[name=purchase]");
     if (!entry) return setDialog("add");
@@ -181,7 +181,7 @@ export function Dashboard() {
       }
       if (event.altKey || event.repeat || document.querySelector("[role=dialog], [role=menu]")) return;
 
-      const viewIndex = ["1", "2", "3", "4"].indexOf(key);
+      const viewIndex = ["1", "2", "3", "4", "5"].indexOf(key);
       if (viewIndex !== -1) setDashboardView(DASHBOARD_VIEWS[viewIndex]);
       else if (key === "o") document.querySelector<HTMLElement>("[data-logo]")?.click();
       else if (key === "n") openAdd();
@@ -209,7 +209,7 @@ export function Dashboard() {
       </a>
       <TopBar
         // Lab keeps its own result in view, and the plan’s figures don’t describe real purchases
-        showSummary={!isHeroVisible && !["lab", "transactions", "settings"].includes(view) && !(view === "flow" && flowSide !== "planned")}
+        showSummary={!isHeroVisible && !["lab", "overview", "settings"].includes(view) && !(view === "flow" && flowSide !== "planned")}
         onOpen={setDialog}
         onOpenPalette={openPalette}
         onOpenMenu={setMenuOrigin}
@@ -243,7 +243,7 @@ export function Dashboard() {
             exit={{ opacity: 0, transition: { duration: 0.08 } }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           >
-            {view === "transactions" && <TransactionsView />}
+            {view === "overview" && <OverviewView />}
             {view === "settings" && (
               <SettingsView onOpen={setDialog} onDownloadBackup={downloadBackup} onSignOut={leave} />
             )}
