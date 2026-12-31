@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTheme } from "next-themes";
 import { AnimatePresence, motion } from "framer-motion";
 import { DetailDialogsProvider, type DetailDialogs } from "@/components/dashboard/detail-dialogs";
-import { FlowView } from "@/components/dashboard/flow-view";
 import { FutureView } from "@/components/dashboard/future-view";
 import { LabView } from "@/components/dashboard/lab-view";
 import { LunchMoneyNotice } from "@/components/dashboard/lunch-money-notice";
@@ -12,12 +11,13 @@ import { MobileNav } from "@/components/dashboard/mobile-nav";
 import { PlayYear } from "@/components/dashboard/play-year";
 import { PlanView } from "@/components/dashboard/plan-view";
 import { Toaster } from "@/components/dashboard/toaster";
-import { TransactionsView } from "@/components/dashboard/transactions-view";
+import { OverviewView } from "@/components/dashboard/overview-view";
 import { TopBar, type DashboardDialog } from "@/components/dashboard/top-bar";
 import { Reveal } from "@/components/dashboard/reveal";
 import { Button } from "@/components/ui/button";
 import { readStoredPlanHasData, useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
+import { usePlanTitle } from "@/lib/plan-title";
 import { isSamplePlan } from "@/lib/sample-plan";
 import { signOut, useOwner } from "@/lib/account";
 import { readAccount } from "@/lib/account-read";
@@ -25,6 +25,7 @@ import { readOwner } from "@/lib/device";
 import { finishSaving } from "@/lib/sync-status";
 import { hasSeenTour, markTourSeen } from "@/lib/tour-storage";
 import type { LogoPlace } from "@/components/dashboard/ring-menu";
+import { useFlowSide } from "@/lib/flow-side";
 import { loadLater } from "@/lib/load-later";
 import { HAS_BACKEND } from "@/lib/has-backend";
 import {
@@ -35,9 +36,8 @@ import {
   usePeriod,
 } from "@/lib/url-state";
 
-const LensView = loadLater(() =>
-  import("@/components/dashboard/lens-view").then((module) => module.LensView),
-);
+const loadFlow = () => import("@/components/dashboard/flow-view").then((module) => module.FlowView);
+const FlowView = loadLater(loadFlow);
 
 const RingMenu = loadLater(() =>
   import("@/components/dashboard/ring-menu").then((module) => module.RingMenu),
@@ -67,11 +67,12 @@ export function Dashboard() {
   const { resolvedTheme, setTheme } = useTheme();
   const view = useDashboardView();
   const period = usePeriod();
+  const flowSide = useFlowSide();
   const owner = useOwner();
+  const planTitle = usePlanTitle();
   const [dialog, setDialog] = useState<DashboardDialog | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [menuOrigin, setMenuOrigin] = useState<LogoPlace | null>(null);
-  const [isRenaming, setIsRenaming] = useState(false);
   const [isHeroVisible, setIsHeroVisible] = useState(true);
   const observerRef = useRef<IntersectionObserver | null>(null);
   const hasData = hasPlanData(state);
@@ -121,7 +122,7 @@ export function Dashboard() {
     );
   }, []);
 
-  // Among transactions, adding means a purchase, not a plan item.
+  // In Overview, adding means a purchase, not a plan item.
   const openAdd = useCallback(() => {
     const entry = document.querySelector<HTMLInputElement>("[name=purchase]");
     if (!entry) return setDialog("add");
@@ -157,6 +158,11 @@ export function Dashboard() {
     window.scrollTo(0, 0);
   }, [view]);
 
+  // Not part of the first screen, but one tap away from it
+  useEffect(() => {
+    loadFlow().catch(() => undefined);
+  }, []);
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isTyping(event.target)) return;
@@ -175,7 +181,7 @@ export function Dashboard() {
       }
       if (event.altKey || event.repeat || document.querySelector("[role=dialog], [role=menu]")) return;
 
-      const viewIndex = ["1", "2", "3", "4"].indexOf(key);
+      const viewIndex = ["1", "2", "3", "4", "5"].indexOf(key);
       if (viewIndex !== -1) setDashboardView(DASHBOARD_VIEWS[viewIndex]);
       else if (key === "o") document.querySelector<HTMLElement>("[data-logo]")?.click();
       else if (key === "n") openAdd();
@@ -203,9 +209,7 @@ export function Dashboard() {
       </a>
       <TopBar
         // Lab keeps its own result in view, and the plan’s figures don’t describe real purchases
-        showSummary={!isHeroVisible && !["lab", "transactions", "explore", "settings"].includes(view)}
-        isRenaming={isRenaming}
-        onRenamingChange={setIsRenaming}
+        showSummary={!isHeroVisible && !["lab", "overview", "settings"].includes(view) && !(view === "flow" && flowSide !== "planned")}
         onOpen={setDialog}
         onOpenPalette={openPalette}
         onOpenMenu={setMenuOrigin}
@@ -214,10 +218,10 @@ export function Dashboard() {
         onSignOut={leave}
       />
       <main id="main" className="mx-auto max-w-6xl px-4 pb-32 pt-6 sm:px-6 sm:pt-12 md:pb-16">
-        <h1 className="sr-only">{state.name ?? "Your plan"}</h1>
+        <h1 className="sr-only">{planTitle}</h1>
         <AnimatePresence initial={false}>
           {/* Lab names the sample plan itself */}
-          {isSamplePlan(state) && hasData && !["lab", "explore", "settings"].includes(view) && (
+          {isSamplePlan(state) && hasData && !["lab", "settings"].includes(view) && !(view === "flow" && flowSide !== "planned") && (
             <Reveal key="sample">
               <div className="mb-8 flex items-center gap-4 rounded-xl bg-muted py-2 pl-4 pr-2 text-sm">
                 <p className="min-w-0 flex-1 text-muted-foreground">
@@ -239,8 +243,7 @@ export function Dashboard() {
             exit={{ opacity: 0, transition: { duration: 0.08 } }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           >
-            {view === "transactions" && <TransactionsView />}
-            {view === "explore" && <LensView />}
+            {view === "overview" && <OverviewView />}
             {view === "settings" && (
               <SettingsView onOpen={setDialog} onDownloadBackup={downloadBackup} onSignOut={leave} />
             )}

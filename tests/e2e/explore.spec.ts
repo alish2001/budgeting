@@ -24,13 +24,14 @@ const list = (page: Page) => page.locator("main ul").getByRole("button");
 
 async function openWithFile(page: Page) {
   await page.addInitScript(() => localStorage.setItem("oversight-tour-seen", "true"));
-  await page.goto("/?view=explore");
+  await page.goto("/?view=flow&show=actual&range=2026");
   await page.getByLabel("Tagged spending file").setInputFiles({
     name: "oversight-spending.json",
     mimeType: "application/json",
     buffer: Buffer.from(FILE),
   });
   await expect(total(page)).toHaveText("$200");
+  await page.getByRole("radio", { name: "Bubbles" }).click();
 }
 
 test("opens from the command menu and shows made-up spending", async ({ page }) => {
@@ -44,7 +45,7 @@ test("opens from the command menu and shows made-up spending", async ({ page }) 
   await page.keyboard.type("zoom");
   await page.getByRole("option", { name: "Explore Spending" }).click();
   await page.getByRole("button", { name: "Try it with made-up spending" }).click();
-  await expect(page.locator('[data-bubble="Food"]')).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Food, / })).toBeVisible();
   await page.getByRole("button", { name: "Use my own" }).click();
   await expect(page.getByRole("button", { name: "Copy instructions" })).toBeVisible();
 });
@@ -53,9 +54,10 @@ test("reads a file, keeps it, and never puts it in the address", async ({ page }
   await openWithFile(page);
   await page.reload();
   await expect(total(page)).toHaveText("$200");
+  await page.getByRole("radio", { name: "Bubbles" }).click();
   await page.locator('[data-bubble="Food"]').click();
   await expect(total(page)).toHaveText("$150");
-  expect(page.url()).toMatch(/\/\?view=explore$/);
+  expect(page.url()).toMatch(/\/\?view=flow&show=actual&range=all$/);
 });
 
 /** Purchases as a sync leaves them, with nothing described yet. */
@@ -76,8 +78,9 @@ test("shows synced purchases by themselves, and a file only describes them", asy
     localStorage.setItem("oversight-tour-seen", "true");
     if (!localStorage.getItem("oversight-spending-v1")) localStorage.setItem("oversight-spending-v1", spending);
   }, JSON.stringify(SYNCED));
-  await page.goto("/?view=explore");
+  await page.goto("/?view=flow&show=actual&range=2026");
   await expect(total(page)).toHaveText("$190");
+  await page.getByRole("radio", { name: "Bubbles" }).click();
   await expect(page.locator('[data-bubble="Dining"]')).toBeVisible();
 
   await page.getByRole("button", { name: "Describe with AI…" }).click();
@@ -103,11 +106,12 @@ test("a file from before tags were stored with purchases moves over once", async
     if (!sessionStorage.getItem("seeded")) localStorage.setItem("oversight-lens-v1", file);
     sessionStorage.setItem("seeded", "true");
   }, FILE);
-  await page.goto("/?view=explore");
+  await page.goto("/?view=flow&show=actual&range=2026");
   await expect(total(page)).toHaveText("$200");
   expect(await page.evaluate(() => localStorage.getItem("oversight-lens-v1"))).toBeNull();
   await page.reload();
   await expect(total(page)).toHaveText("$200");
+  await page.getByRole("radio", { name: "Bubbles" }).click();
   await expect(page.locator('[data-bubble="Food"]')).toBeVisible();
 });
 
@@ -178,7 +182,7 @@ test("regroups by another angle in every look", async ({ page }) => {
 
 test("takes pasted text and says when it can't read it", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("oversight-tour-seen", "true"));
-  await page.goto("/?view=explore");
+  await page.goto("/?view=flow&show=actual&range=2026");
   await page.getByRole("button", { name: "Copy instructions" }).waitFor();
   const paste = (text: string) =>
     page.evaluate((value) => {
@@ -190,4 +194,84 @@ test("takes pasted text and says when it can't read it", async ({ page }) => {
   await expect(page.locator("main [role=alert]")).toContainText("couldn’t be read");
   await paste(FILE);
   await expect(total(page)).toHaveText("$200");
+});
+
+test.describe("what was really spent, by date", () => {
+  /** On the 1st, when this month has nothing yet. */
+  const NOW = new Date("2027-01-01T12:00:00");
+  const purchase = (id: number, date: string, label: string, amount: number, more = {}) =>
+    ({ id: `lunchmoney:${id}`, date, label, amount, ...more });
+  const LOG = JSON.stringify({
+    transactions: [
+      purchase(1, "2026-12-05", "Green Basket", 100, { category: "Groceries" }),
+      purchase(2, "2026-12-20", "Slice Theory", 50, { category: "Dining" }),
+      purchase(3, "2026-12-15", "Acme Payroll", -1000, { target: "skip" }),
+      purchase(4, "2026-12-16", "Payment - thank you", -400, { target: "skip" }),
+      purchase(5, "2026-11-05", "Green Basket", 80, { category: "Groceries" }),
+      purchase(6, "2026-08-05", "Green Basket", 7, { category: "Groceries" }),
+    ],
+    rules: {},
+    names: {},
+  });
+
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(NOW);
+    await page.addInitScript((log) => {
+      localStorage.setItem("oversight-tour-seen", "true");
+      localStorage.setItem("oversight-spending-v1", log);
+    }, LOG);
+  });
+
+  test("starts with the last three months as streams, and steps through others", async ({ page }) => {
+    await page.goto("/?view=flow");
+    await expect(page.getByRole("radio", { name: "Actual" })).toBeChecked();
+    await expect(page.getByRole("radio", { name: "Streams" })).toBeChecked();
+    await expect(total(page)).toHaveText("$230");
+
+    await page.getByRole("button", { name: /^Dates/ }).click();
+    await page.getByRole("button", { name: "Earlier year" }).click();
+    await page.getByRole("button", { name: "December 2026" }).click();
+    await expect(total(page)).toHaveText("$150");
+    // Pay counts, paying a card doesn't
+    await expect(page.locator("main dl")).toContainText("$1,000");
+    await expect(page.locator("main dl")).toContainText("$850");
+    await expect(page.getByRole("group", { name: "Where $150 went" }).getByLabel(/^Left over, \$850/)).toBeVisible();
+
+    await page.getByRole("button", { name: "Earlier", exact: true }).click();
+    await expect(total(page)).toHaveText("$80");
+    await page.getByRole("button", { name: "Earlier", exact: true }).click();
+    await expect(page.getByText("No purchases on these days.")).toBeVisible();
+    expect(page.url()).toContain("range=2026-10");
+  });
+
+  test("any two dates, a year and all time", async ({ page }) => {
+    await page.goto("/?view=flow&month=2026-12");
+    await expect(total(page)).toHaveText("$150");
+    const dates = page.getByRole("button", { name: /^Dates/ });
+    await dates.click();
+    await page.getByLabel("From").fill("2026-11-01");
+    await page.getByLabel("To", { exact: true }).fill("2026-12-10");
+    await page.getByRole("button", { name: "Show these dates" }).click();
+    await expect(total(page)).toHaveText("$180");
+    await expect(dates).toHaveText("Nov 1 to Dec 10, 2026");
+    await dates.click();
+    await page.getByRole("button", { name: "All of 2026" }).click();
+    await expect(total(page)).toHaveText("$237");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("stays inside a kind from month to month, and goes over to the plan", async ({ page }) => {
+    await page.goto("/?view=flow&range=2026-12");
+    await page.getByRole("radio", { name: "Categories" }).click();
+    await page.locator("main ul").getByRole("button", { name: /Groceries/ }).click();
+    await expect(total(page)).toHaveText("$100");
+    await page.getByRole("button", { name: "Earlier", exact: true }).click();
+    await expect(total(page)).toHaveText("$80");
+    await page.getByRole("radio", { name: "Planned" }).click();
+    await page.getByRole("button", { name: "Try a sample plan" }).click();
+    await expect(page.getByText("You plan to spend")).toBeVisible();
+    await expect(page.getByRole("radio", { name: "Categories" })).toBeVisible();
+    await page.getByRole("radio", { name: "Bubbles" }).click();
+    await expect(page.locator('[data-bubble="Needs"]')).toBeVisible();
+  });
 });

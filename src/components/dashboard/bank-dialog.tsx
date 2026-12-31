@@ -16,7 +16,7 @@ import { useBudget } from "@/lib/budget-context";
 import { readAccount } from "@/lib/account-read";
 import { useOwner } from "@/lib/account";
 import { addRows, type Transaction } from "@/lib/spending";
-import { openTransactions } from "@/lib/url-state";
+import { openOverview } from "@/lib/url-state";
 import { cn, formatMoney } from "@/lib/utils";
 
 /** iPhones grey out CSV files unless plain text is allowed as well. */
@@ -121,7 +121,7 @@ function BankForm({ onClose }: { onClose: () => void }) {
     updateSpending(result.log, `Imported ${count} ${count === 1 ? "transaction" : "transactions"}`, {
       announce: true,
     });
-    openTransactions(
+    openOverview(
       added.reduce((latest, { date }) => (date > latest ? date : latest), "").slice(0, 7),
     );
     onClose();

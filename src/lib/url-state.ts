@@ -1,14 +1,15 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { localToday } from "@/lib/bank-csv";
 import {
   clearSharedFromUrl,
   getBudgetCodeFromUrl,
   getLabCodeFromUrl,
 } from "@/lib/budget-serialization";
+import { readRange, RECENT, thisMonth, type DateRange } from "@/lib/date-range";
 
-/** Transactions, exploring them and settings have views of their own but no tabs. */
-export type DashboardView = "plan" | "flow" | "future" | "lab" | "transactions" | "explore" | "settings";
-export const DASHBOARD_VIEWS: DashboardView[] = ["plan", "flow", "future", "lab"];
+/** Settings have a view of their own but no tab. */
+export type DashboardView = "overview" | "plan" | "flow" | "future" | "lab" | "settings";
+export const DASHBOARD_VIEWS: DashboardView[] = ["overview", "plan", "flow", "future", "lab"];
 
 const CHANGE_EVENT = "oversight:urlchange";
 
@@ -20,7 +21,11 @@ function subscribe(onChange: () => void) {
 
 function readView(): DashboardView {
   const view = new URLSearchParams(window.location.search).get("view");
-  if (view === "transactions" || view === "explore" || view === "settings") return view;
+  if (view === "settings") return view;
+  // What Overview was called before
+  if (view === "transactions") return "overview";
+  // Exploring had a page of its own before Flow showed purchases.
+  if (view === "explore") return "flow";
   return DASHBOARD_VIEWS.find((candidate) => candidate === view) ?? "plan";
 }
 
@@ -41,29 +46,89 @@ export function setDashboardView(view: DashboardView): void {
   if (view === readView()) return;
   const url = new URL(window.location.href);
   url.searchParams.delete("month");
+  url.searchParams.delete("list");
   if (view === "plan") url.searchParams.delete("view");
   else url.searchParams.set("view", view);
   window.history.pushState(null, "", url.pathname + url.search);
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
-/** The month open in the transactions section, as YYYY-MM. */
-function readTransactionsMonth(): string {
-  const month = new URLSearchParams(window.location.search).get("month");
-  return month && /^20\d{2}-(?:0[1-9]|1[0-2])$/.test(month) ? month : localToday().slice(0, 7);
+/** Going from month to month doesn't fill up the back button. */
+export function openOverview(month = localToday().slice(0, 7)): void {
+  const url = new URL(window.location.href);
+  const isOpen = readView() === "overview";
+  url.searchParams.delete("month");
+  url.searchParams.set("view", "overview");
+  url.searchParams.set("range", month);
+  window.history[isOpen ? "replaceState" : "pushState"](null, "", url.pathname + url.search);
+  window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
-export function useTransactionsMonth(): string {
-  return useSyncExternalStore(subscribe, readTransactionsMonth, () => "");
+/** Transactions as they happened, or by category. */
+export type ListShape = "recent" | "category";
+
+function readListShape(): ListShape {
+  return new URLSearchParams(window.location.search).get("list") === "category" ? "category" : "recent";
+}
+
+export function useListShape(): ListShape {
+  return useSyncExternalStore(subscribe, readListShape, () => "recent");
+}
+
+export function setListShape(shape: ListShape): void {
+  const url = new URL(window.location.href);
+  if (shape === "recent") url.searchParams.delete("list");
+  else url.searchParams.set("list", shape);
+  window.history.replaceState(null, "", url.pathname + url.search);
+  window.dispatchEvent(new Event(CHANGE_EVENT));
+}
+
+/** Where each page starts. A month that only just began has nothing to flow yet. */
+const getUsualRange = (view: DashboardView) => (view === "flow" ? RECENT : thisMonth().code);
+
+/** Older links name a single month. */
+function readRangeCode(): string {
+  const query = new URLSearchParams(window.location.search);
+  return [query.get("range"), query.get("month")].find((code) => readRange(code)) ?? getUsualRange(readView());
+}
+
+/** The days to look at purchases for. Every page shares them, so moving between pages keeps them. */
+export function useRange(): DateRange {
+  const code = useSyncExternalStore(subscribe, readRangeCode, () => "");
+  return useMemo(() => readRange(code) ?? thisMonth(), [code]);
 }
 
 /** Going from month to month doesn't fill up the back button. */
-export function openTransactions(month = localToday().slice(0, 7)): void {
+export function setRange({ code }: DateRange): void {
   const url = new URL(window.location.href);
-  const isOpen = readView() === "transactions";
-  url.searchParams.set("view", "transactions");
-  url.searchParams.set("month", month);
-  window.history[isOpen ? "replaceState" : "pushState"](null, "", url.pathname + url.search);
+  url.searchParams.delete("month");
+  url.searchParams.set("range", code);
+  // What the entry remembers stays, such as how far someone zoomed in.
+  window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+  window.dispatchEvent(new Event(CHANGE_EVENT));
+}
+
+/** Flow of the plan, or of what was really spent. */
+export type FlowSide = "planned" | "actual";
+
+function readFlowSide(): FlowSide | null {
+  const query = new URLSearchParams(window.location.search);
+  const side = query.get("show");
+  if (side === "planned" || side === "actual") return side;
+  return query.get("view") === "explore" ? "actual" : null;
+}
+
+/** The side somebody asked for. Null leaves it to what there is to show: see `useFlowSide`. */
+export function useAskedFlowSide(): FlowSide | null {
+  return useSyncExternalStore(subscribe, readFlowSide, () => null);
+}
+
+export function openFlow(side: FlowSide): void {
+  const url = new URL(window.location.href);
+  const isOpen = readView() === "flow";
+  url.searchParams.set("view", "flow");
+  url.searchParams.set("show", side);
+  window.history[isOpen ? "replaceState" : "pushState"](isOpen ? window.history.state : null, "", url.pathname + url.search);
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 

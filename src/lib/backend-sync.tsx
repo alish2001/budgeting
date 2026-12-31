@@ -6,7 +6,8 @@ import { CloudOff } from "lucide-react";
 import type { AppChanges, StoredState } from "@/backend/plan-store";
 import { fetchPerson, useOwner } from "@/lib/account";
 import { callApi } from "@/lib/api";
-import { useDashboardView, useTransactionsMonth } from "@/lib/url-state";
+import { getMissing, getMonths, getScope, thisMonth } from "@/lib/date-range";
+import { useAskedFlowSide, useDashboardView, useRange } from "@/lib/url-state";
 import { askAccount, setAccountBooks, UNREACHABLE, type Loaded } from "@/lib/account-books";
 import { BooksProblem } from "@/lib/assistant/books";
 import { publishMonths, readAccount, readMonth, setAccountCount, setHistoryLoader, type MonthRows } from "@/lib/account-read";
@@ -54,8 +55,12 @@ export function BackendSync() {
   const owner = useOwner();
   const lunchMoney = useLunchMoneySync();
   const view = useDashboardView();
-  const month = useTransactionsMonth();
-  const scope = view === "explore" || (typeof location !== "undefined" && location.pathname === "/wrapped") ? "all" : month;
+  const range = useRange();
+  const isPlanOnly = useAskedFlowSide() === "planned" && view === "flow";
+  const scope = typeof location !== "undefined" && location.pathname === "/wrapped"
+    ? "all"
+    // The plan's own flow needs no purchases
+    : getScope(isPlanOnly ? thisMonth() : range);
   const wanted = useRef(scope);
   const loaded = useRef(new Set<string>());
   /** Single purchases that are here without the rest of their month. */
@@ -112,7 +117,7 @@ export function BackendSync() {
       transactions: [...state.spending.transactions, ...rows], names: { ...incoming.names, ...state.spending.names } } });
     const next = extend(base);
     const visible = isSame(base, here) ? next : extend(here);
-    loaded.current.add(requested);
+    getMonths(requested).forEach((month) => loaded.current.add(month));
     latest.current = visible;
     agree(revision.current, next);
     openStored({ currentPlan: visible.plan, savedBudgets: visible.savedBudgets, spending: visible.spending }, undefined, true);
@@ -144,7 +149,7 @@ export function BackendSync() {
     allowGuestStorage(false);
     setOwner(person);
     const requested = wanted.current;
-    const changing = !loaded.current.has(requested) && !loaded.current.has("all");
+    const changing = getMissing(requested, loaded.current) !== null;
     const result = await readAccount(requested, changing ? undefined : revision.current).catch(() => new Response(null, { status: 503 }));
     if (isDeviceForgotten()) return;
     if (result instanceof Response) {
@@ -184,7 +189,7 @@ export function BackendSync() {
     const theirs: Rebased = { plan: storedPlan, savedBudgets: stored.savedBudgets, spending: stored.spending };
     const next = base && !isSame(base, here) ? rebase(base, here, theirs) : theirs;
     if (!next) return fail(new Response(null, { status: 409 }));
-    loaded.current = new Set([requested]);
+    loaded.current = new Set(getMonths(requested));
     strays.current.clear();
     latest.current = next;
     agree(stored.revision, theirs);
@@ -392,7 +397,8 @@ export function BackendSync() {
   const [retryMonth, setRetryMonth] = useState(0);
   useEffect(() => {
     if ((status !== "saved" && status !== "saving") || !scope || lunchMoney.isSyncing) return;
-    if (loaded.current.has(scope) || loaded.current.has("all")) return;
+    const missing = getMissing(scope, loaded.current);
+    if (!missing) return;
     const base = agreed.current;
     if (!base?.plan || !isInStep()) return;
     if (scope === "all") {
@@ -403,7 +409,7 @@ export function BackendSync() {
     // Navigation uses the existing authenticated token. Only a revision conflict
     // requires another account snapshot. Reuse a pending read on quick back/forward.
     const version = revision.current;
-    const key = version + "/" + scope;
+    const key = version + "/" + missing;
     const pending = requests.current;
     const current = () => !isDeviceForgotten() && revision.current === version && navigation.current === scope;
     let active = true;
@@ -412,7 +418,7 @@ export function BackendSync() {
       setRetryMonth(n => n + 1);
     };
     const load = async () => {
-      const request = pending.get(key) ?? readMonth(scope, version, current).finally(() => pending.delete(key));
+      const request = pending.get(key) ?? readMonth(missing, version, current).finally(() => pending.delete(key));
       pending.set(key, request);
       const result = await request.catch(() => new Response(null, { status: 503 }));
       if (!result || !active || !current()) return;
@@ -426,16 +432,16 @@ export function BackendSync() {
           publishMonths(loaded.current, { month: scope, retry });
           return;
         }
-        extendHistory(scope, result, base as Rebased, latest.current);
+        extendHistory(missing, result, base as Rebased, latest.current);
       });
     };
     void load();
     return () => { active = false; };
   }, [status, scope, catchUp, extendHistory, lunchMoney.isSyncing, retryMonth, plan, spending, savedBudgets, owed, isInStep, alone, pull]);
 
-  /** Has another part of the purchases here: a month, or "all". */
+  /** Has another part of the purchases here: a month, several, or "all". */
   const load = useCallback(async (part: string): Promise<boolean> => {
-    const isHere = () => loaded.current.has("all") || loaded.current.has(part);
+    const isHere = () => getMissing(part, loaded.current) === null;
     const previous = wanted.current;
     for (let tries = 0; tries < 3 && !isHere(); tries++) {
       wanted.current = part;

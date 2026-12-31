@@ -143,6 +143,8 @@ export interface FlowPart extends MorphItem {
   height: number;
   /** Room to the right for the label. */
   labelWidth: number;
+  /** Set on money that wasn't spent. It has a colour of its own and nothing further in. */
+  tint?: string;
 }
 
 interface FlowOptions {
@@ -154,6 +156,8 @@ interface FlowOptions {
   /** More parts than this are folded into one, unless their group is in `unfolded`. */
   maxParts: number;
   unfolded: ReadonlySet<string>;
+  /** What came in and wasn't spent, after everything that was. */
+  unspent?: { id: string; label: string; total: number; tint: string }[];
 }
 
 interface Placed {
@@ -170,8 +174,9 @@ interface Placed {
  * and height, then the x and y where its ribbon leaves its parent, then opacity.
  */
 export function layoutLensFlow(root: LensShape, options: FlowOptions): { parts: FlowPart[]; height: number } {
-  const { width, moneyHeight, labelColumn, slot, maxParts, unfolded } = options;
-  const scale = moneyHeight / Math.max(root.size, 0.01);
+  const { width, moneyHeight, labelColumn, slot, maxParts, unfolded, unspent = [] } = options;
+  const whole = root.size + unspent.reduce((sum, { total }) => sum + total, 0);
+  const scale = moneyHeight / Math.max(whole, 0.01);
   let cursor = 0;
   let columns = 0;
 
@@ -205,10 +210,16 @@ export function layoutLensFlow(root: LensShape, options: FlowOptions): { parts: 
       const restSize = rest.reduce((sum, child) => sum + child.size, 0);
       children.push(place({ node, children: [], size: restSize }, level + 1, rest.length));
     }
+    if (level === 0) {
+      for (const { id, label, total, tint } of unspent) {
+        const { part, ...rest } = place({ node: { ...node, id, label, total, parent: node, depth: 1, children: [], purchases: [] }, children: [], size: total }, 1);
+        children.push({ ...rest, part: { ...part, tint } });
+      }
+    }
     cursor += level === 0 ? 0 : 7;
     return { part, size, top: children[0].top, bottom: children[children.length - 1].bottom, children };
   };
-  const placed = place(root, 0);
+  const placed = place({ ...root, size: whole }, 0);
 
   const step = columns > 0 ? (width - labelColumn) / columns : 0;
   const parts: FlowPart[] = [];

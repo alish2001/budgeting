@@ -39,10 +39,12 @@ interface LensFlowProps {
   onActivate: (node: LensNode | null) => void;
   onOpen: (node: LensNode) => void;
   onLeave: () => void;
+  /** What came in and wasn't spent, when all of it is in view. */
+  unspent?: { id: string; label: string; total: number; tint: string }[];
 }
 
 /** The same money, splitting from left to right with a column per level of detail. */
-export function LensFlow({ focus, detail, activeId, onActivate, onOpen, onLeave }: LensFlowProps) {
+export function LensFlow({ focus, detail, activeId, onActivate, onOpen, onLeave, unspent }: LensFlowProps) {
   const id = useId().replace(/\W/g, "");
   const { designLanguage } = useDesignLanguage();
   const palette = getCategoryPalette(designLanguage);
@@ -59,8 +61,9 @@ export function LensFlow({ focus, detail, activeId, onActivate, onOpen, onLeave 
         slot: 23,
         maxParts: isCompact ? 5 : 7,
         unfolded,
+        unspent,
       }),
-    [focus, detail, width, isCompact, unfolded],
+    [focus, detail, width, isCompact, unfolded, unspent],
   );
   const { shown, leaving, register } = useMorph<FlowPart>(parts, { draw: drawPart, fold: foldPart });
 
@@ -93,16 +96,16 @@ export function LensFlow({ focus, detail, activeId, onActivate, onOpen, onLeave 
             ))}
           </defs>
           {drawn.map((part) => {
-            const { node, level, isLeaf, folded } = part;
+            const { node, level, isLeaf, folded, tint } = part;
             const isWhole = node.depth === 0 && !folded;
             const hue = node.hue % palette.length;
-            const color = isWhole || (folded && node.depth === 0) ? "var(--muted-foreground)" : palette[hue];
+            const color = tint ?? (isWhole || (folded && node.depth === 0) ? "var(--muted-foreground)" : palette[hue]);
             const isActive = activeId !== null && activeId === (folded ? part.id : node.id);
             const isLeaving = !present.has(part.id);
             const amount = isLeaf ? formatWholeMoney(part.total) : "";
             const limit = Math.floor((part.labelWidth - (isLeaf ? amount.length * 7.5 + 8 : 0)) / 7);
             const [label] = level === 0 ? [] : wrapLabel(part.label, limit, 1);
-            const canGoOut = level > 0 || focus.depth > 0;
+            const canGoOut = !tint && (level > 0 || focus.depth > 0);
             return (
               <g
                 key={part.id}
@@ -116,7 +119,7 @@ export function LensFlow({ focus, detail, activeId, onActivate, onOpen, onLeave 
                 }
                 pointerEvents={isLeaving ? "none" : undefined}
                 className={cn("group/part outline-none", canGoOut && "cursor-pointer")}
-                onPointerEnter={(event) => event.pointerType === "mouse" && onActivate(folded ? null : node)}
+                onPointerEnter={(event) => event.pointerType === "mouse" && onActivate(folded || tint ? null : node)}
                 onClick={() => canGoOut && open(part)}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter" && event.key !== " ") return;
@@ -127,8 +130,8 @@ export function LensFlow({ focus, detail, activeId, onActivate, onOpen, onLeave 
                 {level > 0 && (
                   <path
                     data-ribbon=""
-                    fill={folded && node.depth === 0 ? "var(--track)" : `url(#${id}-${hue})`}
-                    fillOpacity={folded && node.depth === 0 ? 0.4 : 1}
+                    fill={tint ?? (folded && node.depth === 0 ? "var(--track)" : `url(#${id}-${hue})`)}
+                    fillOpacity={tint ? 0.16 : folded && node.depth === 0 ? 0.4 : 1}
                     className={cn("transition-[filter] duration-150 group-hover/part:brightness-125", isActive && "brightness-125")}
                   />
                 )}

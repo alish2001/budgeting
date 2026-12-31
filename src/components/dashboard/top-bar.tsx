@@ -4,19 +4,14 @@ import { useMemo } from "react";
 import { useTheme } from "next-themes";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  ChevronDown,
   Command,
   Download,
   Eraser,
   FileDown,
-  FolderOpen,
   Keyboard,
   MoreHorizontal,
   Moon,
-  Pencil,
-  Receipt,
   Redo2,
-  Save,
   Share2,
   Signpost,
   SlidersHorizontal,
@@ -25,7 +20,6 @@ import {
   Undo2,
 } from "lucide-react";
 import { AccountMenu } from "@/components/account/account-menu";
-import { InlineField } from "@/components/dashboard/category-section";
 import { LogoMark } from "@/components/dashboard/logo-mark";
 import type { LogoPlace } from "@/components/dashboard/ring-menu";
 import { Money } from "@/components/dashboard/money";
@@ -43,8 +37,8 @@ import { HAS_BACKEND } from "@/lib/has-backend";
 import { hasPlanData } from "@/lib/budget-plan";
 import { getLogoState } from "@/lib/ring-shapes";
 import { summarizePlan } from "@/lib/plan-summary";
+import { usePlanTitle } from "@/lib/plan-title";
 import {
-  openTransactions,
   setDashboardView,
   useDashboardView,
   usePeriod,
@@ -53,10 +47,11 @@ import {
 import { cn } from "@/lib/utils";
 
 export const VIEW_OPTIONS: { value: DashboardView; label: string; hint: string }[] = [
-  { value: "plan", label: "Plan", hint: "1" },
-  { value: "flow", label: "Flow", hint: "2" },
-  { value: "future", label: "Future", hint: "3" },
-  { value: "lab", label: "Lab", hint: "4" },
+  { value: "overview", label: "Overview", hint: "1" },
+  { value: "plan", label: "Plan", hint: "2" },
+  { value: "flow", label: "Flow", hint: "3" },
+  { value: "future", label: "Future", hint: "4" },
+  { value: "lab", label: "Lab", hint: "5" },
 ];
 
 export type DashboardDialog =
@@ -77,8 +72,6 @@ export type DashboardDialog =
 interface TopBarProps {
   /** The hero has scrolled away, so keep its figures in reach here. */
   showSummary: boolean;
-  isRenaming: boolean;
-  onRenamingChange: (isRenaming: boolean) => void;
   onOpen: (dialog: DashboardDialog) => void;
   onOpenPalette: () => void;
   /** Grows out of the logo, so it needs to know where that is. */
@@ -101,8 +94,6 @@ function getLogoPlace(button: HTMLElement): LogoPlace {
 
 export function TopBar({
   showSummary,
-  isRenaming,
-  onRenamingChange,
   onOpen,
   onOpenPalette,
   onOpenMenu,
@@ -119,10 +110,9 @@ export function TopBar({
     canRedo,
     clearAllData,
     openSamplePlan,
-    setCurrentBudgetName,
-    saveCurrentBudget,
   } = useBudget();
   const { resolvedTheme, setTheme } = useTheme();
+  const planTitle = usePlanTitle();
   const view = useDashboardView();
   const period = usePeriod();
   const { spending: planned, leftover } = summarizePlan(state, period);
@@ -152,7 +142,7 @@ export function TopBar({
             <LogoMark logo={logo} className="size-6" />
           </button>
           <AnimatePresence mode="popLayout" initial={false}>
-            {showSummary && hasData && !isRenaming ? (
+            {showSummary && hasData ? (
               <motion.div
                 key="summary"
                 initial={{ opacity: 0, y: 14 }}
@@ -187,54 +177,14 @@ export function TopBar({
                 transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                 className="flex min-w-0 items-center gap-2"
               >
-                <span data-wordmark="" className={cn("delight-serif-display text-lg font-semibold tracking-tight", hasData && "max-sm:sr-only")}>
+                {/* Beside the view switch there's only room for one name */}
+                <span data-wordmark="" className={cn("delight-serif-display text-lg font-semibold tracking-tight", hasData && "max-sm:sr-only md:max-lg:sr-only")}>
                   Oversight
                 </span>
                 {hasData && (
                   <>
-                    <span className="text-border max-sm:hidden" aria-hidden="true">/</span>
-                    {isRenaming ? (
-                      <InlineField
-                        label="Budget name"
-                        initialValue={state.name ?? ""}
-                        placeholder="Plan name…"
-                        className="w-44"
-                        onCommit={setCurrentBudgetName}
-                        onClose={() => onRenamingChange(false)}
-                      />
-                    ) : (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <button
-                            type="button"
-                            aria-label={`${state.name ?? "Plan"}, plan menu`}
-                            className="flex h-10 min-w-0 items-center gap-1 rounded-md text-sm font-medium outline-none hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring sm:px-1.5"
-                          >
-                            <span className="truncate">{state.name ?? "Plan"}</span>
-                            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                          </button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent
-                          align="start"
-                          onCloseAutoFocus={(event) => event.preventDefault()}
-                        >
-                          <DropdownMenuItem onSelect={() => onRenamingChange(true)}>
-                            <Pencil className="size-4" /> Rename…
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onSelect={() => {
-                              saveCurrentBudget(state.name);
-                              onOpen("plans");
-                            }}
-                          >
-                            <Save className="size-4" /> Save a copy
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => onOpen("plans")}>
-                            <FolderOpen className="size-4" /> Saved plans…
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    )}
+                    <span className="text-border max-sm:hidden md:max-lg:hidden" aria-hidden="true">/</span>
+                    <span className="truncate text-sm font-medium sm:px-1.5">{planTitle}</span>
                   </>
                 )}
               </motion.div>
@@ -273,17 +223,6 @@ export function TopBar({
             title="Redo (⇧⌘Z)"
           >
             <Redo2 />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className={cn("pointer-coarse:size-11", view === "transactions" && "bg-muted")}
-            onClick={() => openTransactions()}
-            aria-label="Transactions"
-            aria-current={view === "transactions" ? "page" : undefined}
-            title="Transactions"
-          >
-            <Receipt />
           </Button>
           <Button
             variant="ghost"

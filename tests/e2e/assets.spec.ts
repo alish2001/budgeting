@@ -42,7 +42,7 @@ test("assets and debts add up to a net worth that survives a reload", async ({ p
 });
 
 test("listing an asset takes it out of the net worth typed in earlier", async ({ page }) => {
-  await page.keyboard.press("3");
+  await page.keyboard.press("4");
   await page.getByLabel("Net worth today").fill("40000");
   await page.getByLabel("Net worth today").press("Enter");
   await page.getByRole("button", { name: /milestones/i }).click();
@@ -83,7 +83,7 @@ test("an asset can be changed, removed and brought back", async ({ page }) => {
 test("Lab pays from cash, and never from an RRSP", async ({ page }) => {
   await addAsset(page, "RRSP", "90000");
   const lab = async () => {
-    await page.keyboard.press("4");
+    await page.keyboard.press("5");
     await page.getByRole("button", { name: "Simulate it" }).click();
     const flow = page.getByRole("dialog");
     await page.keyboard.type("Boat trip");
@@ -101,9 +101,9 @@ test("Lab pays from cash, and never from an RRSP", async ({ page }) => {
   await expect(flow).toHaveCount(0);
   await expect(page.getByText(/\$17,000 more than you’d have by/).first()).toBeVisible();
 
-  await page.keyboard.press("1");
+  await page.keyboard.press("2");
   await addAsset(page, "Savings account", "40000");
-  await page.keyboard.press("4");
+  await page.keyboard.press("5");
   await expect(page.getByText(/more than you’d have by/)).toHaveCount(0);
   await page.getByTestId("opportunity-cost").locator("summary").click();
   await expect(page.getByTestId("opportunity-cost")).toContainText("where it is now");

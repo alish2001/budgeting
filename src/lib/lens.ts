@@ -267,7 +267,30 @@ export function buildLensTree(lens: Lens, angle: string | null = null): LensNode
   return root;
 }
 
+const hues = new Map<string, number>();
+
+/** Gives every top-level group the colour it had before, so it keeps it from one month to the next. */
+export function keepHues(root: LensNode): LensNode {
+  const taken = new Set(root.children.flatMap(({ id }) => hues.get(id) ?? []));
+  const paint = (node: LensNode, hue: number) => {
+    node.hue = hue;
+    node.children.forEach((child) => paint(child, hue));
+  };
+  for (const child of root.children) {
+    let hue = hues.get(child.id);
+    if (hue === undefined) {
+      hue = 0;
+      while (taken.has(hue)) hue += 1;
+      taken.add(hue);
+      hues.set(child.id, hue);
+    }
+    paint(child, hue);
+  }
+  return root;
+}
+
 export function formatLensDate(date: string, withYear = false): string {
+  if (!date) return "";
   return new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",

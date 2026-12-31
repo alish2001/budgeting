@@ -112,11 +112,12 @@ test("import accounts and transactions, then undo it all at once", async ({ page
 
   // Nothing is left to sort by hand.
   await page.getByRole("button", { name: /Actually spent in December/ }).click();
-  const groups = page.getByRole("region", { name: "Planned and actual" });
+  await page.getByRole("radio", { name: "By category" }).click();
+  const groups = page.getByRole("region", { name: "Transactions" });
   await expect(groups.getByRole("button", { name: /^Food/ })).toBeVisible();
   await expect(page.getByRole("region", { name: "To sort" })).toHaveCount(0);
 
-  await page.keyboard.press("1");
+  await page.keyboard.press("2");
   const debts = page.getByRole("region", { name: "Debts" });
   await expect(debts).toContainText("Condo mortgage");
   await expect(debts).toContainText("Choose how you’ll pay it");
@@ -167,12 +168,12 @@ test("a second import updates what’s there, and leaves out what was left out",
     await dialog.getByRole("button", { name: "Import" }).click();
     await expect(dialog).toHaveCount(0);
   }
-  await page.keyboard.press("1");
+  await page.keyboard.press("2");
   await expect(page.getByRole("button", { name: /Edit asset TD Chequing/ })).toHaveCount(1);
   await expect(page.getByRole("button", { name: /Edit debt Amex Cobalt/ })).toHaveCount(1);
 });
 
-test("from Transactions, a bank file doesn’t count the same purchases again", async ({ page }) => {
+test("from Overview, a bank file doesn’t count the same purchases again", async ({ page }) => {
   await serveLunchMoney(page);
   await openOwnPlan(page);
   await page.goto("/?view=transactions&month=2026-12");
@@ -287,7 +288,7 @@ test("shows the whole tree, what’s in the plan already, and what has no catego
   await page.keyboard.press("Escape");
 
   await spent.click();
-  await expect(page.getByRole("region", { name: "Planned and actual" })).toContainText("Uncategorized");
+  await page.getByRole("button", { name: /to sort/ }).click();
   await expect(page.getByRole("region", { name: "To sort" })).toContainText("Loblaws");
 });
 

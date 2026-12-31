@@ -15,7 +15,7 @@ export function MobileNav({ onAdd }: { onAdd: () => void }) {
       initial={{ y: 80 }}
       animate={{ y: 0 }}
       transition={{ type: "spring", stiffness: 300, damping: 32, delay: 0.15 }}
-      className="fixed inset-x-0 bottom-0 z-40 flex justify-center gap-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 flex justify-center gap-2 px-3 pb-[max(1rem,env(safe-area-inset-bottom))] md:hidden"
     >
       <div data-tour="views" className="rounded-full border border-border bg-popover/90 shadow-xl backdrop-blur-xl">
         <Segmented
@@ -23,7 +23,7 @@ export function MobileNav({ onAdd }: { onAdd: () => void }) {
           value={view}
           options={VIEW_OPTIONS}
           onChange={setDashboardView}
-          className="bg-transparent [&>button]:h-11 [&>button]:px-[clamp(0.5rem,3vw,1.25rem)]"
+          className="bg-transparent [&>button]:h-11 [&>button]:px-[clamp(0.25rem,calc(10vw-1.9rem),1.25rem)] max-[374px]:[&>button]:text-xs"
         />
       </div>
       <motion.button

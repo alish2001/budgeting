@@ -484,6 +484,9 @@ describe("the app's state", () => {
     expect({ ...first.names, ...second.names }).toEqual(full.spending.names);
     expect(Object.keys(first).sort()).toEqual(["names", "next", "transactions"]);
     expect(await page("2026-10")).toEqual({ transactions: [], names: {}, next: null });
+    // Several months at once, the last one included
+    expect((await page("2026-10..2026-11")).transactions).toEqual(first.transactions);
+    expect((await page("2026-09..2026-10")).transactions).toEqual([]);
   });
 
   test("read a month in pages without changing the full account history", async () => {

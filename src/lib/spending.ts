@@ -561,7 +561,7 @@ export function removeTransactions(log: SpendingLog, ids: Set<string>): Spending
 }
 
 // ---------------------------------------------------------------------------
-// A month, planned against actual
+// A stretch of time, planned against actual
 // ---------------------------------------------------------------------------
 
 export interface SpendingLine {
@@ -577,6 +577,12 @@ export interface SpendingGroup extends SpendingLine {
   isSaving: boolean;
   lines: SpendingLine[];
   transactions: Transaction[];
+}
+
+/** Inclusive days, as YYYY-MM-DD. */
+export interface DaySpan {
+  since: string;
+  until: string;
 }
 
 export interface MonthSummary {
@@ -595,17 +601,42 @@ export interface MonthSummary {
   transfers: Transaction[];
   /** Pay and whatever else isn't spending. */
   notSpending: Transaction[];
-  /** Spent up to the end of each day; the first entry is before day 1. */
+  /** Spent up to the end of each day; the first entry is before the first one. */
   byDay: number[];
 }
 
 const toCents = (amount: number) => Math.round(amount * 100);
 const NO_CATEGORY = "unassigned";
 
+const daysIn = (month: string) => {
+  const [year, number] = month.split("-").map(Number);
+  return new Date(year, number, 0).getDate();
+};
+
+/** How many months of the plan a span covers. Part of a month counts for its share of days. */
+export function countMonths({ since, until }: DaySpan): number {
+  let months = 0;
+  for (let month = since.slice(0, 7); month <= until.slice(0, 7); ) {
+    const days = daysIn(month);
+    const first = month === since.slice(0, 7) ? Number(since.slice(8)) : 1;
+    const last = month === until.slice(0, 7) ? Number(until.slice(8)) : days;
+    months += Math.max(0, last - first + 1) / days;
+    const [year, number] = month.split("-").map(Number);
+    month = number === 12 ? `${year + 1}-01` : `${year}-${String(number + 1).padStart(2, "0")}`;
+  }
+  return months;
+}
+
 export function summarizeMonth(plan: BudgetPlan, log: SpendingLog, month: string): MonthSummary {
+  return summarizeSpan(plan, log, { since: `${month}-01`, until: `${month}-${daysIn(month)}` });
+}
+
+/** Any stretch of days against what the plan sets aside for as long. */
+export function summarizeSpan(plan: BudgetPlan, log: SpendingLog, span: DaySpan): MonthSummary {
   const resolve = createResolver(plan, log);
-  const [year, monthNumber] = month.split("-").map(Number);
-  const spentOn = new Array<number>(new Date(year, monthNumber, 0).getDate() + 1).fill(0);
+  const months = countMonths(span);
+  const firstDay = dayNumber(span.since);
+  const spentOn = new Array<number>(Math.max(0, dayNumber(span.until) - firstDay + 1) + 1).fill(0);
 
   const groups = new Map<string, SpendingGroup>();
   const addGroup = (id: string, label: string, categoryId: string | null) =>
@@ -633,7 +664,7 @@ export function summarizeMonth(plan: BudgetPlan, log: SpendingLog, month: string
     // Taken off a salary before it's paid, so it never shows up at the bank.
     if (item.fromPay || isBalanceOnly(item) || isTransferCategory(plan, item.categoryId)) continue;
     const group = groupFor(item.categoryId);
-    const line = { id: item.id, label: item.label, planned: toCents(item.amount), actual: 0 };
+    const line = { id: item.id, label: item.label, planned: Math.round(toCents(item.amount) * months), actual: 0 };
     lines.set(item.id, line);
     group.lines.push(line);
     group.planned += line.planned;
@@ -645,11 +676,11 @@ export function summarizeMonth(plan: BudgetPlan, log: SpendingLog, month: string
   const transfers: Transaction[] = [];
   const notSpending: Transaction[] = [];
   let spent = 0;
-  const inMonth = log.transactions
-    .filter((transaction) => transaction.date.startsWith(month))
+  const within = log.transactions
+    .filter(({ date }) => date >= span.since && date <= span.until)
     .sort((a, b) => b.date.localeCompare(a.date));
 
-  for (const transaction of inMonth) {
+  for (const transaction of within) {
     const payment = payments.get(transaction.id);
     const cents = toCents(payment?.amount ?? transaction.amount);
     const place = payment ?? resolve(transaction.target);
@@ -679,7 +710,7 @@ export function summarizeMonth(plan: BudgetPlan, log: SpendingLog, month: string
       if (isSavingsCategory(plan, place.categoryId)) continue;
     }
     spent += cents;
-    spentOn[Number(transaction.date.slice(8))] += cents;
+    spentOn[dayNumber(transaction.date) - firstDay + 1] += cents;
   }
 
   let running = 0;

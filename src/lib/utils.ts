@@ -43,6 +43,38 @@ export function formatCompactMoney(amount: number): string {
   return compactCurrencyFormatter.format(amount);
 }
 
+/** For the marks of a scale: as short as tells marks `step` apart from each other. */
+export function formatMoneyMark(amount: number, step: number): string {
+  const unit = [1e9, 1e6, 1e3].find((size) => Math.abs(amount) >= size) ?? 1;
+  let digits = 0;
+  while (digits < 6 && Math.abs(((step / unit) * 10 ** digits) % 1) > 1e-6) digits += 1;
+  return getMarkFormatter(digits).format(amount);
+}
+
+const markFormatters = new Map<number, Intl.NumberFormat>();
+function getMarkFormatter(digits: number): Intl.NumberFormat {
+  let formatter = markFormatters.get(digits);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: "USD",
+      notation: "compact",
+      minimumFractionDigits: 0,
+      maximumFractionDigits: digits,
+    });
+    markFormatters.set(digits, formatter);
+  }
+  return formatter;
+}
+
+const shortMonthFormatter = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric" });
+
+/** "Mar 2030", counted in months from now. */
+export function formatShortMonth(monthsFromNow: number): string {
+  const now = new Date();
+  return shortMonthFormatter.format(new Date(now.getFullYear(), now.getMonth() + monthsFromNow, 1));
+}
+
 /** "March 2030", counted in months from now. */
 export function formatMonth(monthsFromNow: number): string {
   const now = new Date();

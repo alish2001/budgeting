@@ -8,7 +8,7 @@ import { EditingProvider } from "@/components/dashboard/ledger-row";
 import { PlanGrid } from "@/components/dashboard/plan-grid";
 import { PlanHero } from "@/components/dashboard/plan-hero";
 import { PlanOrderProvider, usePlanOrderValue } from "@/components/dashboard/plan-order";
-import { SpendingSoFar } from "@/components/dashboard/transactions-view";
+import { SpendingSoFar } from "@/components/dashboard/overview-view";
 import { Button } from "@/components/ui/button";
 import { useBudget } from "@/lib/budget-context";
 import { areTargetsShown, hasPlanData } from "@/lib/budget-plan";
