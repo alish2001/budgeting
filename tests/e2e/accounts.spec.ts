@@ -232,7 +232,7 @@ test("Explore shows the account's purchases and tags on another device", async (
   const email = newEmail();
   await signUp(page, email);
   await expect(account(page)).toBeVisible();
-  await page.goto("/?view=explore");
+  await page.goto("/?view=explore&range=2026");
   await page.getByLabel("Tagged spending file").setInputFiles({
     name: "oversight-spending.json",
     mimeType: "application/json",
@@ -252,7 +252,19 @@ test("Explore shows the account's purchases and tags on another device", async (
   const phone = await other.newPage();
   await signIn(phone, email);
   await phone.waitForURL("/");
-  await phone.goto("/?view=explore");
+  await phone.goto("/?view=explore&range=2026");
+  await expect(phone.locator("main .display-number .sr-only")).toHaveText("$50");
+  // Every month of the year is here now, so another one is there right away and asks for nothing
+  const asked: string[] = [];
+  phone.on("request", (request) => asked.push(request.url()));
+  await phone.getByRole("button", { name: /^Dates/ }).click();
+  await phone.getByRole("button", { name: "January 2026" }).click();
+  await expect(phone.locator("main .display-number .sr-only")).toHaveText("$50");
+  await phone.getByRole("button", { name: "Earlier", exact: true }).click();
+  await expect(phone.getByText("No purchases on these days.")).toBeVisible();
+  expect(asked.filter((url) => /api\/(state|transactions)/.test(url)).map((url) => new URL(url).search.replace(/revision=\d+/, "")))
+    .toEqual(["?month=2025-12&"]);
+  await phone.getByRole("button", { name: "Later", exact: true }).click();
   await expect(phone.locator("main .display-number .sr-only")).toHaveText("$50");
   await expect(phone.getByLabel("Group by")).toContainText("Need or want");
   await phone.getByRole("button", { name: "Remove tags" }).click();

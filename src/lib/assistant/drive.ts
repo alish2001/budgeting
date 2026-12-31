@@ -30,7 +30,7 @@ import { getMonthlyContribution, projectNetWorth } from "@/lib/projection";
 import { CATEGORY_SEPARATOR, isTransferTarget, NOT_SPENDING, removeTransactions, TRANSFER, transferWith } from "@/lib/spending";
 import { describeGrant, describeNext, toVesting, type StockAsk } from "@/lib/stock";
 import { cleanTicker, findStockPrice } from "@/lib/stock-price";
-import { openTransactions, setDashboardView, type DashboardView } from "@/lib/url-state";
+import { openFlow, openTransactions, setDashboardView, type DashboardView } from "@/lib/url-state";
 import { formatMoney, formatWholeMoney } from "@/lib/utils";
 
 /** What the person is asked before something happens. */
@@ -111,7 +111,7 @@ function parentsFirst(categories: NewCategory[]): NewCategory[] {
 }
 
 const VIEW_NAMES: Record<DashboardView, string> = {
-  plan: "Plan", flow: "Flow", future: "Future", lab: "Lab", transactions: "Transactions", explore: "Explore", settings: "Settings",
+  plan: "Plan", flow: "Flow", future: "Future", lab: "Lab", transactions: "Transactions", settings: "Settings",
 };
 
 export function createDriver(host: Host) {
@@ -611,7 +611,7 @@ export function createDriver(host: Host) {
     const point = (id: string | undefined) => () => (id && isOnList ? `[data-transaction="${id}"]` : null);
     let left: Awaited<ReturnType<Books["carryOut"]>> | undefined;
     return {
-      page: isOnList ? () => openTransactions(month) : host.hasHistory?.() ?? true ? goTo("explore") : undefined,
+      page: isOnList ? () => openTransactions(month) : host.hasHistory?.() ?? true ? () => openFlow("actual") : undefined,
       question: `${did.replace(/^Sorted/, "Sort").replace(/^Described/, "Describe").replace(/^Tidied/, "Tidy").replace(/^Linked/, "Link").replace(" and linked", " and link").replace(" and described", " and describe")}?`,
       lines: [
         ...ready.map((group, index) => [
@@ -875,7 +875,7 @@ export function createDriver(host: Host) {
           return { did: `Opened ${VIEW_NAMES[page]}` };
         }
         if (log().transactions.length === 0) throw new Problem("There are no purchases to explore yet. They come from a bank file or Lunch Money.");
-        await visit(goTo("explore"));
+        await visit(() => openFlow("actual"));
         await showInExplore({ kind, look: look === "streams" ? "flow" : look });
         return { did: `Opened ${kind.at(-1) ?? "everything"} in Explore` };
       }

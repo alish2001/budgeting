@@ -50,7 +50,7 @@ import { findOtherSides, getMoves, getOwnAccounts, linkTransactions, unlinkTrans
 import { useMonths } from "@/lib/account-read";
 import { useOwner } from "@/lib/account";
 import { useSyncStatus } from "@/lib/sync-status";
-import { openTransactions, setDashboardView, useTransactionsMonth } from "@/lib/url-state";
+import { openFlow, openTransactions, useTransactionsMonth } from "@/lib/url-state";
 import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
@@ -344,7 +344,7 @@ function MonthDetails({ month }: { month: string }) {
             variant="ghost"
             size="sm"
             className="text-muted-foreground pointer-coarse:h-11"
-            onClick={() => setDashboardView("explore")}
+            onClick={() => openFlow("actual")}
           >
             <ZoomIn /> Explore spending
           </Button>

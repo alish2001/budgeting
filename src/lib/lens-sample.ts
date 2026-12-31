@@ -1,3 +1,4 @@
+import { localToday } from "@/lib/bank-csv";
 import { parseLens, type Lens, type LensMerchant } from "@/lib/lens";
 
 type SampleShop = [name: string, path: string, need: string, rhythm: string, purchases: [day: number, amount: number][]];
@@ -5,7 +6,7 @@ type SampleShop = [name: string, path: string, need: string, rhythm: string, pur
 const every = (step: number, from: number, amounts: number[]): [number, number][] =>
   amounts.map((amount, index) => [from + index * step, amount]);
 
-/** Two made-up months, for looking around before there's anything real. */
+/** Two made-up months that just ended, for looking around before there's anything real. */
 const SHOPS: SampleShop[] = [
   ["Maple Court Rentals", "Home/Rent", "Need", "Bill", every(31, 1, [1850, 1850])],
   ["City Power", "Home/Utilities", "Need", "Bill", every(31, 6, [72.4, 81.15])],
@@ -35,7 +36,8 @@ const SHOPS: SampleShop[] = [
 
 const UNSURE = new Set(["Everything Store", "Nordhus"]);
 
-export function createSampleLens(): Lens {
+export function createSampleLens(today = localToday()): Lens {
+  const [year, month] = today.split("-").map(Number);
   const merchants: LensMerchant[] = SHOPS.map(([name, path, need, rhythm]) => ({
     name,
     path: path.split("/"),
@@ -44,7 +46,7 @@ export function createSampleLens(): Lens {
   }));
   const purchases = SHOPS.flatMap(([merchant, , , , bought]) =>
     bought.map(([day, amount]) => ({
-      date: new Date(Date.UTC(2026, 8, day)).toISOString().slice(0, 10),
+      date: new Date(Date.UTC(year, month - 3, day)).toISOString().slice(0, 10),
       label: merchant,
       merchant,
       amount,

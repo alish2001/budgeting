@@ -191,9 +191,11 @@ function RangeChoices({ range, onDone }: { range: DateRange; onDone: () => void 
             </div>
           ))}
         </div>
-        <Button type="submit" className="mt-2 w-full pointer-coarse:h-11" disabled={!custom || custom.code === range.code}>
-          Show these dates
-        </Button>
+        {custom && custom.code !== range.code && (
+          <Button type="submit" className="mt-2 w-full pointer-coarse:h-11">
+            Show these dates
+          </Button>
+        )}
         {since && until && since > until && (
           <p role="alert" className="mt-2 text-xs text-muted-foreground">
             The first date has to come before the second.
