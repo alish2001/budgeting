@@ -92,3 +92,24 @@ export async function lookUpStock(database: Database, market: StockMarket, ticke
   });
   return answer(name, price, today);
 }
+
+/** Asks again about the US shares somebody holds, when the last price is a few hours old. Says how many. */
+export async function refreshHeldStocks(database: Database, market: StockMarket, today: string, userId: string): Promise<number> {
+  const held = await database.asUser(userId, (db) =>
+    db.query<{ asset_id: string }>("select asset_id from transactions where kind = 'trade' group by asset_id having abs(sum(units)) > 1e-9"));
+  if (held.length === 0) return 0;
+  const due = await database.asSystem((db) => db.query<{ asset_id: string; ticker: string }>(`
+    select c.asset_id, c.code as ticker from asset_codes c left join price_rules r on r.asset_id = c.asset_id
+    where c.scheme = '${MARKET}' and c.asset_id in (select value::uuid from jsonb_array_elements_text($1::jsonb))
+      -- One it had never heard of is worth another try now and then.
+      and (r.asset_id is null or r.checked_at < now() - case when r.provider_symbol is null then interval '7 days' else interval '${FRESH_FOR}' end)
+    limit 20`, [JSON.stringify(held.map(({ asset_id }) => asset_id))]));
+  await Promise.all(due.map(async ({ asset_id, ticker }) => {
+    const answer = await lookUpStock(database, market, ticker, today, userId);
+    if (!("found" in answer) || answer.found.length > 0) return;
+    await database.asSystem((db) => db.query(
+      `insert into price_rules (asset_id, method, provider, checked_at) values ($1, 'market', $2, now())
+       on conflict (asset_id) do update set checked_at = now()`, [asset_id, market.name]));
+  }));
+  return due.length;
+}

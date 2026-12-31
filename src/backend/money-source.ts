@@ -1,9 +1,13 @@
 import type { Database } from "@/backend/db";
-import { refreshEstimates } from "@/backend/prices/estimates";
+import { readPast, removePast, savePast, type Past, type PastRef } from "@/backend/past";
 import {
-  addPastPurchase, getAccountFacts, getHoldings, getMoments, getPriceGaps, getSpendingByTag, getWorthHistory, type PastPurchase,
+  getAccountFacts, getHoldings, getMoments, getPriceGaps, getSpendingByTag, getWorthHistory, getWorthSeries,
 } from "@/backend/queries";
 import { callApi } from "@/lib/api";
+import { PastProblem } from "@/lib/past-problem";
+
+/** About what a chart this wide can show. */
+const REWIND_POINTS = 520;
 
 /**
  * Every question a screen can ask, by name. A page can answer them from a database
@@ -19,11 +23,13 @@ export function createMoneySource(database: Database, userId: string, today: str
     priceGaps: () => ask((db) => getPriceGaps(db)),
     facts: () => ask((db) => getAccountFacts(db)),
     spending: (range: { since: string; until: string; within?: string | null }) => ask((db) => getSpendingByTag(db, range)),
-    addPurchase: (purchase: PastPurchase) =>
-      ask(async (db, spaceId) => {
-        await addPastPurchase(db, spaceId, purchase, today);
-        return refreshEstimates(db, today);
-      }),
+    /** Everything Rewind shows, once: any day can be looked at without asking again. */
+    rewind: () => ask(async (db) => ({
+      ...(await getWorthSeries(db, today, REWIND_POINTS)), moments: await getMoments(db), gaps: await getPriceGaps(db), facts: await getAccountFacts(db),
+    })),
+    past: (ref: PastRef) => ask((db) => readPast(db, ref)),
+    savePast: (past: Past) => savePast(database, userId, past, today),
+    removePast: (ref: PastRef) => removePast(database, userId, ref, today),
   };
 }
 
@@ -33,11 +39,13 @@ export type MoneySource = ReturnType<typeof createMoneySource>;
 export function createRemoteSource(): MoneySource {
   const send = (question: string) => async (input: unknown = {}) => {
     const response = await callApi(`/api/money/${question}`, { method: "POST", body: input });
+    // Something the person can put right
+    if (response.status === 422) throw new PastProblem(((await response.json()) as { error: string }).error);
     if (!response.ok) throw new Error(`${question}: ${response.status}`);
     return response.json();
   };
   return {
     history: send("history"), holdings: send("holdings"), moments: send("moments"), priceGaps: send("priceGaps"), facts: send("facts"),
-    spending: send("spending"), addPurchase: send("addPurchase"),
+    spending: send("spending"), rewind: send("rewind"), past: send("past"), savePast: send("savePast"), removePast: send("removePast"),
   };
 }

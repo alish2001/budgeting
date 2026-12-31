@@ -1,5 +1,6 @@
 import type { MoneySource } from "@/backend/money-source";
 import type { WorkerReply } from "@/components/rewind/database.worker";
+import { PastProblem } from "@/lib/past-problem";
 
 export interface SqlAnswer {
   rows: Record<string, unknown>[];
@@ -18,7 +19,7 @@ export function openPageDatabase(onProgress: (step: number) => void): { source: 
     if (data.kind === "progress") return onProgress(data.step);
     const asked = waiting.get(data.id);
     waiting.delete(data.id);
-    if (data.error !== undefined) asked?.reject(new Error(data.error));
+    if (data.error !== undefined) asked?.reject(data.isProblem ? new PastProblem(data.error) : new Error(data.error));
     else asked?.resolve(data.result as never);
   });
   worker.addEventListener("error", () => {
@@ -34,7 +35,7 @@ export function openPageDatabase(onProgress: (step: number) => void): { source: 
   return {
     source: {
       history: ask("history"), holdings: ask("holdings"), moments: ask("moments"), priceGaps: ask("priceGaps"), facts: ask("facts"),
-      spending: ask("spending"), addPurchase: ask("addPurchase"), sql: ask("sql"),
+      spending: ask("spending"), rewind: ask("rewind"), past: ask("past"), savePast: ask("savePast"), removePast: ask("removePast"), sql: ask("sql"),
     },
     close: () => worker.terminate(),
   };

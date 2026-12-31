@@ -39,10 +39,21 @@ interface HoldingsListProps {
   rows: HoldingRow[];
   facts: AccountFacts[];
   angle: Angle;
+  /** Opens what a person said about something, to change it or to add what came before. */
+  onOpenPast: (row: HoldingRow) => void;
+}
+
+const LOANS = ["loan", "mortgage", "line_of_credit"];
+
+/** What there is to do about something's past, if anything. */
+function nameChange(row: HoldingRow, facts: AccountFacts | undefined): string | null {
+  if (LOANS.includes(row.accountKind)) return facts?.principal ? "Change" : "Add its past";
+  if (row.assetKind === "currency") return null;
+  return ["property", "vehicle", "other"].includes(row.assetKind) ? "Change" : "Buys and sells";
 }
 
 /** One set of holdings, turned either way: each thing and where it is, or each account and what's in it. */
-export function HoldingsList({ rows, facts, angle }: HoldingsListProps) {
+export function HoldingsList({ rows, facts, angle, onOpenPast }: HoldingsListProps) {
   const [openId, setOpenId] = useState<string | null>(null);
   const lines = useMemo(() => {
     const byId = new Map<string, HoldingRow[]>();
@@ -102,17 +113,27 @@ export function HoldingsList({ rows, facts, angle }: HoldingsListProps) {
                   <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}
                     transition={{ duration: 0.22, ease: "easeOut" }} className="overflow-hidden">
                     <ul className="space-y-2 pb-4 pl-4 text-sm">
-                      {parts.map((part) => (
+                      {parts.map((part) => {
+                        const about = facts.find(({ accountId }) => accountId === part.accountId);
+                        const change = nameChange(part, about);
+                        return (
                         <li key={part.accountId + part.assetId} className="flex items-baseline justify-between gap-4">
                           <span className="min-w-0">
                             <span className="block truncate">{angle === "asset" ? part.account : part.assetKind === "currency" ? (part.value < 0 ? "Owed" : "Cash") : part.asset}</span>
                             <span className="block text-xs text-muted-foreground tabular-nums">
-                              {[describe(part), ...describeFacts(facts.find(({ accountId }) => accountId === part.accountId))].filter(Boolean).join(" · ")}
+                              {[describe(part), ...describeFacts(about)].filter(Boolean).join(" · ")}
                             </span>
+                            {change && (
+                              <button type="button" onClick={() => onOpenPast(part)} aria-label={`${change}: ${part.account}`}
+                                className="-ml-1 mt-1 min-h-8 rounded-md px-1 text-sm underline underline-offset-4 outline-none hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11">
+                                {change}
+                              </button>
+                            )}
                           </span>
                           <span className="tabular-nums">{isUnpriced(part) ? "No price" : formatWholeMoney(part.value)}</span>
                         </li>
-                      ))}
+                        );
+                      })}
                     </ul>
                   </motion.div>
                 )}

@@ -9,12 +9,14 @@ import { addPerson } from "@/backend/people";
 import { hasMovedOn, loadPurchasePage, loadState, RevisionConflict, saveState, type AppState } from "@/backend/plan-store";
 import { toUuid } from "@/backend/ids";
 import { bankOfCanada, refreshMarketPrices } from "@/backend/prices/market";
-import { loanBalancesSince, pricesBetween, refreshEstimates } from "@/backend/prices/estimates";
-import { addPastPurchase, getHoldings, getSpendingByTag, getWorthHistory } from "@/backend/queries";
+import { pricesBetween, refreshEstimates } from "@/backend/prices/estimates";
+import { getHoldings, getSpendingByTag, getWorthHistory } from "@/backend/queries";
+import { savePast } from "@/backend/past";
 import { addSample, SAMPLE_USER } from "@/backend/sample";
 import { normalizePlan } from "@/lib/budget-normalize";
 import { planFromSerialized } from "@/lib/budget-plan";
 import { loanPayment } from "@/lib/loan";
+import { loanBalancesSince } from "@/lib/loan-history";
 import { SAMPLE_PLAN } from "@/lib/sample-plan";
 
 let database: Database;
@@ -185,7 +187,7 @@ describe("estimates", () => {
     const history = loanBalancesSince(
       {
         principal: 100_000, startedOn: "2024-01-01", payments: [{ startsOn: "2024-01-01", amount: 0, perYear: 26 }], compoundsPerYear: 2,
-        rates: [{ startsOn: "2024-01-01", annualRate: 4 }, { startsOn: "2024-07-02", annualRate: 0 }],
+        rates: [{ startsOn: "2024-01-01", annualRate: 4 }, { startsOn: "2024-07-01", annualRate: 0 }],
       }, [], "2024-12-31");
     expect(history[1].on).toBe("2024-01-15");
     // Half a year at 4%, compounded twice a year, is 2%.
@@ -202,12 +204,11 @@ describe("estimates", () => {
 
   test("something bought years ago brings its past with it, loan and all", async () => {
     const me = await person();
-    await database.asUser(me, async (db, space) => {
-      await addPastPurchase(db, space, {
-        kind: "vehicle", name: "Wagon", boughtOn: daysAgo(730), price: 30_000, worthNow: 20_000,
-        loan: { principal: 25_000, annualRate: 0, payment: 500 },
-      }, TODAY);
-      await refreshEstimates(db, TODAY);
+    await savePast(database, me, {
+      type: "thing", kind: "vehicle", name: "Wagon", boughtOn: daysAgo(730), price: 30_000, worthNow: 20_000, sold: null,
+      loan: { isLine: false, principal: 25_000, down: null, annualRate: 0, months: null, payment: 500, perYear: 12, events: [] },
+    }, TODAY);
+    await database.asUser(me, async (db) => {
       const [before, start, middle, now] = await Promise.all(
         [731, 730, 365, 0].map(async (days) => (await getHoldings(db, daysAgo(days))).reduce((sum, { value }) => sum + value, 0)));
       expect(before).toBe(0);
@@ -346,7 +347,13 @@ describe("privacy", () => {
   test("nobody sees or changes anyone else's rows, even without a where", async () => {
     const [mine, theirs] = [await person(), await person()];
     await writeBatch(database, theirs, batch({ transactions: [line("1", TODAY, -5)] }));
-    await database.asUser(theirs, (db, space) => addPastPurchase(db, space, { kind: "property", name: "Secret cabin", boughtOn: "2020-01-01", price: 1, worthNow: null, loan: null }, TODAY));
+    await savePast(database, theirs, {
+      type: "thing", kind: "property", name: "Secret cabin", boughtOn: "2020-01-01", price: 1, worthNow: null, sold: null,
+      loan: { isLine: false, principal: 1, down: 0, annualRate: 1, months: 12, payment: null, perYear: 12, events: [{ kind: "extra", on: "2020-02-02", amount: 0.1 }] },
+    }, TODAY);
+    await savePast(database, theirs, {
+      type: "shares", kind: "stock", symbol: "HUSH", name: "", account: "", currency: "CAD", priceNow: 5, trades: [{ on: "2020-01-01", units: 1, price: 3 }],
+    }, TODAY);
     await database.asUser(mine, async (db) => {
       const tables = await db.query<{ name: string }>(
         "select c.relname as name from pg_class c join pg_attribute a on a.attrelid = c.oid where a.attname = 'space_id' and c.relname <> 'members' and c.relkind = 'r' and c.relnamespace = 'public'::regnamespace");

@@ -107,7 +107,7 @@ export function WorthChart({ points, moments, index, onIndex, onGrab }: WorthCha
         if (event.currentTarget.hasPointerCapture(event.pointerId)) look(event);
       }}
       onKeyDown={(event) => {
-        const year = points.length / 10;
+        const year = (365.25 * 86_400_000 * (points.length - 1)) / Math.max(1, Date.parse(points.at(-1)!.on) - Date.parse(points[0].on));
         const step = { ArrowLeft: -4, ArrowRight: 4, PageDown: -year, PageUp: year, Home: -Infinity, End: Infinity }[event.key];
         if (step === undefined) return;
         event.preventDefault();
