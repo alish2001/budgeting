@@ -366,9 +366,9 @@ describe("privacy", () => {
     const attempt = (sql: string, params: unknown[]) => database.asUser(mine, (db) => db.query(sql, params));
     await expect(attempt("insert into accounts (space_id, name, kind) values ($1, 'x', 'other')", [await spaceOf(theirs)])).rejects.toThrow("row-level security");
     await expect(attempt("insert into prices (asset_id, on_date, price, source) select id, current_date, 1, 'x' from assets where symbol = $1", ["CAD"])).rejects.toThrow("row-level security");
-    // Pointing at an account that isn't yours fails, even knowing its id.
-    const [{ id }] = await database.asUser(theirs, (db) => db.query<{ id: string }>("select id from accounts limit 1"));
-    await expect(attempt("insert into account_rates (space_id, account_id, starts_on, annual_rate) values ($1, $2, '2020-01-01', 1)", [await spaceOf(mine), id])).rejects.toThrow("foreign key");
+    // Pointing at an account that isn't yours fails, even knowing its id. The loan's own rate starts in 2020, so this one is for a day without any.
+    const [{ id }] = await database.asUser(theirs, (db) => db.query<{ id: string }>("select account_id as id from account_rates limit 1"));
+    await expect(attempt("insert into account_rates (space_id, account_id, starts_on, annual_rate) values ($1, $2, '2019-01-01', 1)", [await spaceOf(mine), id])).rejects.toThrow("foreign key");
   });
 
   test("every table is behind row-level security", async () => {
