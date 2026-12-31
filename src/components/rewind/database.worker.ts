@@ -6,10 +6,11 @@ import { createInPage } from "@/backend/in-page";
 import { migrate } from "@/backend/migrations";
 import { createMoneySource } from "@/backend/money-source";
 import { addSample, SAMPLE_USER } from "@/backend/sample";
+import { PastProblem } from "@/lib/past-problem";
 
 export type WorkerReply =
   | { kind: "progress"; step: number }
-  | { kind: "answer"; id: number; result?: unknown; error?: string };
+  | { kind: "answer"; id: number; result?: unknown; error?: string; isProblem?: boolean };
 
 const reply = (message: WorkerReply) => self.postMessage(message);
 const now = new Date();
@@ -40,6 +41,6 @@ self.addEventListener("message", async ({ data }: MessageEvent<{ id: number; que
     const questions = await ready;
     reply({ kind: "answer", id: data.id, result: await questions[data.question](data.input) });
   } catch (error) {
-    reply({ kind: "answer", id: data.id, error: error instanceof Error ? error.message : String(error) });
+    reply({ kind: "answer", id: data.id, error: error instanceof Error ? error.message : String(error), isProblem: error instanceof PastProblem });
   }
 });

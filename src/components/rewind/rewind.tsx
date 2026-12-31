@@ -1,30 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useReducedMotion } from "framer-motion";
 import { Pause, Play, Plus } from "lucide-react";
 import type { MoneySource } from "@/backend/money-source";
-import type { AccountFacts, HoldingRow, Moment, PastPurchase, PriceGap, WorthPoint } from "@/backend/queries";
+import type { Past, PastRef } from "@/backend/past";
+import type { HoldingRow } from "@/backend/queries";
 import { Segmented } from "@/components/dashboard/segmented";
 import { HoldingsList, type Angle } from "@/components/rewind/holdings-list";
 import { LookInside } from "@/components/rewind/look-inside";
 import type { PageSource } from "@/components/rewind/page-database";
-import { PurchaseDialog } from "@/components/rewind/purchase-dialog";
+import { PastDialog } from "@/components/rewind/past-dialog";
+import { holdingsAt, toPoints } from "@/components/rewind/series";
 import { GROUPS, WorthChart } from "@/components/rewind/worth-chart";
 import { Button } from "@/components/ui/button";
 import { formatWholeMoney } from "@/lib/utils";
 
 const PLAY_MS = 9000;
-const POINTS = 520;
-const DAY = 86_400_000;
 
 const monthOf = (day: string) =>
   new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
-
-function daysBefore(day: string, years: number): string {
-  return `${Number(day.slice(0, 4)) - years}${day.slice(4)}`.replace("-02-29", "-02-28");
-}
 
 interface RewindProps {
   source: MoneySource | PageSource;
@@ -34,59 +30,33 @@ interface RewindProps {
 
 /** Net worth as something to move through: pick a day, and see what you had and where. */
 export function Rewind({ source, today, isSample }: RewindProps) {
-  const [points, setPoints] = useState<WorthPoint[]>([]);
-  const [moments, setMoments] = useState<Moment[]>([]);
-  const [gaps, setGaps] = useState<PriceGap[]>([]);
-  const [facts, setFacts] = useState<AccountFacts[]>([]);
+  const [past, setPast] = useState<Awaited<ReturnType<MoneySource["rewind"]>> | null>(null);
   const [index, setIndex] = useState(0);
-  const [holdings, setHoldings] = useState<{ on: string; rows: HoldingRow[] } | null>(null);
   const [angle, setAngle] = useState<Angle>("asset");
   const [isPlaying, setIsPlaying] = useState(false);
-  const [isAdding, setIsAdding] = useState(false);
-  const [isLoaded, setIsLoaded] = useState(false);
+  const [form, setForm] = useState<{ isOpen: boolean; editing: Past | null; ref: PastRef | null; count: number }>({ isOpen: false, editing: null, ref: null, count: 0 });
   const [problem, setProblem] = useState("");
   const reducesMotion = useReducedMotion();
+  const points = useMemo(() => (past ? toPoints(past.days, past.holdings) : []), [past]);
+  const { moments = [], gaps = [], facts = [] } = past ?? {};
 
-  const load = useCallback(async (from?: string) => {
-    const [found, about] = await Promise.all([source.moments(), source.facts()]);
-    const earliest = [daysBefore(today, 10), found[0]?.on, from].filter((day) => day !== undefined).sort()[0];
-    const stepDays = Math.max(1, Math.round((Date.parse(today) - Date.parse(earliest)) / DAY / POINTS));
-    const history = await source.history({ since: earliest, stepDays });
-    // After the history, which may have fetched prices.
-    setGaps(await source.priceGaps());
-    setMoments(found);
-    setFacts(about);
-    setPoints(history);
-    setIndex(Math.max(0, history.length - 1));
-    setHoldings(null);
-    setIsLoaded(true);
-  }, [source, today]);
+  /** All of it at once. Looking at another day after this needs nothing from the server. */
+  const load = useCallback(async () => {
+    const found = await source.rewind();
+    setPast(found);
+    return found;
+  }, [source]);
 
   useEffect(() => {
-    const start = window.setTimeout(() => load().catch(() => setProblem("The database didn’t answer. Reload to try again.")), 0);
+    const start = window.setTimeout(() => load().then(({ days }) => setIndex(Math.max(0, days.length - 1)))
+      .catch(() => setProblem("The database didn’t answer. Reload to try again.")), 0);
     return () => window.clearTimeout(start);
   }, [load]);
 
-  // Moving fast asks for many days. Only ever wait for one, then ask for the newest.
-  const on = points[index]?.on;
-  const wanted = useRef<string | undefined>(undefined);
-  const isAsking = useRef(false);
-  useEffect(() => {
-    wanted.current = on;
-    if (!on || isAsking.current || holdings?.on === on) return;
-    isAsking.current = true;
-    void (async () => {
-      try {
-        for (let day: string | undefined = on; day; day = wanted.current === day ? undefined : wanted.current) {
-          setHoldings({ on: day, rows: await source.holdings({ on: day }) });
-        }
-      } catch {
-        setProblem("The database didn’t answer. Reload to try again.");
-      } finally {
-        isAsking.current = false;
-      }
-    })();
-  }, [on, source, holdings]);
+  // The chart keeps up with the finger; the list follows when there's time.
+  const listed = useDeferredValue(index);
+  const rows = useMemo(() => holdingsAt(past?.holdings ?? [], listed), [past, listed]);
+  const current = useMemo(() => holdingsAt(past?.holdings ?? [], (past?.days.length ?? 0) - 1), [past]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -111,30 +81,57 @@ export function Rewind({ source, today, isSample }: RewindProps) {
   const first = points[0];
   const isToday = index === points.length - 1;
   const workedOut = useMemo(() => {
-    const rows = holdings?.rows ?? [];
     const size = (list: HoldingRow[]) => list.reduce((sum, { value }) => sum + Math.abs(value), 0);
     const all = size(rows);
     return all > 0 ? Math.round((size(rows.filter(({ isEstimate }) => isEstimate)) / all) * 100) : 0;
-  }, [holdings]);
+  }, [rows]);
 
-  const add = async (purchase: PastPurchase) => {
-    await source.addPurchase(purchase);
-    await load(purchase.boughtOn);
-    if (!reducesMotion) {
+  const openForm = (editing: Past | null = null, ref: PastRef | null = null) => setForm(({ count }) => ({ isOpen: true, editing, ref, count: count + 1 }));
+  const openPast = async ({ accountId, assetId }: PastRef) => {
+    setIsPlaying(false);
+    const found = await source.past({ accountId, assetId }).catch(() => null);
+    if (found) openForm(found, { accountId, assetId });
+  };
+
+  /** Stays on the day that was being looked at, which can be another step by now. */
+  const reload = async () => {
+    const day = points[index]?.on ?? today;
+    const { days } = await load();
+    const at = days.findIndex((on) => on >= day);
+    setIndex(at === -1 ? Math.max(0, days.length - 1) : at);
+  };
+  const save = async (changed: Past) => {
+    await source.savePast(changed);
+    await reload();
+    if (!form.editing && !reducesMotion) {
       setIndex(0);
       setIsPlaying(true);
     }
   };
+  const remove = async () => {
+    if (form.ref) await source.removePast(form.ref);
+    await reload();
+  };
+  const dialog = (
+    <PastDialog
+      key={form.count} isOpen={form.isOpen} onOpenChange={(isOpen) => setForm((before) => ({ ...before, isOpen }))} today={today} editing={form.editing}
+      bareLoans={current.filter(({ accountKind, accountId }) => (accountKind === "loan" || accountKind === "mortgage")
+        && !facts.find((about) => about.accountId === accountId)?.principal).map(({ account }) => account)}
+      wholeAccounts={current.filter(({ accountKind, assetKind }) => (accountKind === "brokerage" || accountKind === "retirement") && assetKind === "currency").map(({ account }) => account)}
+      fedThings={current.filter(({ accountKind, assetKind }) => (accountKind === "property" || accountKind === "vehicle") && assetKind === "currency").map(({ account }) => account)}
+      onSave={save} onRemove={remove}
+    />
+  );
 
   if (problem) return <p role="alert" className="grid min-h-[70svh] place-items-center px-5 text-center">{problem}</p>;
 
-  if (isLoaded && !point) {
+  if (past && !point) {
     return (
       <div className="mx-auto flex min-h-[70svh] max-w-md flex-col items-center justify-center gap-4 px-5 text-center">
         <h1 className="font-serif text-3xl">Nothing to look back on yet</h1>
-        <p className="text-muted-foreground">Add something you bought, or bring in your accounts with <code className="font-mono text-sm">bun run db lunch-money</code>.</p>
-        <Button size="lg" onClick={() => setIsAdding(true)}>Add something you bought</Button>
-        <PurchaseDialog isOpen={isAdding} onOpenChange={setIsAdding} today={today} onAdd={add} />
+        <p className="text-muted-foreground">Add something you bought or borrowed, or bring in your accounts with <code className="font-mono text-sm">bun run db lunch-money</code>.</p>
+        <Button size="lg" onClick={() => openForm()}>Add to the past</Button>
+        {dialog}
       </div>
     );
   }
@@ -161,8 +158,8 @@ export function Rewind({ source, today, isSample }: RewindProps) {
               {isPlaying ? <Pause aria-hidden /> : <Play aria-hidden />}
               {isPlaying ? "Pause" : "Replay"}
             </Button>
-            <Button size="lg" variant="outline" onClick={() => setIsAdding(true)} className="rounded-full">
-              <Plus aria-hidden /> Add a past purchase
+            <Button size="lg" variant="outline" onClick={() => openForm()} className="rounded-full">
+              <Plus aria-hidden /> Add to the past
             </Button>
           </div>
         </div>
@@ -199,11 +196,11 @@ export function Rewind({ source, today, isSample }: RewindProps) {
             <Segmented label="Group by" value={angle} onChange={setAngle}
               options={[{ value: "asset", label: "By thing" }, { value: "account", label: "By account" }]} />
           </div>
-          <HoldingsList rows={holdings?.rows ?? []} facts={facts} angle={angle} />
-          {holdings?.rows.some(({ market }) => market === "coinmarketcap") && (
+          <HoldingsList rows={rows} facts={facts} angle={angle} onOpenPast={openPast} />
+          {rows.some(({ market }) => market?.startsWith("coinmarketcap")) && (
             // Their terms ask for the credit and the link.
             <p className="pt-4 text-xs text-muted-foreground">
-              Coin prices from <a href="https://coinmarketcap.com" target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-foreground">CoinMarketCap</a>
+              Prices from <a href="https://coinmarketcap.com" target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-foreground">CoinMarketCap</a>
             </p>
           )}
         </section>
@@ -217,7 +214,7 @@ export function Rewind({ source, today, isSample }: RewindProps) {
           </p>
         )}
       </div>
-      <PurchaseDialog isOpen={isAdding} onOpenChange={setIsAdding} today={today} onAdd={add} />
+      {dialog}
     </main>
   );
 }

@@ -249,6 +249,15 @@ html.dark[data-design-language="delight"] {
   [role="slider"] {
     touch-action: manipulation;
   }
+  /* iPhones draw date fields their own size, taller and wider than the fields beside them. */
+  input[type="date"] {
+    appearance: none;
+    min-width: 0;
+  }
+  input[type="date"]::-webkit-date-and-time-value {
+    margin: 0;
+    text-align: left;
+  }
 }
 
 @layer components {

@@ -2,7 +2,8 @@ import { insertRows, type Database } from "@/backend/db";
 import type { AccountKind, AssetRef } from "@/backend/imports/batch";
 import { findAssets } from "@/backend/imports/write";
 import { addPerson } from "@/backend/people";
-import { addMonthsTo, refreshEstimates } from "@/backend/prices/estimates";
+import { refreshEstimates } from "@/backend/prices/estimates";
+import { addMonthsTo } from "@/lib/loan-history";
 import { merchantKey } from "@/lib/spending";
 
 /**

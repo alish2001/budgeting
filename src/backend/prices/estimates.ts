@@ -1,5 +1,6 @@
 import type { Db } from "@/backend/db";
 import { insertRows } from "@/backend/db";
+import { addMonthsTo, loanBalancesSince, toTime, type Known, type LoanTerms } from "@/lib/loan-history";
 
 /**
  * Prices and balances that are worked out instead of looked up: what a loan stood
@@ -8,85 +9,7 @@ import { insertRows } from "@/backend/db";
  * can be thrown away and worked out again. A recorded figure always wins.
  */
 
-export interface Known {
-  on: string;
-  value: number;
-}
-
 const DAY = 86_400_000;
-const toTime = (day: string) => Date.parse(`${day}T00:00:00Z`);
-const toDay = (time: number) => new Date(time).toISOString().slice(0, 10);
-
-/** The same day some months later, or the last day of a shorter month. */
-export function addMonthsTo(day: string, months: number): string {
-  const [year, month, date] = day.split("-").map(Number);
-  const lastDay = new Date(Date.UTC(year, month + months, 0)).getUTCDate();
-  return toDay(Date.UTC(year, month - 1 + months, Math.min(date, lastDay)));
-}
-
-export interface LoanTerms {
-  principal: number;
-  startedOn: string;
-  /** 2 for Canadian mortgages. */
-  compoundsPerYear: number;
-  /** Oldest first. The first one counts from the start; a renewal adds another. */
-  payments: { startsOn: string; amount: number; perYear: number }[];
-  /** Yearly, in percent, oldest first. The first one counts from the start. */
-  rates: { startsOn: string; annualRate: number }[];
-}
-
-/**
- * What a loan stood at after every payment, from the day it began. Where a real
- * balance is known it carries on from that instead of its own answer.
- */
-export function loanBalancesSince(terms: LoanTerms, recorded: Known[], until: string): Known[] {
-  const { startedOn, payments, compoundsPerYear, rates } = terms;
-  const facts = [...recorded].sort((a, b) => a.on.localeCompare(b.on));
-  const result: Known[] = [{ on: startedOn, value: terms.principal }];
-  let paying = payments[0] ?? { startsOn: startedOn, amount: 0, perYear: 12 };
-  // Paydays are counted from here: the start, or the last time how often changed.
-  let anchor = startedOn;
-  let count = 0;
-  let balance = terms.principal;
-  let nextFact = 0;
-  const growth = (on: string, years: number) => {
-    const rate = rates.findLast(({ startsOn }) => startsOn <= on) ?? rates[0];
-    return (1 + (rate?.annualRate ?? 0) / 100 / compoundsPerYear) ** (compoundsPerYear * years);
-  };
-  while (balance > 0) {
-    const last = result.at(-1)!.on;
-    count += 1;
-    let on = payday(anchor, paying.perYear, count);
-    const latest = payments.findLast(({ startsOn }) => startsOn <= on);
-    if (latest && latest !== paying) {
-      if (latest.perYear !== paying.perYear && latest.startsOn > last) {
-        // Interest up to the change, then the new schedule starts with a payment that day.
-        balance *= growth(latest.startsOn, (toTime(latest.startsOn) - toTime(last)) / DAY / 365.25) / growth(latest.startsOn, 1 / latest.perYear);
-        anchor = latest.startsOn;
-        count = 0;
-        on = anchor;
-      }
-      paying = latest;
-    }
-    if (on > until) break;
-    balance = Math.max(0, balance * growth(on, 1 / paying.perYear) - paying.amount);
-    while (nextFact < facts.length && facts[nextFact].on <= on) {
-      balance = facts[nextFact].value;
-      nextFact += 1;
-    }
-    result.push({ on, value: Math.round(balance * 100) / 100 });
-  }
-  return result;
-}
-
-function payday(startedOn: string, perYear: number, count: number): string {
-  if (perYear === 26 || perYear === 52) return toDay(toTime(startedOn) + count * (364 / perYear) * DAY);
-  if (perYear === 24) {
-    const day = addMonthsTo(startedOn, Math.floor(count / 2));
-    return count % 2 === 0 ? day : toDay(toTime(day) + 15 * DAY);
-  }
-  return addMonthsTo(startedOn, count * (12 / perYear));
-}
 
 /**
  * Monthly values for something that drifts in price, like a home or a car: a
@@ -123,11 +46,15 @@ export async function refreshEstimates(db: Db, today: string): Promise<{ balance
   );
 
   const loans = await db.query<{
-    space_id: string; account_id: string; asset_id: string; principal: number; started_on: string;
-    compounds_per_year: number; payments: LoanTerms["payments"] | null;
+    space_id: string; account_id: string; asset_id: string; principal: number; started_on: string; months: number | null;
+    compounds_per_year: number; extras: NonNullable<LoanTerms["extras"]>; first_line: string | null; payments: LoanTerms["payments"] | null;
     rates: { startsOn: string; annualRate: number }[]; recorded: Known[];
   }>(`
-    select l.space_id, l.account_id, c.id as asset_id, l.principal::float8, l.started_on, l.compounds_per_year,
+    select l.space_id, l.account_id, c.id as asset_id, l.principal::float8, l.started_on, l.months, l.compounds_per_year,
+           -- Where its own statement lines begin, those tell the story.
+           (select min(t.on_date) from transactions t where t.account_id = l.account_id) as first_line,
+           coalesce((select jsonb_agg(jsonb_build_object('on', e.on_date, 'amount', e.amount::float8) order by e.on_date, e.created_at)
+             from loan_extras e where e.account_id = l.account_id), '[]') as extras,
            (select jsonb_agg(jsonb_build_object('startsOn', p.starts_on, 'amount', p.payment::float8, 'perYear', p.payments_per_year) order by p.starts_on)
              from loan_payments p where p.account_id = l.account_id) as payments,
            coalesce((select jsonb_agg(jsonb_build_object('startsOn', r.starts_on, 'annualRate', r.annual_rate::float8) order by r.starts_on)
@@ -147,10 +74,12 @@ export async function refreshEstimates(db: Db, today: string): Promise<{ balance
         payments: loan.payments ?? [],
         compoundsPerYear: loan.compounds_per_year,
         rates: loan.rates,
+        months: loan.months,
+        extras: loan.extras,
       },
       loan.recorded,
       today,
-    ).map(({ on, value }) => ({
+    ).filter(({ on }) => !loan.first_line || on < loan.first_line).map(({ on, value }) => ({
       space_id: loan.space_id, account_id: loan.account_id, asset_id: loan.asset_id,
       on_date: on, units: -value, source: "loan maths", is_estimate: true,
     })),
@@ -174,5 +103,25 @@ export async function refreshEstimates(db: Db, today: string): Promise<{ balance
   await insertRows(db, "prices", {
     asset_id: "uuid", on_date: "date", price: "numeric", source: "text", is_estimate: "boolean",
   }, prices, "on conflict do nothing");
+
+  // What the person paid for shares, and what they said those are worth, joined to whatever
+  // the market is known to have said. A split in between would make nonsense of a curve.
+  await db.query("delete from own_prices where is_estimate");
+  const shares = await db.query<{ space_id: string; asset_id: string; known: Known[] }>(`
+    select space_id, asset_id, jsonb_agg(jsonb_build_object('on', on_date, 'value', price)) as known
+    from (
+      select o.space_id, o.asset_id, o.on_date, o.price::float8 as price from own_prices o
+      where not exists (select 1 from prices p where p.asset_id = o.asset_id and p.on_date = o.on_date)
+      union all
+      select o.space_id, p.asset_id, p.on_date, p.price::float8
+      from (select distinct space_id, asset_id from own_prices) o join prices p on p.asset_id = o.asset_id
+    ) both_kinds
+    where not exists (select 1 from asset_splits s where s.asset_id = both_kinds.asset_id)
+    group by space_id, asset_id`);
+  await insertRows(db, "own_prices", {
+    space_id: "uuid", asset_id: "uuid", on_date: "date", price: "numeric", source: "text", is_estimate: "boolean",
+  }, shares.flatMap(({ space_id, asset_id, known }) =>
+    pricesBetween(known, null, today).map(({ on, value }) => ({ space_id, asset_id, on_date: on, price: value, source: "curve", is_estimate: true }))),
+  "on conflict do nothing");
   return { balances: balances.length, prices: prices.length };
 }
