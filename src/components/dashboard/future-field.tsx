@@ -3,10 +3,11 @@
 import { useEffect, useRef } from "react";
 import { useReducedMotion } from "framer-motion";
 import { CELL, css, hash, toRgbFromCss } from "@/components/dashboard/simulation-field";
-import { formatCompactMoney } from "@/lib/utils";
+import { getTickStep, getValueRange, type TimeWindow } from "@/lib/timeline";
+import { formatMoneyMark, formatShortMonth } from "@/lib/utils";
 
-/** Months between two points of a path. */
-export const STEP = 3;
+/** How far across a wide page the headline reaches. */
+const HEADLINE_SHARE = 0.6;
 
 export interface Marker {
   label: string;
@@ -14,17 +15,19 @@ export interface Marker {
 }
 
 interface FutureFieldProps {
-  /** The same plan at different returns, lowest first. Each has a value every `STEP` months. */
+  /** The same plan at different returns, lowest first. Each has a value for every month. */
   paths: number[][];
   /** The plan before trying anything, when something is being tried. */
   baseline: number[] | null;
   /** Where in time someone is looking. */
   month: number;
-  /** What the width between the edges of the page covers. */
-  horizon: number;
+  /** What the width between the edges of the page covers. Held means a hand is moving it. */
+  view: TimeWindow & { isHeld: boolean };
   markers: Marker[];
   /** Height of the headline over the field: the path stays under it on narrow screens. */
   headroom: number;
+  /** Width of that headline. On wide screens the path climbs past its end. */
+  headlineWidth: number;
   /** Width of the page the field spills out of. */
   contentWidth: number;
   className?: string;
@@ -55,40 +58,76 @@ export function FutureField({ className, ...props }: FutureFieldProps) {
     const now = {
       paths: goal.current.paths.map((path) => [...path]),
       month: goal.current.month,
-      top: 0,
+      from: goal.current.view.from,
+      span: goal.current.view.span,
+      reach: goal.current.headlineWidth,
       markers: new Map<string, number>(),
       // Grows from today to the far end when it first appears
       reveal: reduceMotion ? 1 : 0,
     };
 
-    const getTop = () => {
-      const { paths, horizon } = goal.current;
-      return Math.max(...paths[(paths.length - 1) / 2].slice(0, horizon / STEP + 1), 1);
-    };
-    now.top = getTop();
-
     const isNarrow = () => goal.current.contentWidth < 640;
     const left = () => (width - goal.current.contentWidth) / 2;
     const floor = () => height - 30;
-    const xAt = (month: number) => left() + (month / goal.current.horizon) * goal.current.contentWidth;
-    const monthAt = (x: number) => ((x - left()) / goal.current.contentWidth) * goal.current.horizon;
-    const yAt = (value: number) => {
-      const ceiling = isNarrow() ? goal.current.headroom + 40 : height * 0.13;
-      return floor() - (value / now.top) * (floor() - ceiling);
+    const xAt = (month: number) => left() + ((month - now.from) / now.span) * goal.current.contentWidth;
+    const monthAt = (x: number) => now.from + ((x - left()) / goal.current.contentWidth) * now.span;
+    let range = getValueRange(0, 1, now.span);
+    let ceiling = 0;
+    const yAt = (value: number) =>
+      floor() - ((value - range.low) / (range.high - range.low)) * (floor() - ceiling);
+    /** Fits the amounts on screen, so the scale follows the window as it moves. */
+    const measure = () => {
+      const lines = [now.paths[(now.paths.length - 1) / 2]];
+      if (goal.current.baseline) lines.push(goal.current.baseline);
+      const until = now.from + now.span;
+      let least = Infinity;
+      let most = -Infinity;
+      for (const line of lines) {
+        const note = (value: number) => {
+          least = Math.min(least, value);
+          most = Math.max(most, value);
+        };
+        note(read(line, now.from));
+        note(read(line, until));
+        for (let month = Math.ceil(now.from); month < until; month += 1) note(line[month]);
+      }
+      range = getValueRange(least, most, now.span);
+      if (isNarrow()) {
+        ceiling = goal.current.headroom + 40;
+        return;
+      }
+      ceiling = height * 0.13;
+      // Close up, the path can be high from the start: lower it just enough to pass under the headline
+      const beside = Math.min(until, monthAt(left() + now.reach + 16));
+      const room = floor() - goal.current.headroom - 24;
+      let needed = ceiling;
+      for (const line of lines) {
+        const note = (value: number) => {
+          const share = (value - range.low) / (range.high - range.low);
+          if (share > 0) needed = Math.max(needed, floor() - room / share);
+        };
+        note(read(line, now.from));
+        note(read(line, beside));
+        for (let month = Math.ceil(now.from); month < beside; month += 1) note(line[month]);
+      }
+      ceiling += (needed - ceiling) * range.closeness;
     };
     const read = (path: number[], month: number) => {
-      const at = Math.min(path.length - 1, Math.max(0, month / STEP));
+      const at = Math.min(path.length - 1, Math.max(0, month));
       const low = Math.floor(at);
       return path[low] + ((path[low + 1] ?? path[low]) - path[low]) * (at - low);
     };
     const trace = (path: number[], from: number, to: number, sway = 0, time = 0) => {
       context.beginPath();
-      const steps = 80;
-      for (let step = 0; step <= steps; step += 1) {
-        const month = from + ((to - from) * step) / steps;
-        const drift = sway * Math.sin(time / 1700 + month / 40 + sway) * (month / goal.current.horizon);
+      const point = (month: number) => {
+        const drift = sway * Math.sin(time / 1700 + month / 40 + sway) * (month / 360);
         context.lineTo(xAt(month), yAt(read(path, month)) + drift);
-      }
+      };
+      // Always the same months, or bumps would shimmer as the window moves
+      const stride = Math.max(1, Math.ceil(now.span / 120));
+      point(from);
+      for (let month = (Math.floor(from / stride) + 1) * stride; month < to; month += stride) point(month);
+      point(to);
     };
 
     const draw = (time: number) => {
@@ -96,42 +135,100 @@ export function FutureField({ className, ...props }: FutureFieldProps) {
       const ink = toRgbFromCss(style.color);
       const color = toRgbFromCss(style.borderTopColor);
       const isDark = ink[0] > 128;
-      const { horizon, baseline, headroom } = goal.current;
+      const { baseline, headroom, contentWidth } = goal.current;
       const middle = (now.paths.length - 1) / 2;
       const main = now.paths[middle];
-      const end = Math.min((main.length - 1) * STEP, monthAt(width)) * now.reveal;
-      const start = 0;
-      const here = Math.min(now.month, end);
+      const end = Math.min(main.length - 1, monthAt(width)) * now.reveal;
+      const start = Math.min(end, Math.max(0, monthAt(0)));
+      const here = Math.max(start, Math.min(now.month, end));
       const hereX = xAt(here);
       const narrow = isNarrow();
+      const right = left() + contentWidth;
+      /** How present something at `x` is: it fades as it leaves the page. */
+      const getPresence = (x: number) => 1 - Math.min(1, Math.max(0, left() - x - 2, x - right - 2) / 24);
+      measure();
       context.clearRect(0, 0, width, height);
       context.lineCap = "round";
       context.font = `500 ${narrow ? 11 : 12}px ${style.fontFamily}`;
 
+      context.save();
+      context.beginPath();
+      context.rect(0, 0, width, floor() + 1);
+      context.clip();
+      // What other returns would do. Faint until here, then all as likely as each other
+      now.paths.forEach((path, index) => {
+        if (index === middle) return;
+        const near = 1 - Math.abs(index - middle) / (middle + 1);
+        context.lineWidth = 1;
+        const gradient = context.createLinearGradient(xAt(start), 0, xAt(end) + 1, 0);
+        gradient.addColorStop(0, css(color, 0.04));
+        gradient.addColorStop(Math.min(0.99, Math.max(0, (here - start) / Math.max(1, end - start))), css(color, 0.1 + near * 0.12));
+        gradient.addColorStop(1, css(color, 0.22 + near * 0.4));
+        context.strokeStyle = gradient;
+        trace(path, start, end, reduceMotion ? 0 : (index - middle) * 0.5, time);
+        context.stroke();
+      });
+      if (range.closeness > 0) {
+        // Far ahead they spread well past what's on screen, so they dissolve under the headline
+        const haze = context.createLinearGradient(0, headroom, 0, headroom + 60);
+        haze.addColorStop(0, `rgb(0 0 0 / ${range.closeness})`);
+        haze.addColorStop(1, "rgb(0 0 0 / 0)");
+        context.globalCompositeOperation = "destination-out";
+        context.fillStyle = haze;
+        const clear = narrow ? width : left() + now.reach + 16;
+        context.fillRect(0, 0, clear, headroom + 60);
+        for (let x = clear; x < width; x += 4) {
+          context.globalAlpha = Math.max(0, 1 - (x - clear) / (contentWidth * 0.2));
+          if (context.globalAlpha === 0) break;
+          context.fillRect(x, 0, 4, headroom + 60);
+        }
+      }
+      context.restore();
+
       // Money up the side
-      const rough = now.top / (narrow ? 3 : 4);
+      const rough = (range.high - range.low) / (narrow ? 3 : 4);
       const power = 10 ** Math.floor(Math.log10(rough));
       const nice = [1, 2, 2.5, 5, 10].map((unit) => unit * power).find((unit) => unit >= rough)!;
       context.lineWidth = 1;
       context.textBaseline = "alphabetic";
       const amounts: { text: string; y: number }[] = [];
-      for (let amount = 0; amount <= now.top * 1.05; amount += nice) {
+      for (let step = Math.ceil(range.low / nice); step * nice <= range.high + (range.high - range.low) * 0.05; step += 1) {
+        const amount = step * nice || 0;
         const y = Math.round(yAt(amount)) + 0.5;
         const isUnderHeadline = y < headroom + 26;
         context.strokeStyle = css(ink, amount === 0 ? 0.2 : 0.07);
         context.beginPath();
-        context.moveTo(isUnderHeadline && !narrow ? left() + goal.current.contentWidth * 0.62 : left(), y);
-        context.lineTo(left() + goal.current.contentWidth, y);
+        context.moveTo(isUnderHeadline && !narrow ? left() + contentWidth * 0.62 : left(), y);
+        context.lineTo(right, y);
         if (amount === 0 || !isUnderHeadline || !narrow) context.stroke();
-        if (amount > 0 && !isUnderHeadline) amounts.push({ text: formatCompactMoney(amount), y: y - 6 });
+        if ((amount !== 0 || range.low < 0) && !isUnderHeadline && y < floor() - 4)
+          amounts.push({ text: formatMoneyMark(amount, nice), y: y - 6 });
       }
-      // Years along the bottom
-      const year = new Date().getFullYear();
-      const monthsIn = new Date().getMonth();
-      for (let ahead = 0; ahead * 12 <= horizon; ahead += narrow ? 10 : 5) {
-        context.textAlign = ahead === 0 ? "left" : ahead * 12 === horizon ? "right" : "center";
-        context.fillStyle = css(ink, 0.5);
-        context.fillText(ahead === 0 ? "Today" : String(year + ahead + (monthsIn > 11 ? 1 : 0)), xAt(ahead * 12), height - 8);
+      // Close up nothing starts at zero, but the path still needs its ground
+      context.strokeStyle = css(ink, 0.2 * range.closeness);
+      context.beginPath();
+      context.moveTo(left(), Math.round(floor()) + 0.5);
+      context.lineTo(right, Math.round(floor()) + 0.5);
+      context.stroke();
+
+      // Time along the bottom, around the month you're looking at
+      const label = (text: string, x: number) => {
+        const half = context.measureText(text).width / 2;
+        const middle = Math.min(right - half, Math.max(left() + half, x));
+        return { text, middle, from: middle - half, to: middle + half };
+      };
+      context.textAlign = "center";
+      const current = label(formatShortMonth(Math.round(now.month)), hereX);
+      context.fillStyle = css(ink);
+      context.fillText(current.text, current.middle, height - 8);
+      const step = getTickStep(now.span, narrow ? 4 : 7);
+      for (let month = Math.ceil(monthAt(left() - 26) / step) * step; xAt(month) < right + 26; month += step) {
+        if (month < 0) continue;
+        const text = month === 0 ? "Today" : step < 12 ? formatShortMonth(month) : String(new Date().getFullYear() + month / 12);
+        const mark = label(text, xAt(month));
+        if (mark.from < current.to + 10 && mark.to > current.from - 10) continue;
+        context.fillStyle = css(ink, 0.5 * getPresence(xAt(month)));
+        context.fillText(text, mark.middle, height - 8);
       }
 
       // Light hanging from the part of the path you've reached
@@ -141,7 +238,7 @@ export function FutureField({ className, ...props }: FutureFieldProps) {
       fade.addColorStop(0.35, css(color, strength * 0.34));
       fade.addColorStop(1, css(color, 0));
       context.fillStyle = fade;
-      for (let x = left(); x < hereX; x += 2) {
+      for (let x = Math.max(0, xAt(0)); x < hereX; x += 2) {
         const y = yAt(read(main, monthAt(x)));
         const fold = 0.5 + 0.28 * Math.sin(x / 47 + time / 2300) + 0.22 * Math.sin(x / 17 - time / 1700);
         const deep = (floor() - y) * (0.55 + 0.45 * fold);
@@ -153,20 +250,6 @@ export function FutureField({ className, ...props }: FutureFieldProps) {
         context.fillRect(0, 0, 2, 1);
         context.restore();
       }
-
-      // What other returns would do. Faint until here, then all as likely as each other
-      now.paths.forEach((path, index) => {
-        if (index === middle) return;
-        const near = 1 - Math.abs(index - middle) / (middle + 1);
-        context.lineWidth = 1;
-        const gradient = context.createLinearGradient(xAt(0), 0, xAt(Math.max(1, end)), 0);
-        gradient.addColorStop(0, css(color, 0.04));
-        gradient.addColorStop(Math.min(0.99, Math.max(0, here / Math.max(1, end))), css(color, 0.1 + near * 0.12));
-        gradient.addColorStop(1, css(color, 0.22 + near * 0.4));
-        context.strokeStyle = gradient;
-        trace(path, start, end, reduceMotion ? 0 : (index - middle) * 0.5, time);
-        context.stroke();
-      });
 
       if (baseline) {
         context.setLineDash([1, 6]);
@@ -193,7 +276,7 @@ export function FutureField({ className, ...props }: FutureFieldProps) {
           const life = seconds / (2.4 + hash(index, 1) * 3) + hash(index, 2);
           const turn = Math.floor(life);
           const age = life - turn;
-          const month = here * hash(index, turn + 10) ** 0.7;
+          const month = start + (here - start) * hash(index, turn + 10) ** 0.7;
           const x = xAt(month);
           const y = yAt(read(main, month)) + age * height * (0.05 + hash(index, 4) * 0.2);
           if (y > floor() - 4) continue;
@@ -207,7 +290,7 @@ export function FutureField({ className, ...props }: FutureFieldProps) {
       // Milestones stand on the path. Names go up in steps, so neighbours don't touch
       const taken: { from: number; to: number; y: number }[] = [];
       const placed = [...goal.current.markers]
-        .filter((marker) => (now.markers.get(marker.label) ?? marker.month) <= horizon)
+        .filter((marker) => getPresence(xAt(now.markers.get(marker.label) ?? marker.month)) > 0)
         .sort((a, b) => b.month - a.month);
       for (const marker of placed) {
         const month = now.markers.get(marker.label) ?? marker.month;
@@ -223,7 +306,8 @@ export function FutureField({ className, ...props }: FutureFieldProps) {
         if (alignsLeft) textY = Math.min(textY, yAt(read(main, monthAt(span.to))) - 12);
         while (taken.some((other) => other.from < span.to && other.to > span.from && Math.abs(other.y - textY) < 18)) textY -= 18;
         taken.push({ ...span, y: textY });
-        if (textY < headroom + 14 && (narrow || span.from < left() + goal.current.contentWidth * 0.6)) continue;
+        if (textY < headroom + 14 && (narrow || span.from < left() + contentWidth * 0.6)) continue;
+        context.globalAlpha = getPresence(x);
         context.strokeStyle = css(ink, isPast ? 0.55 : 0.25);
         context.lineWidth = 1;
         context.beginPath();
@@ -235,14 +319,17 @@ export function FutureField({ className, ...props }: FutureFieldProps) {
         context.fillStyle = css(ink, isPast ? 1 : 0.6);
         context.textAlign = alignsLeft ? "left" : "right";
         context.fillText(marker.label, alignsLeft ? x + 7 : x - 7, textY);
+        context.globalAlpha = 1;
       }
 
-      // An amount gives way to a milestone's name in the same spot
+      // An amount gives way to a milestone's name, or the path, in the same spot
       context.fillStyle = css(ink, 0.5);
       context.textAlign = "left";
       for (const { text, y } of amounts) {
         const to = left() + context.measureText(text).width + 6;
         if (taken.some((name) => name.from < to && Math.abs(name.y - y) < 16)) continue;
+        const ends = [left(), to].map((x) => yAt(read(main, monthAt(x))));
+        if (range.closeness > 0.5 && Math.min(...ends) < y + 4 && Math.max(...ends) > y - 12) continue;
         context.fillText(text, left(), y);
       }
 
@@ -262,8 +349,15 @@ export function FutureField({ className, ...props }: FutureFieldProps) {
     };
 
     const settle = (pull: number) => {
-      const { paths, month, markers } = goal.current;
-      now.top += (getTop() - now.top) * pull;
+      const { paths, month, markers, view } = goal.current;
+      now.reach += (goal.current.headlineWidth - now.reach) * pull;
+      const follow = view.isHeld ? Math.min(1, pull * 4) : pull;
+      // Even steps of zoom, not of months, or the last stretch would rush by
+      const zoomed = Math.exp(Math.log(now.span) + Math.log(view.span / now.span) * follow);
+      const change = view.span - now.span;
+      // The start keeps pace with the span, so whatever they meet at stays put
+      now.from += (view.from - now.from) * (Math.abs(change) > 1e-3 ? (zoomed - now.span) / change : follow);
+      now.span = zoomed;
       now.month += (month - now.month) * Math.min(1, pull * 3);
       now.paths = paths.map((path, index) =>
         path.map((value, at) => {
