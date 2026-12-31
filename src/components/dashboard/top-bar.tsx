@@ -44,7 +44,7 @@ import { hasPlanData } from "@/lib/budget-plan";
 import { getLogoState } from "@/lib/ring-shapes";
 import { summarizePlan } from "@/lib/plan-summary";
 import {
-  openTransactions,
+  openOverview,
   setDashboardView,
   useDashboardView,
   usePeriod,
@@ -278,7 +278,7 @@ export function TopBar({
             variant="ghost"
             size="icon"
             className={cn("pointer-coarse:size-11", view === "transactions" && "bg-muted")}
-            onClick={() => openTransactions()}
+            onClick={() => openOverview()}
             aria-label="Transactions"
             aria-current={view === "transactions" ? "page" : undefined}
             title="Transactions"

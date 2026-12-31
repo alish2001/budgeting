@@ -6,7 +6,7 @@ import { CloudOff } from "lucide-react";
 import type { AppChanges, StoredState } from "@/backend/plan-store";
 import { fetchPerson, useOwner } from "@/lib/account";
 import { callApi } from "@/lib/api";
-import { useDashboardView, useTransactionsMonth } from "@/lib/url-state";
+import { useDashboardView, useOverviewMonth } from "@/lib/url-state";
 import { askAccount, setAccountBooks, UNREACHABLE, type Loaded } from "@/lib/account-books";
 import { BooksProblem } from "@/lib/assistant/books";
 import { publishMonths, readAccount, readMonth, setAccountCount, setHistoryLoader, type MonthRows } from "@/lib/account-read";
@@ -54,7 +54,7 @@ export function BackendSync() {
   const owner = useOwner();
   const lunchMoney = useLunchMoneySync();
   const view = useDashboardView();
-  const month = useTransactionsMonth();
+  const month = useOverviewMonth();
   const scope = view === "explore" || (typeof location !== "undefined" && location.pathname === "/wrapped") ? "all" : month;
   const wanted = useRef(scope);
   const loaded = useRef(new Set<string>());

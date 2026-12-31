@@ -6,9 +6,9 @@ import {
   getLabCodeFromUrl,
 } from "@/lib/budget-serialization";
 
-/** Transactions, exploring them and settings have views of their own but no tabs. */
-export type DashboardView = "plan" | "flow" | "future" | "lab" | "transactions" | "explore" | "settings";
-export const DASHBOARD_VIEWS: DashboardView[] = ["plan", "flow", "future", "lab"];
+/** Exploring spending and settings have views of their own but no tabs. */
+export type DashboardView = "overview" | "plan" | "flow" | "future" | "lab" | "explore" | "settings";
+export const DASHBOARD_VIEWS: DashboardView[] = ["overview", "plan", "flow", "future", "lab"];
 
 const CHANGE_EVENT = "oversight:urlchange";
 
@@ -20,7 +20,9 @@ function subscribe(onChange: () => void) {
 
 function readView(): DashboardView {
   const view = new URLSearchParams(window.location.search).get("view");
-  if (view === "transactions" || view === "explore" || view === "settings") return view;
+  if (view === "explore" || view === "settings") return view;
+  // What Overview was called before
+  if (view === "transactions") return "overview";
   return DASHBOARD_VIEWS.find((candidate) => candidate === view) ?? "plan";
 }
 
@@ -41,29 +43,49 @@ export function setDashboardView(view: DashboardView): void {
   if (view === readView()) return;
   const url = new URL(window.location.href);
   url.searchParams.delete("month");
+  url.searchParams.delete("list");
   if (view === "plan") url.searchParams.delete("view");
   else url.searchParams.set("view", view);
   window.history.pushState(null, "", url.pathname + url.search);
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
-/** The month open in the transactions section, as YYYY-MM. */
-function readTransactionsMonth(): string {
+/** The month open in Overview, as YYYY-MM. */
+function readOverviewMonth(): string {
   const month = new URLSearchParams(window.location.search).get("month");
   return month && /^20\d{2}-(?:0[1-9]|1[0-2])$/.test(month) ? month : localToday().slice(0, 7);
 }
 
-export function useTransactionsMonth(): string {
-  return useSyncExternalStore(subscribe, readTransactionsMonth, () => "");
+export function useOverviewMonth(): string {
+  return useSyncExternalStore(subscribe, readOverviewMonth, () => "");
 }
 
 /** Going from month to month doesn't fill up the back button. */
-export function openTransactions(month = localToday().slice(0, 7)): void {
+export function openOverview(month = localToday().slice(0, 7)): void {
   const url = new URL(window.location.href);
-  const isOpen = readView() === "transactions";
-  url.searchParams.set("view", "transactions");
+  const isOpen = readView() === "overview";
+  url.searchParams.set("view", "overview");
   url.searchParams.set("month", month);
   window.history[isOpen ? "replaceState" : "pushState"](null, "", url.pathname + url.search);
+  window.dispatchEvent(new Event(CHANGE_EVENT));
+}
+
+/** Transactions as they happened, or by category. */
+export type ListShape = "recent" | "category";
+
+function readListShape(): ListShape {
+  return new URLSearchParams(window.location.search).get("list") === "category" ? "category" : "recent";
+}
+
+export function useListShape(): ListShape {
+  return useSyncExternalStore(subscribe, readListShape, () => "recent");
+}
+
+export function setListShape(shape: ListShape): void {
+  const url = new URL(window.location.href);
+  if (shape === "recent") url.searchParams.delete("list");
+  else url.searchParams.set("list", shape);
+  window.history.replaceState(null, "", url.pathname + url.search);
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 

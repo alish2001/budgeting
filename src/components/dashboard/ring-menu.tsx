@@ -12,7 +12,7 @@ import { useDesignLanguage } from "@/lib/design-language-context";
 import { summarizePlan } from "@/lib/plan-summary";
 import { projectNetWorth } from "@/lib/projection";
 import { getLogoShape, getLogoState, getViewShape } from "@/lib/ring-shapes";
-import { openTransactions, setDashboardView, useDashboardView, type DashboardView } from "@/lib/url-state";
+import { openOverview, setDashboardView, useDashboardView, type DashboardView } from "@/lib/url-state";
 import { cn, formatWholeMoney } from "@/lib/utils";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
@@ -186,7 +186,7 @@ function OpenMenu({ origin, onClose }: { origin: LogoPlace; onClose: () => void 
     window.clearTimeout(leaving.current);
     leaving.current = window.setTimeout(
       () => {
-        if (view === "transactions") openTransactions();
+        if (view === "transactions") openOverview();
         else setDashboardView(view);
         close();
       },
