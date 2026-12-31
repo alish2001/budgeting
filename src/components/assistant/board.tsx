@@ -5,7 +5,7 @@ import { ArrowRight, X } from "lucide-react";
 import { AnswerPicture } from "@/components/assistant/answer";
 import { Button } from "@/components/ui/button";
 import { setBoard, showInExplore, useStage } from "@/lib/assistant/stage";
-import { setDashboardView } from "@/lib/url-state";
+import { openFlow } from "@/lib/url-state";
 import { formatWholeMoney } from "@/lib/utils";
 
 /** What the assistant wants to show, on top of the plan. It changes nothing, and it's gone when it's closed. */
@@ -13,7 +13,7 @@ export function AssistantBoard() {
   const board = useStage("board");
   const reduceMotion = useReducedMotion();
   const digDeeper = () => {
-    setDashboardView("explore");
+    openFlow("actual");
     void showInExplore({ kind: board?.about ? [board.about] : [] });
   };
   return (

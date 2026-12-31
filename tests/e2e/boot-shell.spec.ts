@@ -18,7 +18,6 @@ const code = Buffer.from(
 const screens = [
   { name: "a first visit", url: "/", hasPlan: false },
   { name: "a stored plan", url: "/", hasPlan: true },
-  { name: "the flow view by year", url: "/?view=flow&per=year", hasPlan: true },
   { name: "a shared plan", url: `/#budget=${code}`, hasPlan: true },
 ];
 

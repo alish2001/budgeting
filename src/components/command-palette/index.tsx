@@ -60,7 +60,7 @@ import { cn, formatCurrency, formatMoney } from "@/lib/utils";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { getIncomeColor, resolveCategoryColor } from "@/lib/design-language";
 
-import { DASHBOARD_VIEWS, getWrappedHref, openTransactions, setDashboardView, useDashboardView } from "@/lib/url-state";
+import { DASHBOARD_VIEWS, getWrappedHref, openFlow, openTransactions, setDashboardView, useDashboardView } from "@/lib/url-state";
 
 import type { PaletteMode } from "./types";
 
@@ -245,7 +245,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           break;
         case "explore":
           closePalette();
-          setDashboardView("explore");
+          openFlow("actual");
           break;
         case "wrapped":
           closePalette();

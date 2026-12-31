@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { ChevronRight, Plus } from "lucide-react";
-import { EmptyView } from "@/components/dashboard/flow-view";
+import { EmptyView } from "@/components/dashboard/empty-view";
 import { focusRow, LabBoard, type Horizon } from "@/components/dashboard/lab-board";
 import { NumberField } from "@/components/dashboard/lab-fields";
 import type { Box, LabFlowProps } from "@/components/dashboard/lab-flow";
