@@ -54,8 +54,11 @@ export function useWorthHistory(span: DaySpan, now: WorthPoint): WorthPoint[] | 
 
   return useMemo(() => {
     if (!ownerId || history?.key !== key) return null;
-    // The plan can be a moment ahead of what the account last heard
-    const points = until >= today ? [...history.points.filter(({ on }) => on < now.on), now] : history.points;
+    // The plan can be a moment ahead of what the account last heard. When they agree, the
+    // account's says more: it tells coins from other investments
+    const last = history.points.at(-1);
+    const isBehind = until >= today && !(last?.on === now.on && Math.abs(last.total - now.total) < 1);
+    const points = isBehind ? [...history.points.filter(({ on }) => on < now.on), now] : history.points;
     return points.length > 1 ? points : null;
   }, [ownerId, history, key, until, today, now]);
 }

@@ -15,11 +15,11 @@ const leftOver = (page: Page) => page.getByRole("region", { name: "Your month" }
 
 /** The plan keeps $3,000 a month. No inflation, so the sums are easy to follow. */
 async function openLab(page: Page) {
-  await page.keyboard.press("3");
+  await page.keyboard.press("4");
   await page.getByRole("button", { name: /what this assumes/i }).click();
   await page.getByLabel("Yearly inflation").fill("0");
   await page.getByLabel("Yearly inflation").blur();
-  await page.keyboard.press("4");
+  await page.keyboard.press("5");
   await expect(page).toHaveURL(/view=lab/);
 }
 
@@ -312,7 +312,7 @@ test("a raise goes through tax, and can be edited, switched off, removed and und
   await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
   await expect(row).toBeVisible();
 
-  await page.keyboard.press("1");
+  await page.keyboard.press("2");
   await expect(headline(page)).toHaveText("$2,000");
 });
 

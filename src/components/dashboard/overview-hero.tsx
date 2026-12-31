@@ -43,9 +43,9 @@ export function OverviewHero({ span, when, summary, hasPurchases, now, history }
 
   // Held at a day, the figure is what it had come to by then
   const heldIndex = held ? Math.min(byDay.length - 1, daysBetween(span.since, held) + 1) : null;
-  const point = (held && history?.findLast(({ on }) => on <= held)) || (isCurrent ? now : (history?.at(-1) ?? now));
+  const point = (held && history?.findLast(({ on }) => on <= held)) || (history?.at(-1) ?? now);
   const shownSpent = subject === "spent" && heldIndex !== null ? byDay[heldIndex] : spent;
-  const shownWorth = subject === "worth" ? point.total : isCurrent ? now.total : (history?.at(-1) ?? now).total;
+  const shownWorth = subject === "worth" ? point.total : (history?.at(-1) ?? now).total;
   const left = planned - spent;
   const change = history ? shownWorth - history[0].total : null;
 
@@ -174,7 +174,7 @@ function Figure({ isChosen, onChoose, label, shortLabel, value, children }: {
       >
         {value === null ? "—" : <Money whole value={value} />}
       </span>
-      <span className={cn("mt-2 block text-sm tabular-nums text-muted-foreground", !isChosen && "max-sm:hidden")}>{children}</span>
+      <span className={cn("mt-2 block text-sm tabular-nums text-muted-foreground", !isChosen && "max-md:hidden")}>{children}</span>
     </button>
   );
 }

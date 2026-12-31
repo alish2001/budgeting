@@ -291,8 +291,8 @@ test("month navigation shows progress, shares pending reads and caches even an e
   const saved = page.waitForResponse(r => r.url().endsWith("/api/state") && r.request().method() === "PUT" && r.ok());
   await signUp(page, newEmail());
   await saved;
-  await page.goto("/?view=transactions&month=2025-06");
-  await expect(page.getByText(/Nothing for June yet/)).toBeVisible();
+  await page.goto("/?view=overview&range=2025-06");
+  await expect(page.getByText(/Nothing for June 2025 yet/)).toBeVisible();
 
   const paths: string[] = [];
   page.on("request", request => {
@@ -305,19 +305,19 @@ test("month navigation shows progress, shares pending reads and caches even an e
     await hold;
     await route.continue();
   });
-  const previous = page.getByRole("button", { name: "Previous month" });
-  const next = page.getByRole("button", { name: "Next month" });
+  const previous = page.getByRole("button", { name: "Earlier" });
+  const next = page.getByRole("button", { name: "Later" });
   await previous.click();
   await expect(page.getByText("Loading purchases for May 2025")).toBeAttached();
-  await expect(page.getByText(/Nothing for May yet/)).toHaveCount(0);
+  await expect(page.getByText(/Nothing for May 2025 yet/)).toHaveCount(0);
   await expect.poll(() => paths.length).toBe(1);
   await next.click();
-  await expect(page.getByText(/Nothing for June yet/)).toBeVisible();
+  await expect(page.getByText(/Nothing for June 2025 yet/)).toBeVisible();
   await previous.click();
   release();
-  await expect(page.getByText(/Nothing for May yet/)).toBeVisible();
+  await expect(page.getByText(/Nothing for May 2025 yet/)).toBeVisible();
   await next.click();
   await previous.click();
-  await expect(page.getByText(/Nothing for May yet/)).toBeVisible();
+  await expect(page.getByText(/Nothing for May 2025 yet/)).toBeVisible();
   expect(paths).toEqual(["/api/transactions"]);
 });
