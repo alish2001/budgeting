@@ -2,12 +2,13 @@
 
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Download, FileUp, Landmark, Trash2 } from "lucide-react";
+import { ArrowRight, ChevronDown, Download, FileUp, Landmark, Trash2 } from "lucide-react";
 import { BranchList } from "@/components/dashboard/branch-list";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { EntryList, RecentList } from "@/components/dashboard/entry-list";
 import { OverviewHero } from "@/components/dashboard/overview-hero";
 import { QuickEntry } from "@/components/dashboard/quick-entry";
+import { RangePicker } from "@/components/dashboard/range-picker";
 import { Reveal } from "@/components/dashboard/reveal";
 import { Segmented } from "@/components/dashboard/segmented";
 import { TargetSelect } from "@/components/dashboard/target-select";
@@ -19,11 +20,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useOwner } from "@/lib/account";
-import { useMonths } from "@/lib/account-read";
+import { useRangeStatus, type RangeStatus } from "@/lib/account-read";
 import { localToday } from "@/lib/bank-csv";
 import { useBudget } from "@/lib/budget-context";
-import { addDays, formatIsoDate } from "@/lib/days";
+import { describeRange, type DateRange } from "@/lib/date-range";
+import { formatIsoDate } from "@/lib/days";
 import { growBranches, listEntries, type Entry } from "@/lib/overview";
 import {
   addRows,
@@ -35,18 +36,13 @@ import {
   type MonthSummary,
 } from "@/lib/spending";
 import { useSyncStatus } from "@/lib/sync-status";
-import { openOverview, setListShape, useListShape, useOverviewMonth, type ListShape } from "@/lib/url-state";
+import { openOverview, setListShape, useListShape, useRange, type ListShape } from "@/lib/url-state";
 import { getWorthNow, useWorthHistory } from "@/lib/worth-history";
 import { cn, formatMoney, formatWholeMoney } from "@/lib/utils";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 
 const monthName = (month: string) => formatIsoDate(month, { month: "long" });
-
-function shiftMonth(month: string, by: number): string {
-  const [year, number] = month.split("-").map(Number);
-  return localToday(new Date(year, number - 1 + by, 1)).slice(0, 7);
-}
 
 const sumUnsorted = (unsorted: MonthSummary["unsorted"]) => unsorted.reduce((sum, { total }) => sum + total, 0);
 
@@ -78,60 +74,57 @@ export function SpendingSoFar() {
   );
 }
 
-/** What was actually spent, a month at a time, next to what was planned. */
+/** What happened with your money, for any stretch of time. */
 export function OverviewView() {
-  const syncStatus = useSyncStatus();
-  const month = useOverviewMonth();
-  const { loaded, error } = useMonths();
-  const owner = useOwner();
-  const thisMonth = localToday().slice(0, 7);
-  const waiting = owner && syncStatus !== "signed-out" && !loaded.has(month) && !loaded.has("all");
+  const range = useRange();
+  const status = useRangeStatus(range);
 
   return (
     <>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold">Overview</h2>
-        <div className="flex items-center">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="pointer-coarse:size-11"
-            aria-label="Previous month"
-            onClick={() => openOverview(shiftMonth(month, -1))}
-          >
-            <ChevronLeft />
-          </Button>
-          <p aria-live="polite" className="min-w-32 text-center text-sm font-medium max-[374px]:min-w-0 max-[374px]:text-xs">
-            {formatIsoDate(month, { month: "long", year: "numeric" })}
-          </p>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="-mr-2 pointer-coarse:size-11"
-            aria-label="Next month"
-            disabled={month >= thisMonth}
-            onClick={() => openOverview(shiftMonth(month, 1))}
-          >
-            <ChevronRight />
-          </Button>
-        </div>
+        <RangePicker className="-mr-1" />
       </div>
-
-      {waiting ? (
-        <MonthPlaceholder month={month} offline={syncStatus === "offline"} retry={error?.month === month ? error.retry : undefined} />
-      ) : (
-        <MonthDetails month={month} />
-      )}
+      {status.is === "here" ? <RangeDetails range={range} /> : <RangePlaceholder range={range} status={status} />}
     </>
   );
 }
 
-function MonthPlaceholder({ month, retry, offline }: { month: string; retry?: () => void; offline: boolean }) {
-  const name = formatIsoDate(month, { month: "long", year: "numeric" });
-  if (retry || offline) return (
+/** How to talk about a range in a sentence: "in December", "in the last 3 months". */
+function sayWhen(range: DateRange): string {
+  if (range.kind === "all") return "altogether";
+  if (range.kind === "recent") return `in the ${describeRange(range).toLowerCase()}`;
+  if (range.kind === "custom") return `from ${describeRange(range)}`;
+  return `in ${sayName(range)}`;
+}
+
+/** "December" for this year's, or the whole of it. */
+function sayName(range: DateRange): string {
+  if (range.kind !== "month" || range.code.slice(0, 4) !== localToday().slice(0, 4)) return describeRange(range);
+  return monthName(range.code);
+}
+
+/** "All time" and a year not over yet reach into the future: stop at what there is. */
+function useSpan(range: DateRange): DaySpan {
+  const { spending } = useBudget();
+  return useMemo(() => {
+    if (range.kind !== "all") return { since: range.since, until: range.until };
+    const today = localToday();
+    let [since, until] = [today, today];
+    for (const { date } of spending.transactions) {
+      if (date < since) since = date;
+      if (date > until) until = date;
+    }
+    return { since, until };
+  }, [range, spending.transactions]);
+}
+
+function RangePlaceholder({ range, status }: { range: DateRange; status: RangeStatus }) {
+  const name = describeRange(range);
+  if (status.is === "failed") return (
     <div role="alert" className="mt-8 flex items-center justify-between gap-3 rounded-xl border border-border p-4 text-sm">
       Couldn’t load purchases for {name}.
-      {retry && <Button variant="outline" size="sm" onClick={retry}>Try again</Button>}
+      {status.retry && <Button variant="outline" size="sm" onClick={status.retry}>Try again</Button>}
     </div>
   );
   return (
@@ -156,14 +149,14 @@ function MonthPlaceholder({ month, retry, offline }: { month: string; retry?: ()
 }
 
 /** Everything about a stretch of days: the figures, then what they're made of. */
-function MonthDetails({ month }: { month: string }) {
+function RangeDetails({ range }: { range: DateRange }) {
   const syncStatus = useSyncStatus();
   const reduceMotion = useReducedMotion();
   const { state, spending, updateSpending } = useBudget();
   const { openBank, openLunchMoney } = useDetailDialogs();
   const shape = useListShape();
-  const span = useMemo<DaySpan>(() => ({ since: `${month}-01`, until: addDays(`${shiftMonth(month, 1)}-01`, -1) }), [month]);
-  const name = monthName(month);
+  const span = useSpan(range);
+  const name = sayName(range);
   const summary = useMemo(() => summarizeSpan(state, spending, span), [state, spending, span]);
   const entries = useMemo(() => listEntries(state, spending, summary), [state, spending, summary]);
   const now = useMemo(() => getWorthNow(state), [state]);
@@ -176,9 +169,9 @@ function MonthDetails({ month }: { month: string }) {
   return (
     <motion.div initial={{ opacity: reduceMotion ? 1 : 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.16 }}>
       <OverviewHero
-        key={span.since + span.until}
+        key={range.code}
         span={span}
-        when={`in ${name}`}
+        when={sayWhen(range)}
         summary={summary}
         hasPurchases={inSpan.length > 0}
         now={now}
@@ -190,7 +183,7 @@ function MonthDetails({ month }: { month: string }) {
       {inSpan.length === 0 ? (
         <p className="hatched mt-8 rounded-2xl border border-border px-6 py-14 text-center text-sm text-muted-foreground">
           <span className="rounded bg-background px-2 py-1 box-decoration-clone">
-            Nothing for {name} yet. Import from your bank or Lunch Money, or type a purchase above.
+            {range.kind === "all" ? "Nothing here yet." : `Nothing for ${name} yet.`} Import from your bank or Lunch Money, or type a purchase above.
           </span>
         </p>
       ) : (
@@ -220,9 +213,9 @@ function MonthDetails({ month }: { month: string }) {
               variant="ghost"
               size="sm"
               className="text-muted-foreground pointer-coarse:h-11"
-              onClick={() => updateSpending(EMPTY_SPENDING, "Cleared every month", { announce: true })}
+              onClick={() => updateSpending(EMPTY_SPENDING, "Cleared everything", { announce: true })}
             >
-              <Trash2 /> Clear every month
+              <Trash2 /> Clear everything
             </Button>
           )}
         </div>
@@ -300,7 +293,7 @@ function ToSort({ unsorted }: { unsorted: MonthSummary["unsorted"] }) {
               >
                 <span className="min-w-0 flex-1">
                   <span className="font-medium">{unsorted.length} to sort</span>
-                  <span className="text-muted-foreground"> · pick once, the rest follow</span>
+                  <span className="text-muted-foreground max-sm:hidden"> · pick once, the rest follow</span>
                 </span>
                 <span className="tabular-nums">{formatWholeMoney(sumUnsorted(unsorted))}</span>
                 <ChevronDown aria-hidden="true" className={cn("size-4 shrink-0 text-muted-foreground transition-transform duration-200", isOpen && "rotate-180")} />

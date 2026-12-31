@@ -43,7 +43,7 @@ export function RecentList({ entries }: { entries: Entry[] }) {
   return (
     <div>
       {days.filter(({ from }) => from < shown).map(({ date, list, from, spent }) => (
-        <section key={date} aria-label={nameDay(date)} className="pt-5 first:pt-2">
+        <section key={date} aria-label={nameDay(date)} className="pt-5 first:pt-4">
           <h3 className="flex justify-between gap-4 pb-1 text-xs text-muted-foreground">
             {nameDay(date)}
             {list.length > 1 && spent > 0 && <span className="tabular-nums">{formatMoney(spent)}</span>}

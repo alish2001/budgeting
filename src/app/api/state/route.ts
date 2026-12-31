@@ -2,6 +2,7 @@ import { hasMovedOn, loadState, RevisionConflict, saveState, type AppChanges } f
 import { refreshEstimates } from "@/backend/prices/estimates";
 import { today, withUser } from "@/backend/server";
 import { isRecord, normalizePlan, normalizeSavedBudget } from "@/lib/budget-normalize";
+import { readScope } from "@/lib/date-range";
 import { normalizeSpending } from "@/lib/spending";
 
 /** Unversioned requests are from older clients that replace the whole collection. */
@@ -10,7 +11,7 @@ export const GET = withUser(({ database, userId, request }) => database.asUser(u
   const scope = query.get("scope");
   if (!scope) return loadState(db, spaceId);
   const offset = Number(query.get("offset"));
-  if ((scope !== "all" && !/^20\d{2}-(0[1-9]|1[0-2])$/.test(scope)) || !Number.isSafeInteger(offset) || offset < 0) {
+  if ((scope !== "all" && !readScope(scope)) || !Number.isSafeInteger(offset) || offset < 0) {
     return Response.json({ error: "Invalid page" }, { status: 400 });
   }
   const [plan] = await db.query<{ revision: number }>("select revision from plans where is_current for share");

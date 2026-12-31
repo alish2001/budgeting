@@ -111,7 +111,7 @@ function parentsFirst(categories: NewCategory[]): NewCategory[] {
 }
 
 const VIEW_NAMES: Record<DashboardView, string> = {
-  plan: "Plan", flow: "Flow", future: "Future", lab: "Lab", transactions: "Transactions", explore: "Explore", settings: "Settings",
+  overview: "Overview", plan: "Plan", flow: "Flow", future: "Future", lab: "Lab", explore: "Explore", settings: "Settings",
 };
 
 export function createDriver(host: Host) {
@@ -545,7 +545,7 @@ export function createDriver(host: Host) {
         }
       }
       if (purchases.length > 0) {
-        places.push("transactions");
+        places.push("overview");
         steps.push(() => host.apply(() =>
           budget().updateSpending(removeTransactions(log(), new Set(purchases)), `Removed ${plural(purchases.length, "purchase")}`)));
       }
@@ -869,9 +869,11 @@ export function createDriver(host: Host) {
         return { did: "Did the maths", results: Object.fromEntries([...known].map(([key, value]) => [key, Math.round(value * 1e4) / 1e4])) };
       }
       case "show": {
-        const { page, month, kind = [], look } = input as ToolInput<"show">;
+        const { page: asked, month, kind = [], look } = input as ToolInput<"show">;
+        // What the assistant still calls Overview
+        const page = asked === "transactions" ? "overview" : asked;
         if (page !== "explore") {
-          await visit(page === "transactions" ? () => openOverview(month) : goTo(page));
+          await visit(page === "overview" ? () => openOverview(month) : goTo(page));
           return { did: `Opened ${VIEW_NAMES[page]}` };
         }
         if (log().transactions.length === 0) throw new Problem("There are no purchases to explore yet. They come from a bank file or Lunch Money.");

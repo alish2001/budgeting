@@ -14,7 +14,6 @@ import {
   MoreHorizontal,
   Moon,
   Pencil,
-  Receipt,
   Redo2,
   Save,
   Share2,
@@ -44,7 +43,6 @@ import { hasPlanData } from "@/lib/budget-plan";
 import { getLogoState } from "@/lib/ring-shapes";
 import { summarizePlan } from "@/lib/plan-summary";
 import {
-  openOverview,
   setDashboardView,
   useDashboardView,
   usePeriod,
@@ -53,10 +51,11 @@ import {
 import { cn } from "@/lib/utils";
 
 export const VIEW_OPTIONS: { value: DashboardView; label: string; hint: string }[] = [
-  { value: "plan", label: "Plan", hint: "1" },
-  { value: "flow", label: "Flow", hint: "2" },
-  { value: "future", label: "Future", hint: "3" },
-  { value: "lab", label: "Lab", hint: "4" },
+  { value: "overview", label: "Overview", hint: "1" },
+  { value: "plan", label: "Plan", hint: "2" },
+  { value: "flow", label: "Flow", hint: "3" },
+  { value: "future", label: "Future", hint: "4" },
+  { value: "lab", label: "Lab", hint: "5" },
 ];
 
 export type DashboardDialog =
@@ -273,17 +272,6 @@ export function TopBar({
             title="Redo (⇧⌘Z)"
           >
             <Redo2 />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className={cn("pointer-coarse:size-11", view === "transactions" && "bg-muted")}
-            onClick={() => openOverview()}
-            aria-label="Transactions"
-            aria-current={view === "transactions" ? "page" : undefined}
-            title="Transactions"
-          >
-            <Receipt />
           </Button>
           <Button
             variant="ghost"

@@ -18,23 +18,25 @@ const ease = (value: number) => 1 - (1 - Math.min(1, Math.max(0, value))) ** 4;
 const lerp = (from: number, to: number, share: number) => from + (to - from) * share;
 
 /** One set of arcs that turns into the next: the logo, a month, a tree of years, two paths. */
-export function RingCanvas({ shape, sway = 0, isQuick = false, className }: {
+export function RingCanvas({ shape, sway = 0, beat = 0, isQuick = false, className }: {
   shape: Arc[];
   /** How far the arcs drift by themselves, for a shape that's about not knowing. */
   sway?: number;
+  /** How much a wave going round lifts the arcs, for a shape that keeps time. */
+  beat?: number;
   /** Turns into the next shape all at once, for when it has somewhere to be. */
   isQuick?: boolean;
   className?: string;
 }) {
   const reduceMotion = useReducedMotion();
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const goal = useRef({ shape, sway, isQuick });
+  const goal = useRef({ shape, sway, beat, isQuick });
   const retarget = useRef<() => void>(() => {});
 
   useEffect(() => {
-    goal.current = { shape, sway, isQuick };
+    goal.current = { shape, sway, beat, isQuick };
     retarget.current();
-  }, [shape, sway, isQuick]);
+  }, [shape, sway, beat, isQuick]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -47,6 +49,7 @@ export function RingCanvas({ shape, sway = 0, isQuick = false, className }: {
     let from = goal.current.shape;
     let to = goal.current.shape;
     let drift = 0;
+    let pulse = 0;
     let isRushed = false;
 
     const arcAt = (index: number, time: number): Arc => {
@@ -74,16 +77,19 @@ export function RingCanvas({ shape, sway = 0, isQuick = false, className }: {
       const arcs = to.map((_, index) => arcAt(index, time));
       arcs.forEach((part, index) => {
         if (part.alpha < 0.01 || part.to <= part.from) return;
+        // Like a hand sweeping round: each arc rises as it goes by, and settles after
+        const since = (((time / 4200 - (part.from + part.to) / 2) % 1) + 1) % 1;
+        const lift = index > 0 ? pulse * 0.07 * Math.exp(-since * 7) : 0;
         const wander = drift * Math.sin(time / 1500 + index * 0.45);
         context.beginPath();
         context.arc(
           middle + (part.x + wander) * unit,
           middle + (part.y + wander * 0.6) * unit,
-          Math.max(0.5, part.radius * unit),
+          Math.max(0.5, (part.radius + lift / 2) * unit),
           (part.from - 0.25) * TURN,
           (part.to - 0.25) * TURN,
         );
-        context.lineWidth = Math.max(1, part.width * unit);
+        context.lineWidth = Math.max(1, (part.width + lift) * unit);
         context.strokeStyle = `rgb(${part.color!.map(Math.round).join(" ")} / ${part.alpha})`;
         context.stroke();
         if (!outermost || part.radius + part.width / 2 >= outermost.radius + outermost.width / 2) outermost = part;
@@ -112,6 +118,7 @@ export function RingCanvas({ shape, sway = 0, isQuick = false, className }: {
 
     const tick = (time: number) => {
       drift += (goal.current.sway - drift) * 0.06;
+      pulse += (goal.current.beat - pulse) * 0.06;
       draw(time);
       frame = requestAnimationFrame(tick);
     };

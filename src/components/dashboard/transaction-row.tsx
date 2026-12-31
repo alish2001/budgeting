@@ -105,7 +105,7 @@ export function TransactionRow({ entry, showsDay = false }: { entry: Entry; show
               {isLinked && <p className="pt-1 text-xs text-muted-foreground">Linked with its other side</p>}
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <label className="flex min-w-0 flex-1 items-center gap-2">
-                  <span className="shrink-0">Changes apply to</span>
+                  <span className="shrink-0">Apply to</span>
                   <select
                     aria-label="What this applies to"
                     value={scope}

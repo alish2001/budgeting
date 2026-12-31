@@ -9,6 +9,7 @@ import { saveRecords } from "@/backend/imports/write";
 import { loadTags, saveTags } from "@/backend/tag-store";
 import { isCategoryIconId } from "@/lib/category-icons";
 import { getUsualRate, getWorths } from "@/lib/assets";
+import { readScope } from "@/lib/date-range";
 import { guessRepayment } from "@/lib/debt";
 import {
   getTransferAccount, isTransferTarget, merchantKey, NOT_SPENDING, TRANSFER, transferWith, type SpendingLog, type Transaction,
@@ -522,6 +523,7 @@ export interface StoredState extends AppState {
 
 /** Null when nothing has been stored yet. */
 export interface PurchasePage {
+  /** One, or several as 2026-10..2026-12. */
   month: string | null;
   offset: number;
   limit: number;
@@ -625,15 +627,17 @@ export async function loadState(db: Db, spaceId: string, includePurchases = true
 }
 
 function purchaseRows(db: Db, page?: PurchasePage, rowIds?: string[]) {
+  const months = page?.month ? readScope(page.month) : null;
+  if (page?.month && !months) throw new Error("Not a month");
   return db.query<{ id: string; date: string; label: string; amount: number; kind: string; target: string | null; category: string | null; note: string | null; account: string | null; link: string | null; other: string | null }>(`
     select t.id, t.on_date as date, t.label, -coalesce(t.base_units, t.units)::float8 as amount, t.kind, t.source_category as category, t.note, coalesce(t.plan_item_id, t.category_id) as target,
            case when ac.kind <> 'untracked' then t.account_id end as account, t.event_id as link, t.other_account_id as other
     from transactions t join assets a on a.id = t.asset_id join accounts ac on ac.id = t.account_id
     where a.kind = 'currency' and t.kind not in ('trade', 'opening')
-      and ($1::date is null or (t.on_date >= $1::date and t.on_date < $1::date + interval '1 month'))
+      and ($1::date is null or (t.on_date >= $1::date and t.on_date < $5::date + interval '1 month'))
       and ($4::uuid[] is null or t.id = any($4))
     order by t.on_date, t.created_at, t.id limit $2 offset $3`,
-    [page?.month ? page.month + "-01" : null, page?.limit ?? null, page?.offset ?? 0, rowIds ?? null]);
+    [months && months.first + "-01", page?.limit ?? null, page?.offset ?? 0, rowIds ?? null, months && months.last + "-01"]);
 }
 
 /** Only the rows and paths needed to resolve their targets, including archived ones. */

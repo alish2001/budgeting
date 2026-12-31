@@ -8,11 +8,14 @@ import { RING_SHARE, RingCanvas } from "@/components/dashboard/ring-canvas";
 import { getNetWorthOutlook } from "@/lib/assets";
 import { useBudget } from "@/lib/budget-context";
 import { getTotalIncome, hasPlanData } from "@/lib/budget-plan";
+import { localToday } from "@/lib/bank-csv";
+import { formatIsoDate } from "@/lib/days";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { summarizePlan } from "@/lib/plan-summary";
 import { projectNetWorth } from "@/lib/projection";
-import { getLogoShape, getLogoState, getViewShape } from "@/lib/ring-shapes";
-import { openOverview, setDashboardView, useDashboardView, type DashboardView } from "@/lib/url-state";
+import { getDays, getLogoShape, getLogoState, getViewShape } from "@/lib/ring-shapes";
+import { setDashboardView, useDashboardView, type DashboardView } from "@/lib/url-state";
+import { summarizeMonth } from "@/lib/spending";
 import { cn, formatWholeMoney } from "@/lib/utils";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
@@ -63,7 +66,7 @@ export function RingMenu({ origin, onClose }: { origin: LogoPlace | null; onClos
 }
 
 function OpenMenu({ origin, onClose }: { origin: LogoPlace; onClose: () => void }) {
-  const { state } = useBudget();
+  const { state, spending: log } = useBudget();
   const { designLanguage } = useDesignLanguage();
   const reduceMotion = useReducedMotion();
   const current = useDashboardView();
@@ -145,7 +148,16 @@ function OpenMenu({ origin, onClose }: { origin: LogoPlace; onClose: () => void 
     const inTen = projectNetWorth({ ...netWorth, months: 120 })[120];
     const hasData = hasPlanData(state);
     const tried = state.scenarios?.length ?? 0;
+    const month = localToday().slice(0, 7);
+    const { spent } = summarizeMonth(state, log, month);
     return [
+      {
+        view: "overview",
+        label: "Overview",
+        line: spent > 0
+          ? `${formatWholeMoney(spent)} spent in ${formatIsoDate(month, { month: "long" })} so far`
+          : "What’s really happening",
+      },
       {
         view: "plan",
         label: "Plan",
@@ -171,14 +183,15 @@ function OpenMenu({ origin, onClose }: { origin: LogoPlace; onClose: () => void 
         line: tried > 0 ? `${tried} what-if${tried === 1 ? "" : "s"} running` : "What if I bought…",
       },
     ] as const;
-  }, [state]);
+  }, [state, log]);
 
   const shown = looking ?? current;
+  const days = useMemo(() => getDays(state, log, designLanguage), [state, log, designLanguage]);
   const shape = useMemo(() => {
     const logo = getLogoState(state);
-    if (phase === "open") return getViewShape(shown, state, logo, designLanguage);
+    if (phase === "open") return getViewShape(shown, state, logo, designLanguage, days);
     return getLogoShape(logo, phase === "opening" ? origin.turns : undefined);
-  }, [phase, shown, state, designLanguage, origin]);
+  }, [phase, shown, state, designLanguage, origin, days]);
 
   const go = (view: DashboardView) => {
     if (isClosing) return;
@@ -186,8 +199,7 @@ function OpenMenu({ origin, onClose }: { origin: LogoPlace; onClose: () => void 
     window.clearTimeout(leaving.current);
     leaving.current = window.setTimeout(
       () => {
-        if (view === "transactions") openOverview();
-        else setDashboardView(view);
+        setDashboardView(view);
         close();
       },
       reduceMotion || view === shown ? 0 : LEAVE_AFTER,
@@ -246,6 +258,7 @@ function OpenMenu({ origin, onClose }: { origin: LogoPlace; onClose: () => void 
                   <RingCanvas
                     shape={shape}
                     sway={shown === "lab" && phase === "open" ? 0.02 : 0}
+                    beat={shown === "overview" && phase === "open" ? 1 : 0}
                     isQuick={isClosing}
                     className="size-full"
                   />
@@ -271,11 +284,11 @@ function OpenMenu({ origin, onClose }: { origin: LogoPlace; onClose: () => void 
                           onFocus={(event) =>
                             event.currentTarget.matches(":focus-visible") && setLooking(view)
                           }
-                          className="group block w-full rounded-xl py-[min(0.6rem,0.9svh)] text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="group block w-full rounded-xl py-[min(0.5rem,0.7svh)] text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <span
                             className={cn(
-                              "display-number block text-[clamp(2.25rem,min(13vw,7svh),4rem)] font-semibold transition-[opacity,color] duration-200 md:text-[clamp(2.5rem,min(8vw,11.5svh),6.75rem)]",
+                              "display-number block text-[clamp(2rem,min(12vw,6svh),4rem)] font-semibold transition-[opacity,color] duration-200 md:text-[clamp(2rem,min(7.5vw,9.5svh),6rem)]",
                               !isShown && "opacity-35",
                             )}
                             style={{ color: isShown ? COLORS[view] : undefined }}
@@ -295,13 +308,6 @@ function OpenMenu({ origin, onClose }: { origin: LogoPlace; onClose: () => void 
                     );
                   })}
                 </ul>
-                <button
-                  type="button"
-                  onClick={() => go("transactions")}
-                  className="mt-2 h-11 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  Transactions
-                </button>
               </nav>
             </div>
             <p className={cn("mt-4 text-xs text-muted-foreground max-md:hidden", faded)}>

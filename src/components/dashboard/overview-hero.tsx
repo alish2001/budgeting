@@ -164,12 +164,13 @@ function Figure({ isChosen, onChoose, label, shortLabel, value, children }: {
         // The chosen one says more, on a line of its own if it has to
         isChosen ? "order-1 max-sm:w-full" : "order-2",
         "sm:order-none",
+        !isChosen && "max-sm:flex max-sm:items-baseline max-sm:gap-2",
       )}
     >
-      <span className="block text-sm text-muted-foreground">{isChosen ? label : shortLabel}</span>
+      <span className="block shrink-0 text-sm text-muted-foreground">{isChosen ? label : shortLabel}</span>
       <span
-        className="display-number mt-2 block font-semibold transition-[font-size] duration-300 ease-out motion-reduce:transition-none"
-        style={{ fontSize: isChosen ? `min(6.5rem, 15vw, ${88 / width}vw)` : "clamp(1.75rem, 4vw, 2.5rem)" }}
+        className="display-number mt-2 block font-semibold max-sm:in-aria-[checked=false]:mt-0 transition-[font-size] duration-300 ease-out motion-reduce:transition-none"
+        style={{ fontSize: isChosen ? `min(6.5rem, 15vw, ${88 / width}vw)` : "clamp(1.375rem, 4vw, 2.5rem)" }}
       >
         {value === null ? "—" : <Money whole value={value} />}
       </span>
@@ -187,7 +188,7 @@ interface Point {
 const WIDTH = 1000;
 const HEIGHT = 200;
 /** Every line has as many steps, so one can turn into another. */
-const STEPS = 160;
+const STEPS = 400;
 
 /** A line through a span of days. Sliding along it reads off any one of them. */
 function LineChart({ points, span, ceiling, fromZero, color, label, held, onHold }: {

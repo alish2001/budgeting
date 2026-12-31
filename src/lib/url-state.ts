@@ -1,10 +1,11 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { localToday } from "@/lib/bank-csv";
 import {
   clearSharedFromUrl,
   getBudgetCodeFromUrl,
   getLabCodeFromUrl,
 } from "@/lib/budget-serialization";
+import { ALL, readRange, RECENT, thisMonth, type DateRange } from "@/lib/date-range";
 
 /** Exploring spending and settings have views of their own but no tabs. */
 export type DashboardView = "overview" | "plan" | "flow" | "future" | "lab" | "explore" | "settings";
@@ -50,22 +51,13 @@ export function setDashboardView(view: DashboardView): void {
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
-/** The month open in Overview, as YYYY-MM. */
-function readOverviewMonth(): string {
-  const month = new URLSearchParams(window.location.search).get("month");
-  return month && /^20\d{2}-(?:0[1-9]|1[0-2])$/.test(month) ? month : localToday().slice(0, 7);
-}
-
-export function useOverviewMonth(): string {
-  return useSyncExternalStore(subscribe, readOverviewMonth, () => "");
-}
-
 /** Going from month to month doesn't fill up the back button. */
 export function openOverview(month = localToday().slice(0, 7)): void {
   const url = new URL(window.location.href);
   const isOpen = readView() === "overview";
+  url.searchParams.delete("month");
   url.searchParams.set("view", "overview");
-  url.searchParams.set("month", month);
+  url.searchParams.set("range", month);
   window.history[isOpen ? "replaceState" : "pushState"](null, "", url.pathname + url.search);
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
@@ -86,6 +78,31 @@ export function setListShape(shape: ListShape): void {
   if (shape === "recent") url.searchParams.delete("list");
   else url.searchParams.set("list", shape);
   window.history.replaceState(null, "", url.pathname + url.search);
+  window.dispatchEvent(new Event(CHANGE_EVENT));
+}
+
+/** Where each page starts. A month that only just began has nothing to flow yet. */
+const getUsualRange = (view: DashboardView) => (view === "flow" ? RECENT : view === "explore" ? ALL : thisMonth().code);
+
+/** Older links name a single month. */
+function readRangeCode(): string {
+  const query = new URLSearchParams(window.location.search);
+  return [query.get("range"), query.get("month")].find((code) => readRange(code)) ?? getUsualRange(readView());
+}
+
+/** The days to look at purchases for. Every page shares them, so moving between pages keeps them. */
+export function useRange(): DateRange {
+  const code = useSyncExternalStore(subscribe, readRangeCode, () => "");
+  return useMemo(() => readRange(code) ?? thisMonth(), [code]);
+}
+
+/** Going from month to month doesn't fill up the back button. */
+export function setRange({ code }: DateRange): void {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("month");
+  url.searchParams.set("range", code);
+  // What the entry remembers stays, such as how far someone zoomed in.
+  window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 

@@ -681,7 +681,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                             </Command.Item>
                           </>
                         )}
-                        <Command.Item value="Transactions" keywords={["actual", "month", "purchases", "spent"]} onSelect={() => handleSelect("transactions")} className={itemClass}>
+                        <Command.Item value="Transactions" keywords={["overview", "actual", "month", "purchases", "spent"]} onSelect={() => handleSelect("transactions")} className={itemClass}>
                           <Receipt className="size-4 text-muted-foreground" />
                           <span className="flex-1">Transactions</span>
                         </Command.Item>
