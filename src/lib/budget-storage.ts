@@ -17,6 +17,11 @@ export function generateBudgetName(): string {
   return `Budget - ${now.toLocaleString("en-US", options)}`;
 }
 
+/** A name someone gave their plan, not one made up by `generateBudgetName`. */
+export function getChosenName(name: string | undefined): string | undefined {
+  return name?.startsWith("Budget - ") ? undefined : name;
+}
+
 export function getBudgetNameOrDefault(name: string | undefined, fallback?: string): string {
   const trimmed = typeof name === "string" ? name.trim() : "";
   if (trimmed) return trimmed;

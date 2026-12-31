@@ -26,7 +26,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server. A Lab simulation can be shared by itself, and opens as a Lab to look around in
 - **Keyboard first**: `Cmd/Ctrl+K` palette (also a calculator and quick add), arrow keys between rows, single-key shortcuts (`?` lists them)
 - **Custom categories** with nested subcategories, optional targets, drag and drop, and an Unassigned lane
-- **Saved plans** and a **sample plan** to explore, two design languages (Delight / Cyberpunk) in light and dark
+- **One plan** for now, titled “<first name>’s life” or “Your plan” (`usePlanTitle`), and a **sample plan** to explore, two design languages (Delight / Cyberpunk) in light and dark
 - **First-visit tour**: tips that point at the real controls, never block the page, and move on as you do each step; Esc skips it, the ⋯ menu brings it back
 - **Local first**: everything lives in localStorage, and in your account too if the site has a database and you sign in; Vercel Analytics receives URLs with shared plans removed
 
@@ -380,6 +380,7 @@ The application uses a dedicated context for UI design language selection:
 - **Ticker prices are optional** (`lib/stock-price.ts`): they only fill in an empty price field, with the credit the provider asks for. Typing always works.
 - **`toScenario`** (`lib/lab-request.ts`) turns a request in words into a scenario, for the assistant’s `try_in_lab` or any other agent. It returns a `problem` rather than guess what’s missing.
 - **`LabBoard`** shows Lab’s results for your own plan (`LabView`) and for a shared simulation (`SharedLabView`, which works on a copy). Text about whose money it is takes a `voice`.
+- **Switching, saving and renaming plans is out of sight** until its design is settled. The app still keeps a copy whenever something would replace a plan; “Saved plans” in the palette opens them, and only shows when there are some. A plan’s stored `name` is kept but only shown to someone opening its share link, and never if it was made up from the date (`getChosenName`).
 - Saved plans keep their scenarios beside `data` (`SavedBudget.scenarios`), because `data` is also the share format.
 - **Lab spends reachable money only.** `simulate` takes its plan from `getNetWorthOutlook()`: a shortfall ignores RRSPs, homes and cars, and opportunity cost is what the money would have grown to where it was, so cash misses less than investments.
 - **Mortgages compound twice a year** (Canada). Convert with `fromSemiAnnualRate` before calling `loan.ts`, which compounds monthly.

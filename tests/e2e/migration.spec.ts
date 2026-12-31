@@ -11,8 +11,7 @@ test.describe("v2 → v3 migration", () => {
     await seedV2Data(page);
     await expect(page).toHaveURL("/");
 
-    // Budget name migrated
-    await expect(page.getByRole("button", { name: /legacy budget/i })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("button", { name: /edit rent/i })).toBeVisible({ timeout: 10000 });
 
     // Each category carries its migrated target
     for (const [name, target] of [["Needs", 55], ["Wants", 25], ["Savings", 20]] as const) {
@@ -29,13 +28,10 @@ test.describe("v2 → v3 migration", () => {
 
   test("after an edit, data re-persists under oversight-current-plan-v3", async ({ page }) => {
     await seedV2Data(page);
-    await expect(page.getByRole("button", { name: /legacy budget/i })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("button", { name: /edit rent/i })).toBeVisible({ timeout: 10000 });
 
-    // Trigger a mutation: rename the plan
-    await page.getByRole("button", { name: /plan menu/i }).click();
-    await page.getByRole("menuitem", { name: /rename/i }).click();
-    const nameInput = page.getByLabel("Budget name");
-    await nameInput.fill("Renamed Budget");
+    // Trigger a mutation: add an item
+    await page.getByLabel("Add to Needs").fill("Groceries 400");
     await page.keyboard.press("Enter");
 
     // Wait for the 200ms debounce + write
@@ -48,7 +44,8 @@ test.describe("v2 → v3 migration", () => {
     expect(v3.version).toBe(3);
     expect(v3.currentPlan).toBeDefined();
     expect(v3.currentPlan.categories).toHaveLength(3);
-    expect(v3.currentPlan.name).toBe("Renamed Budget");
+    // The name isn’t shown, but it is kept
+    expect(v3.currentPlan.name).toBe("Legacy Budget");
   });
 
   test("migrates legacy v2 saved budgets and persists them to v3", async ({ page }) => {
@@ -58,13 +55,10 @@ test.describe("v2 → v3 migration", () => {
       ["oversight-saved-budgets-v2", V2_SAVED_BUDGETS_PAYLOAD],
     );
     await seedV2Data(page);
-    await expect(page.getByRole("button", { name: /legacy budget/i })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("button", { name: /edit rent/i })).toBeVisible({ timeout: 10000 });
 
     // Trigger a mutation so persistence fires for both plan + savedBudgets
-    await page.getByRole("button", { name: /plan menu/i }).click();
-    await page.getByRole("menuitem", { name: /rename/i }).click();
-    const nameInput = page.getByLabel("Budget name");
-    await nameInput.fill("Renamed Budget");
+    await page.getByLabel("Add to Needs").fill("Groceries 400");
     await page.keyboard.press("Enter");
     await page.waitForTimeout(600);
 
