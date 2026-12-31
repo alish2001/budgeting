@@ -113,9 +113,11 @@ test.describe("share / import", () => {
     await page.goto(`/#budget=${code}`);
     await page.getByRole("button", { name: "Make a copy" }).click();
     await expect(page.getByRole("button", { name: /edit mortgage/i })).toBeVisible();
+    await expect(page.getByRole("banner")).toContainText("Your plan");
 
-    await page.getByRole("button", { name: /plan menu/i }).click();
-    await page.getByRole("menuitem", { name: /saved plans/i }).click();
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByPlaceholder(/type a command/i).fill("saved plans");
+    await page.getByRole("option", { name: /saved plans/i }).click();
     await page.getByRole("button", { name: "Open Test Budget" }).click();
     await expect(rent(page)).toBeVisible();
   });

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { useBudget } from "@/lib/budget-context";
 import { hasPlanData, planFromSerialized } from "@/lib/budget-plan";
 import { decodeBudget } from "@/lib/budget-serialization";
+import { getChosenName } from "@/lib/budget-storage";
 import { dismissSharedCode, usePeriod } from "@/lib/url-state";
 
 /** What someone sees when they open a share link. Nothing changes until they ask. */
@@ -57,7 +58,7 @@ export function SharedPlanView({ code }: { code: string }) {
       </header>
       <main className="mx-auto max-w-6xl px-4 pt-6 sm:px-6 sm:pt-12">
         <h1 className="mb-6 truncate text-xl font-semibold tracking-tight">
-          {plan.name ?? "Shared plan"}
+          {getChosenName(plan.name) ?? "Shared plan"}
         </h1>
         <PlanHero plan={plan} headline="Spending" />
         <div className="mt-8">

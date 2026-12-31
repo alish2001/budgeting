@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useReducedMotion } from "framer-motion";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, ChevronDown } from "lucide-react";
 import { DissolveText } from "@/components/dashboard/dissolve-text";
+import { LabKindMenu } from "@/components/dashboard/lab-kind-menu";
 import { getTintColor } from "@/components/dashboard/lab-visuals";
 import { Money } from "@/components/dashboard/money";
 import { getBend, SimulationField } from "@/components/dashboard/simulation-field";
@@ -55,6 +56,10 @@ const IDEAS: Idea[] = [
 
 const IDEA_SECONDS = 3;
 
+/** Either half of the button at the bottom. */
+const START_BUTTON =
+  "flex touch-manipulation items-center justify-center outline-none transition-colors duration-150 hover:bg-background/10 active:bg-background/20 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-background";
+
 function getExample({ template, price }: Idea, base: Parameters<typeof createScenario>[1]): Scenario {
   const scenario = createScenario(template ?? "purchase", base);
   return price !== undefined && isPurchase(scenario) ? { ...scenario, price } : scenario;
@@ -83,7 +88,7 @@ export function LabStart({
   income,
   rent,
   salary,
-  isPaused,
+  isPaused: isCovered,
   onStart,
 }: {
   assumptions: Omit<SimulationInput, "scenarios">;
@@ -93,11 +98,14 @@ export function LabStart({
   salary: Salary;
   /** While something else has the screen. */
   isPaused: boolean;
-  /** Asks about it from scratch, starting from the colour on show. */
-  onStart: (template: ScenarioTemplate, origin: DOMRect, tint: number) => void;
+  /** Asks about it from scratch, starting from the colour on show, if it's what is on show. */
+  onStart: (template: ScenarioTemplate, origin: DOMRect, tint?: number) => void;
 }) {
   const { designLanguage } = useDesignLanguage();
   const reduceMotion = useReducedMotion();
+  const buttonRef = useRef<HTMLDivElement>(null);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const isPaused = isCovered || isMenuOpen;
   const [index, setIndex] = useState(0);
   const { item, terms, template, verb = "bought" } = IDEAS[index];
   const isMystery = item === "?????";
@@ -148,6 +156,10 @@ export function LabStart({
 
   const { cost } = previews[index];
   const { bend } = previews[isMystery ? wander % previews.length : index];
+
+  const start = (kind: ScenarioTemplate, from?: number) => {
+    if (buttonRef.current) onStart(kind, buttonRef.current.getBoundingClientRect(), from);
+  };
 
   return (
     <div
@@ -203,15 +215,29 @@ export function LabStart({
               : (terms ?? (describeInLeftover(cost, leftNow) || "Paid in full"))}
           </p>
         </div>
+        <div
+          ref={buttonRef}
+          className="flex h-14 w-full shrink-0 overflow-hidden rounded-full bg-foreground text-background md:h-16 md:w-auto beside:w-auto"
+        >
           <button
             type="button"
-            onClick={(event) => onStart(verb === "bought" || !template ? "purchase" : template, event.currentTarget.getBoundingClientRect(), tint)}
+            onClick={() => start(verb === "bought" || !template ? "purchase" : template, tint)}
             data-lab-start=""
-            className="group flex h-14 w-full shrink-0 touch-manipulation items-center justify-center gap-2 rounded-full bg-foreground px-8 text-base font-semibold text-background outline-none transition-transform duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background md:h-16 md:w-auto md:text-lg beside:w-auto"
+            className={cn(
+              START_BUTTON,
+              "group flex-1 gap-2 rounded-l-full pl-19 pr-5 text-base font-semibold md:pl-8 md:text-lg beside:pl-8",
+            )}
           >
             Simulate it
             <ArrowRight className="size-5 transition-transform duration-150 group-hover:translate-x-1" />
           </button>
+          <span aria-hidden="true" className="my-4 w-px shrink-0 bg-background/25" />
+          <LabKindMenu align="end" onOpenChange={setIsMenuOpen} onPick={(kind) => start(kind)}>
+            <button type="button" aria-label="Simulate something else" className={cn(START_BUTTON, "group w-14 shrink-0 rounded-r-full pr-1 md:w-16")}>
+              <ChevronDown className="size-5 transition-transform duration-150 group-data-[state=open]:rotate-180" />
+            </button>
+          </LabKindMenu>
+        </div>
       </div>
     </div>
   );
