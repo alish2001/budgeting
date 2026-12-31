@@ -19,8 +19,6 @@ import {
   Share2,
   Download,
   FolderOpen,
-  Save,
-  Edit2,
   Sparkles,
   Check,
   CornerDownRight,
@@ -72,11 +70,6 @@ import { EditItemForm } from "./components/edit-item-form";
 import { CategoryNameForm } from "./components/category-name-form";
 import { SetTargetForm } from "./components/set-target-form";
 import { ClearConfirmation } from "./components/clear-confirmation";
-import { SwitchBudgetView } from "./components/switch-budget-view";
-import { RenameBudgetView } from "./components/rename-budget-view";
-import { SaveBudgetView } from "./components/save-budget-view";
-import { RenameSavedBudgetView } from "./components/rename-saved-budget-view";
-import { DeleteSavedBudgetView } from "./components/delete-saved-budget-view";
 
 const itemClass =
   "flex items-center gap-3 px-2 py-2.5 rounded-lg cursor-pointer aria-selected:bg-accent aria-selected:text-accent-foreground";
@@ -84,7 +77,7 @@ const groupClass = "px-2 py-1.5 text-xs font-medium text-muted-foreground";
 
 interface CommandPaletteProps {
   /** Open one of the dashboard's own dialogs once the palette is out of the way. */
-  onOpen: (dialog: "share" | "import" | "lunch-money") => void;
+  onOpen: (dialog: "share" | "import" | "lunch-money" | "plans") => void;
   onStartTour: () => void;
 }
 
@@ -265,28 +258,9 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
         case "share":
         case "import":
         case "lunch-money":
+        case "plans":
           closePalette();
           setTimeout(() => onOpen(action), 170);
-          break;
-        case "switch-budget":
-          setMode({ type: "switch-budget" });
-          setSearch("");
-          break;
-        case "save-budget":
-          setMode({ type: "save-budget" });
-          setSearch("");
-          break;
-        case "rename-budget":
-          setMode({ type: "rename-budget" });
-          setSearch("");
-          break;
-        case "rename-saved-budget":
-          setMode({ type: "rename-saved-budget" });
-          setSearch("");
-          break;
-        case "delete-saved-budget":
-          setMode({ type: "delete-saved-budget" });
-          setSearch("");
           break;
         case "tour":
           closePalette();
@@ -666,20 +640,10 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
 
                       <Command.Group heading="Budget" className={groupClass}>
                         {hasItems && (
-                          <>
-                            <Command.Item value="Save Budget" onSelect={() => handleSelect("save-budget")} className={itemClass}>
-                              <Save className="size-4" />
-                              <span className="flex-1">Save Budget…</span>
-                            </Command.Item>
-                            <Command.Item value="Rename Budget" onSelect={() => handleSelect("rename-budget")} className={itemClass}>
-                              <Edit2 className="size-4" />
-                              <span className="flex-1">Rename Current Budget</span>
-                            </Command.Item>
-                            <Command.Item value="Share Budget" onSelect={() => handleSelect("share")} className={itemClass}>
-                              <Share2 className="size-4" />
-                              <span className="flex-1">Share Budget</span>
-                            </Command.Item>
-                          </>
+                          <Command.Item value="Share Budget" onSelect={() => handleSelect("share")} className={itemClass}>
+                            <Share2 className="size-4" />
+                            <span className="flex-1">Share Budget</span>
+                          </Command.Item>
                         )}
                         <Command.Item value="Transactions" keywords={["overview", "actual", "month", "purchases", "spent"]} onSelect={() => handleSelect("transactions")} className={itemClass}>
                           <Receipt className="size-4 text-muted-foreground" />
@@ -705,21 +669,11 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                           <Download className="size-4" />
                           <span className="flex-1">Import Budget</span>
                         </Command.Item>
-                        <Command.Item value="Switch Budget" onSelect={() => handleSelect("switch-budget")} className={itemClass}>
-                          <FolderOpen className="size-4" />
-                          <span className="flex-1">Switch Budget</span>
-                        </Command.Item>
                         {hasSavedBudgets && (
-                          <>
-                            <Command.Item value="Rename Saved Budget" onSelect={() => handleSelect("rename-saved-budget")} className={itemClass}>
-                              <Edit2 className="size-4" />
-                              <span className="flex-1">Rename Saved Budget…</span>
-                            </Command.Item>
-                            <Command.Item value="Delete Saved Budget" onSelect={() => handleSelect("delete-saved-budget")} className="flex items-center gap-3 px-2 py-2.5 rounded-lg cursor-pointer aria-selected:bg-destructive/10 aria-selected:text-destructive">
-                              <Trash2 className="size-4" />
-                              <span className="flex-1">Delete Saved Budget…</span>
-                            </Command.Item>
-                          </>
+                          <Command.Item value="Saved plans" keywords={["switch", "budget", "restore", "copy", "earlier"]} onSelect={() => handleSelect("plans")} className={itemClass}>
+                            <FolderOpen className="size-4" />
+                            <span className="flex-1">Saved Plans…</span>
+                          </Command.Item>
                         )}
                       </Command.Group>
 
@@ -1206,21 +1160,6 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
 
                 {mode.type === "confirm-clear" && (
                   <ClearConfirmation key="confirm-clear" onConfirm={handleClearConfirm} onCancel={() => setMode({ type: "default" })} />
-                )}
-                {mode.type === "switch-budget" && (
-                  <SwitchBudgetView key="switch-budget" onCancel={() => setMode({ type: "default" })} onSuccess={() => { setMode({ type: "default" }); closePalette(); }} />
-                )}
-                {mode.type === "rename-budget" && (
-                  <RenameBudgetView key="rename-budget" onCancel={() => setMode({ type: "default" })} onSuccess={() => { setMode({ type: "default" }); closePalette(); }} />
-                )}
-                {mode.type === "save-budget" && (
-                  <SaveBudgetView key="save-budget" onCancel={() => setMode({ type: "default" })} onSuccess={() => { setMode({ type: "default" }); closePalette(); }} />
-                )}
-                {mode.type === "rename-saved-budget" && (
-                  <RenameSavedBudgetView key="rename-saved-budget" onCancel={() => setMode({ type: "default" })} onSuccess={() => { setMode({ type: "default" }); closePalette(); }} />
-                )}
-                {mode.type === "delete-saved-budget" && (
-                  <DeleteSavedBudgetView key="delete-saved-budget" onCancel={() => setMode({ type: "default" })} onSuccess={() => { setMode({ type: "default" }); closePalette(); }} />
                 )}
               </AnimatePresence>
             </Command>

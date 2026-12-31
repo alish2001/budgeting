@@ -13,7 +13,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **The answer first**: the dashboard opens on what you spend a month (or a year), with income, saving and what's left over beside it
 - **Quick entry**: type `Groceries 550`, press Enter, repeat. Amounts accept sums and periods (`45+10`, `1200/yr`, `biweekly`)
 - **Live editing**: open a row to edit it inline with a field or slider; every figure follows as you go
-- **Five views** (`?view=`): **Overview** (what really happened, and net worth), **Plan** (editable sheet), **Flow** (income → categories → items), **Future** (net worth projection, what-if slider, milestones), **Lab** (try a purchase, loan, home, raise or company stock on the plan)
+- **Five views** (`?view=`): **Overview** (what really happened, and net worth), **Plan** (editable sheet), **Flow** (income → categories → items), **Future** (net worth projection from the next months to 30 years, what-if slider, milestones), **Lab** (try a purchase, loan, home, raise or company stock on the plan)
 - **Pay before tax** (Canada): enter a salary, province and RRSP match; the plan gets take-home pay and counts both RRSP contributions as saving
 - **Debts** (optional): balance, interest and how it’s repaid (monthly, each statement, interest plus extras, all at once) give a payoff date and count against net worth
 - **Overview** (`?view=overview&range=2026-12`, was Transactions; old links still work): what was spent against the plan and net worth, sharing one graph (`overview-hero.tsx`), then every transaction, newest first or by category (`list=category`). Import bank CSVs or type purchases. Never shared. `/` still opens Plan
@@ -26,7 +26,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server. A Lab simulation can be shared by itself, and opens as a Lab to look around in
 - **Keyboard first**: `Cmd/Ctrl+K` palette (also a calculator and quick add), arrow keys between rows, single-key shortcuts (`?` lists them)
 - **Custom categories** with nested subcategories, optional targets, drag and drop, and an Unassigned lane
-- **Saved plans** and a **sample plan** to explore, two design languages (Delight / Cyberpunk) in light and dark
+- **One plan** for now, titled “<first name>’s life” or “Your plan” (`usePlanTitle`), and a **sample plan** to explore, two design languages (Delight / Cyberpunk) in light and dark
 - **First-visit tour**: tips that point at the real controls, never block the page, and move on as you do each step; Esc skips it, the ⋯ menu brings it back
 - **Local first**: everything lives in localStorage, and in your account too if the site has a database and you sign in; Vercel Analytics receives URLs with shared plans removed
 
@@ -116,7 +116,7 @@ oversight/
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
 │   │   │   ├── future-view.tsx, future-field.tsx, net-worth-breakdown.tsx  # The path through the years (canvas), then today’s net worth
 │   │   │   ├── logo-mark.tsx, ring-menu.tsx, ring-canvas.tsx  # The O in the top bar, and the full-screen menu it grows into
-│   │   │   ├── lab-view.tsx, lab-board.tsx, value-chart.tsx, lab-start.tsx, lab-visuals.tsx, scenario-editor.tsx, lab-fields.tsx
+│   │   │   ├── lab-view.tsx, lab-board.tsx, value-chart.tsx, lab-start.tsx, lab-kind-menu.tsx, lab-visuals.tsx, scenario-editor.tsx, lab-fields.tsx
 │   │   │   ├── lab-flow.tsx, lab-flow-inputs.tsx, lab-paths.tsx  # Full-screen first run of a scenario
 │   │   │   ├── dissolve-text.tsx, simulation-field.tsx  # Lab’s headline and animated backdrop (canvas; a still frame with reduced motion)
 │   │   │   ├── shared-plan-view.tsx, shared-lab-view.tsx  # What a share link opens
@@ -381,6 +381,7 @@ The application uses a dedicated context for UI design language selection:
 - **Ticker prices are optional** (`lib/stock-price.ts`): they only fill in an empty price field, with the credit the provider asks for. Typing always works.
 - **`toScenario`** (`lib/lab-request.ts`) turns a request in words into a scenario, for the assistant’s `try_in_lab` or any other agent. It returns a `problem` rather than guess what’s missing.
 - **`LabBoard`** shows Lab’s results for your own plan (`LabView`) and for a shared simulation (`SharedLabView`, which works on a copy). Text about whose money it is takes a `voice`.
+- **Switching, saving and renaming plans is out of sight** until its design is settled. The app still keeps a copy whenever something would replace a plan; “Saved plans” in the palette opens them, and only shows when there are some. A plan’s stored `name` is kept but only shown to someone opening its share link, and never if it was made up from the date (`getChosenName`).
 - Saved plans keep their scenarios beside `data` (`SavedBudget.scenarios`), because `data` is also the share format.
 - **Lab spends reachable money only.** `simulate` takes its plan from `getNetWorthOutlook()`: a shortfall ignores RRSPs, homes and cars, and opportunity cost is what the money would have grown to where it was, so cash misses less than investments.
 - **Mortgages compound twice a year** (Canada). Convert with `fromSemiAnnualRate` before calling `loan.ts`, which compounds monthly.
@@ -393,6 +394,7 @@ The application uses a dedicated context for UI design language selection:
 - **Future holds the full list of assets and debts** (`NetWorthBreakdown`). Its bars have one segment each; hover, a tap or a sliding finger names the nearest one in the section’s heading. A mouse click opens it; a tap only looks, and the lists open things.
 - **There is one logo.** While `RingMenu` is open, `data-ring-menu` on the root hides the O and the name in the bar, and the menu’s own copies fly from and back to exactly where the bar keeps them (`data-logo`, `data-wordmark`). `LogoMark` (SVG) and `getLogoShape` (canvas) must keep the same proportions, or landing shows a jump.
 - **Future’s milestones stand on the path**, so their list and the assumptions stay folded, below net worth.
+- **Future’s window of time** is `useTimeline` (`from`, `span`, and the month looked at, which stays on screen); the maths is in `lib/timeline.ts`. `FutureField` glides to it and fits the amounts to what’s on screen: from zero over decades, closing in below ten years (`getValueRange`).
 - `pay`, `debt` and `fromPay` stay on the device: `serializePlan` leaves them out unless `includePrivate` is set, which only saved plans use.
 - **Your year** (`/wrapped`) is one canvas of squares, one per purchase, that travel between scenes. `lib/wrapped/story.ts` works out every figure, `lib/wrapped/layout.ts` says where each square goes, and `WrappedField` moves them. A new scene is a layout, some words in `SceneText` and a place in `getScenes`; leave it out when the purchases can’t support it. It’s told from `usePurchases()`, and whatever is playing stays put while a sync comes in. Fewer than 20 purchases isn’t a story, so a made-up year plays instead and says so. The saved picture is drawn on the device and has no amounts unless they’re ticked. Tone: what a year was full of, never what it should have been.
 - **The app has to make sense without transactions.** Overview is a tab, but the app opens on Plan, and Plan mentions them only once there are some.
@@ -955,3 +957,21 @@ Concise rules for building accessible, fast, delightful UIs. Use MUST/SHOULD/NEV
 - MUST: Increase contrast on `:hover`/`:active`/`:focus`
 - SHOULD: Match browser UI to bg
 - SHOULD: Avoid dark color gradient banding (use background images when needed)
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->
