@@ -23,24 +23,10 @@ async function openLab(page: Page) {
   await expect(page).toHaveURL(/view=lab/);
 }
 
-/** Buying starts right away. The rest are offered once there's something in Lab. */
+/** Any kind can be the first, from the arrow beside "Simulate it". */
 async function add(page: Page, name: RegExp) {
-  const more = page.getByRole("button", { name: "Try something else" });
-  if (!(await more.isVisible())) await addFirst(page);
-  await more.click();
+  await page.getByRole("button", { name: /^(Simulate|Try) something else$/ }).click();
   await page.getByRole("menuitem", { name }).click();
-}
-
-/** Something that changes next to nothing. */
-async function addFirst(page: Page) {
-  await page.getByRole("button", { name: "Simulate it" }).click();
-  await page.keyboard.type("Gum");
-  await page.keyboard.press("Enter");
-  await page.keyboard.type("1");
-  await page.keyboard.press("Enter");
-  await flow(page).getByRole("button", { name: /^pay in full/i }).click();
-  await finish(page);
-  await page.getByRole("checkbox", { name: "Include Gum" }).uncheck();
 }
 
 const flow = (page: Page) => page.getByRole("dialog");
@@ -52,6 +38,16 @@ async function finish(page: Page) {
   await flow(page).getByRole("button", { name: "Save to Lab" }).click();
   await expect(flow(page)).toHaveCount(0);
 }
+
+test("the arrow beside Simulate it starts with something other than buying", async ({ page }) => {
+  await openLab(page);
+  await add(page, /a raise/i);
+  await expect(flow(page).getByRole("heading", { name: /buy/i })).toHaveCount(0);
+  await expect(flow(page).getByRole("textbox").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(flow(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Simulate it" })).toBeVisible();
+});
 
 test("ideas go by, but the first question starts empty", async ({ page }) => {
   await openLab(page);
@@ -277,7 +273,7 @@ test("opportunity cost shows what the money could have earned", async ({ page })
 
 test("a raise goes through tax, and can be edited, switched off, removed and undone", async ({ page }) => {
   await openLab(page);
-  await add(page, /change in pay/i);
+  await add(page, /a raise/i);
   // $5,000 of take-home is all the plan says, so the salary is worked back from it
   await expect(flow(page).getByText(/^Now about \$\d\d,\d00 a year before tax, going by your take-home$/)).toBeVisible();
   await expect(flow(page).getByLabel("New salary", { exact: true }).and(page.locator("input"))).toHaveValue("");
@@ -570,7 +566,7 @@ for (const [name, width, height] of [
       await next("Save to Lab");
       await expect(flow(page)).toHaveCount(0);
 
-      await add(page, /change in pay/i);
+      await add(page, /a raise/i);
       await page.keyboard.type("150000");
       await expectToFit("amount");
       await next();
