@@ -33,9 +33,4 @@ export type PaletteMode =
   | { type: "delete-category-confirm"; categoryId: string }
   | { type: "set-target-pick" }
   | { type: "set-target"; categoryId: string }
-  | { type: "confirm-clear" }
-  | { type: "switch-budget" }
-  | { type: "save-budget" }
-  | { type: "rename-budget" }
-  | { type: "rename-saved-budget" }
-  | { type: "delete-saved-budget" };
+  | { type: "confirm-clear" };

@@ -56,8 +56,10 @@ test("works without an account, and a new account takes the plan along", async (
   await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
   await addItem(page, "Pottery 85");
   await expect(page.getByText("Pottery").first()).toBeVisible();
+  await expect(page.getByRole("banner")).toContainText("Your plan");
 
   await signUp(page, email);
+  await expect(page.getByRole("banner")).toContainText("Robin’s life");
   await expect(account(page)).toContainText("R");
   await expect(page.getByText("Pottery").first()).toBeVisible();
 
