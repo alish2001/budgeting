@@ -31,6 +31,7 @@ import {
   Signpost,
   Landmark,
   Gem,
+  Link2,
   Play,
   Receipt,
   History,
@@ -42,6 +43,7 @@ import type { BudgetLineItem, IncomeItem } from "@/types/budget";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { useBudget } from "@/lib/budget-context";
 import { useOwner } from "@/lib/account";
+import { useBanksSync } from "@/lib/banks-sync";
 import { useLunchMoneySync } from "@/lib/lunch-money-sync";
 import { HAS_BACKEND } from "@/lib/has-backend";
 import {
@@ -82,7 +84,7 @@ interface CommandPaletteProps {
 }
 
 export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
-  const { openPay, openDebt, openAsset, openBank } = useDetailDialogs();
+  const { openPay, openDebt, openAsset, openBank, openBanks } = useDetailDialogs();
   const router = useRouter();
   const view = useDashboardView();
   const [open, setOpen] = useState(false);
@@ -110,6 +112,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
     isHydrated,
     openSamplePlan,
   } = useBudget();
+  const canConnectBanks = useBanksSync().state?.isAvailable ?? false;
   const isLunchMoneySaved = useLunchMoneySync().connection?.isSaved ?? false;
 
   useEffect(() => {
@@ -251,6 +254,10 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           closePalette();
           router.push(getWrappedHref(view));
           break;
+        case "connect-bank":
+          closePalette();
+          setTimeout(openBanks, 170);
+          break;
         case "import-bank":
           closePalette();
           setTimeout(openBank, 170);
@@ -297,7 +304,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           break;
       }
     },
-    [theme, setTheme, closePalette, setDesignLanguage, onOpen, openPay, openDebt, openAsset, openBank, onStartTour, openSamplePlan, router, view],
+    [theme, setTheme, closePalette, setDesignLanguage, onOpen, openPay, openDebt, openAsset, openBank, openBanks, onStartTour, openSamplePlan, router, view],
   );
 
   const handleClearConfirm = useCallback(() => {
@@ -657,6 +664,12 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                           <Play className="size-4 text-muted-foreground" />
                           <span className="flex-1">Play Your Year</span>
                         </Command.Item>
+                        {canConnectBanks && (
+                          <Command.Item value="Connect a bank" keywords={["plaid", "sync", "accounts", "balances", "transactions"]} onSelect={() => handleSelect("connect-bank")} className={itemClass}>
+                            <Link2 className="size-4 text-muted-foreground" />
+                            <span className="flex-1">Connect a Bank</span>
+                          </Command.Item>
+                        )}
                         <Command.Item value="Import bank transactions" keywords={["csv", "statement", "purchases"]} onSelect={() => handleSelect("import-bank")} className={itemClass}>
                           <Download className="size-4 text-muted-foreground" />
                           <span className="flex-1">Import Bank Transactions</span>

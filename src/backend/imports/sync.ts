@@ -90,7 +90,7 @@ async function saveQuotes(database: Database, assets: Map<string, string>, { quo
 }
 
 /** Tells every open copy of the app that what it read is out of date. */
-const moveOn = (db: Db) => db.query("update plans set revision = revision + 1 where is_current");
+export const moveOn = (db: Db) => db.query("update plans set revision = revision + 1 where is_current");
 
 const DEBTS = new Set(["credit_card", "line_of_credit", "loan", "mortgage"]);
 const isDebt = (kind: string) => DEBTS.has(kind);
@@ -197,21 +197,60 @@ async function followCategoryChanges(db: Db, spaceId: string, connectionId: stri
 async function linkTwins(db: Db, spaceId: string, connectionId: string, transactions: ImportBatch["transactions"]) {
   const known = new Set((await db.query<{ external_id: string }>(
     "select external_id from source_records where connection_id = $1 and kind = 'transaction' and external_id = any($2::text[])", [connectionId, transactions.map(row => row.id)])).map(({ external_id }) => external_id));
-  const fresh = transactions.filter(({ id }) => !known.has(id));
-  if (fresh.length === 0) return;
-  const others = await db.query<{ id: string; date: string; label: string; amount: number }>(
-    `select t.id, t.on_date as date, t.label, -coalesce(t.base_units, t.units)::float8 as amount
-     from transactions t join assets a on a.id = t.asset_id
+  // Nobody was asked which account is which. Only one that a bank feeds too says where its purchases are.
+  const twins = await findElsewhere(db, connectionId, transactions.filter(({ id }) => !known.has(id)), ({ isShared }) => isShared);
+  await saveRecords(db, spaceId, connectionId, "transaction", twins.map(({ row, other }) => ({ external_id: row.id, transaction_id: other.id })));
+}
+
+export interface Elsewhere {
+  id: string;
+  date: string;
+  label: string;
+  amount: number;
+  account: string;
+  /** A source looks after the account it's in. */
+  is_fed: boolean;
+  /** A source brought it, rather than a person or a bank file. */
+  is_sourced: boolean;
+}
+
+/**
+ * Purchases that are here already from somewhere else. Where `isKnownPlace` says an account
+ * is surely the right one, the same amount in another account that has a source of its own
+ * is another purchase.
+ */
+export async function findElsewhere(
+  db: Db, connectionId: string, fresh: ImportBatch["transactions"], isKnownPlace: (place: { isShared: boolean }) => boolean,
+): Promise<{ row: ImportBatch["transactions"][number]; other: Elsewhere }[]> {
+  if (fresh.length === 0) return [];
+  const others = await db.query<Elsewhere>(
+    `with fed as (select distinct account_id from source_records where kind = 'account' and account_id is not null)
+     select t.id, t.on_date as date, t.label, -coalesce(t.base_units, t.units)::float8 as amount, t.account_id as account,
+            ac.kind <> 'untracked' and t.account_id in (select account_id from fed) as is_fed,
+            exists (select 1 from source_records r where r.space_id = t.space_id and r.transaction_id = t.id) as is_sourced
+     from transactions t join assets a on a.id = t.asset_id join accounts ac on ac.id = t.account_id
      where a.kind = 'currency' and t.kind not in ('trade', 'opening')
        and not exists (select 1 from source_records r where r.connection_id = $1 and r.transaction_id = t.id)`, [connectionId]);
-  if (others.length === 0) return;
-  const rows = fresh.map((row) => ({ id: row.id, date: row.on, label: row.label, amount: -(row.baseUnits ?? row.units) || 0 }));
-  const twins = findTwins(rows, others);
-  await saveRecords(db, spaceId, connectionId, "transaction",
-    rows.flatMap((row) => {
-      const twin = twins.get(row);
-      return twin ? [{ external_id: row.id, transaction_id: twin.id }] : [];
-    }));
+  if (others.length === 0) return [];
+  const places = new Map((await db.query<{ external_id: string; account_id: string; is_shared: boolean }>(
+    `select r.external_id, r.account_id, exists (select 1 from source_records o where o.space_id = r.space_id and o.account_id = r.account_id and o.connection_id <> r.connection_id) as is_shared
+     from source_records r where r.connection_id = $1 and r.kind = 'account' and r.account_id is not null`, [connectionId])).map((row) => [row.external_id, row]));
+  const used = new Set<string>();
+  const found: { row: ImportBatch["transactions"][number]; other: Elsewhere }[] = [];
+  const surePlace = (account: string) => {
+    const place = places.get(account);
+    return isKnownPlace({ isShared: place?.is_shared ?? false }) ? (place?.account_id ?? "new") : null;
+  };
+  for (const [place, rows] of Map.groupBy(fresh, (row) => surePlace(row.account))) {
+    const candidates = others.filter((other) => !used.has(other.id) && (place === null || other.account === place || !other.is_fed));
+    const lines = new Map(rows.map((row) => [row.id, row]));
+    const twins = findTwins(rows.map((row) => ({ id: row.id, date: row.on, label: row.label, amount: -(row.baseUnits ?? row.units) || 0 })), candidates);
+    for (const [line, twin] of twins as Map<unknown, unknown> as Map<{ id: string }, Elsewhere>) {
+      used.add(twin.id);
+      found.push({ row: lines.get(line.id)!, other: twin });
+    }
+  }
+  return found;
 }
 
 /**
@@ -237,7 +276,7 @@ async function emptyOtherHoldings(db: Db, spaceId: string, connectionId: string,
 }
 
 /** Puts new purchases where the app would have: by shop, then by their category. */
-async function sortIntoPlan(db: Db, spaceId: string, batch: ImportBatch, { connectionId, unsorted }: Stored) {
+export async function sortIntoPlan(db: Db, spaceId: string, batch: ImportBatch, { connectionId, unsorted }: Stored) {
   if (unsorted.length === 0) return;
   const state = await loadState(db, spaceId, false);
   if (!state) return;
@@ -279,7 +318,7 @@ async function sortIntoPlan(db: Db, spaceId: string, batch: ImportBatch, { conne
 }
 
 /** Makes both sides of a move one event, for whatever hasn't been looked at yet. */
-async function linkSides(db: Db) {
+export async function linkSides(db: Db) {
   const [fresh] = await db.query("select 1 from transactions where not is_paired limit 1");
   if (!fresh) return;
   const sides = await db.query<Side>(

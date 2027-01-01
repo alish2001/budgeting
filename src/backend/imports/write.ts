@@ -43,7 +43,7 @@ export async function storeBatch(db: Db, spaceId: string, assets: Map<string, st
     [spaceId, batch.source, batch.login ?? ""],
   );
   const { accounts, removed } = await linkAccounts(db, spaceId, connection.id, batch);
-  const categories = await findCategories(db, spaceId, batch.transactions.flatMap(({ category }) => (category ? [category] : [])));
+  const categories = await findCategories(db, spaceId, batch.hasOwnCategories ? [] : batch.transactions.flatMap(({ category }) => (category ? [category] : [])));
   const merchants = await findMerchants(db, spaceId, batch.transactions.map(({ label }) => label));
 
   // Two readings of one day in one batch: the later one stands.
@@ -65,7 +65,7 @@ export async function storeBatch(db: Db, spaceId: string, assets: Map<string, st
     account_id: accounts.get(row.account), asset_id: assets.get(assetKey(row.asset)),
     on_date: row.on, units: row.units, base_units: row.baseUnits ?? null, kind: row.kind, label: row.label, unit_price: row.unitPrice ?? null,
     merchant_id: merchants.get(merchantKey(row.label)) ?? null,
-    category_id: row.category ? (categories.get(row.category.join("\n")) ?? null) : null,
+    category_id: row.category && !batch.hasOwnCategories ? (categories.get(row.category.join("\n")) ?? null) : null,
     source_category: row.category?.join(" › ") ?? null, note: row.note ?? null, event_id: row.link ? toUuid(row.link, spaceId) : null,
   }));
   const [{ links, resorted, ...counts }] = await db.query<{ links: { external_id: string; transaction_id: string; is_new: boolean }[]; resorted: string[]; added: number; updated: number; duplicates: number }>(`
@@ -160,14 +160,19 @@ async function removeMissing(db: Db, connectionId: string, present: string[], { 
        and external_id not in (select jsonb_array_elements_text($4::jsonb))
        and transaction_id not in (select id from transactions where on_date not between $2 and $3)`,
     [connectionId, since, until, JSON.stringify(present)]);
-  if (missing.length === 0) return 0;
+  await forgetTransactions(db, connectionId, missing);
+  return missing.length;
+}
+
+/** Takes out what a source no longer has. Another source may still have it. */
+export async function forgetTransactions(db: Db, connectionId: string, missing: { external_id: string; transaction_id: string }[]): Promise<void> {
+  if (missing.length === 0) return;
   // The record goes too: one that points at nothing would mean the person removed it.
   await db.query("delete from source_records where connection_id = $1 and kind = 'transaction' and external_id = any($2::text[])",
     [connectionId, missing.map(({ external_id }) => external_id)]);
   await db.query(
     `delete from transactions t where t.id = any($1::uuid[]) and not exists (select 1 from source_records r where r.transaction_id = t.id)`,
     [missing.map(({ transaction_id }) => transaction_id)]);
-  return missing.length;
 }
 
 /** Keeps what a source said, and what it became when that is given. */

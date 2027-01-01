@@ -26,6 +26,8 @@ import {
 } from "@/lib/device";
 import { getLunchMoneySync, setLunchMoneySync, useLunchMoneySync } from "@/lib/lunch-money-sync";
 import type { LunchMoneyConnection } from "@/lib/lunch-money-connection";
+import { getBanksSync, readBanks, requestBankSync, setBanksSync, syncBanks, useBanksSync } from "@/lib/banks-sync";
+import { isDue } from "@/lib/banks";
 import { rebase, type Rebased } from "@/lib/rebase";
 import { batches, isEmptyPatch, spendingPatch } from "@/lib/spending-patch";
 import { applyDelta } from "@/lib/purchase-delta";
@@ -38,6 +40,9 @@ import { cn } from "@/lib/utils";
 import type { BudgetPlan } from "@/types/budget";
 
 const SAVE_AFTER_MS = 900;
+
+/** A bank gathers its past in the background. Plaid usually has it within minutes; otherwise the next visit does. */
+const CATCH_UP_AFTER_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 240_000];
 
 const SAVE_TRIES = 12;
 const SAVE_WAIT_MS = 200;
@@ -54,6 +59,8 @@ export function BackendSync() {
   const status = useSyncStatus();
   const owner = useOwner();
   const lunchMoney = useLunchMoneySync();
+  const banks = useBanksSync();
+  const bankTries = useRef(0);
   const view = useDashboardView();
   const range = useRange();
   const isPlanOnly = useAskedFlowSide() === "planned" && view === "flow";
@@ -579,8 +586,41 @@ export function BackendSync() {
     if (status !== "saved" || lunchMoney.isSyncing || !lunchMoney.connection) return;
     // Something that changed a moment ago still has to be sent. This runs again once it is.
     if (!isInStep()) return;
-    if (lunchMoney.isWanted) void syncLunchMoney();
-  }, [status, lunchMoney, isInStep, syncLunchMoney]);
+    // One source at a time, so each finds what the other brought
+    if (lunchMoney.isWanted && !banks.isSyncing) void syncLunchMoney();
+  }, [status, lunchMoney, banks.isSyncing, isInStep, syncLunchMoney]);
+
+  useEffect(() => {
+    const { wanted, isSyncing, state } = banks;
+    if (status !== "saved" || !wanted || isSyncing || !state || lunchMoney.isSyncing || lunchMoney.isWanted || !isInStep()) return;
+    const read = async () => {
+      setBanksSync({ isSyncing: true, wanted: null, isLoud: wanted === "now", isUnreachable: false });
+      try {
+        const answer = await syncBanks(wanted === "lazy");
+        if (answer.hasChanged) await catchUp();
+        setBanksSync({ state: answer.state });
+      } catch {
+        setBanksSync({ isUnreachable: wanted === "now" });
+      } finally {
+        setBanksSync({ isSyncing: false });
+      }
+    };
+    void read();
+  }, [status, banks, lunchMoney, isInStep, catchUp]);
+
+  const isCatchingUp = banks.state?.banks.some((bank) => bank.isCatchingUp && isDue(bank)) ?? false;
+  useEffect(() => {
+    if (!isCatchingUp) {
+      bankTries.current = 0;
+      return;
+    }
+    if (banks.isSyncing || bankTries.current >= CATCH_UP_AFTER_MS.length) return;
+    const timer = window.setTimeout(() => {
+      bankTries.current += 1;
+      requestBankSync("lazy");
+    }, CATCH_UP_AFTER_MS[bankTries.current]);
+    return () => window.clearTimeout(timer);
+  }, [isCatchingUp, banks.isSyncing]);
 
   // On opening the page, and on coming back to it.
   const isSignedIn = status === "saved" || status === "saving";
@@ -597,9 +637,21 @@ export function BackendSync() {
       // Another device synced since.
       if (before.connection && (before.connection.lastSyncedAt !== connection.lastSyncedAt || event) && !hasUnsaved()) await catchUp();
     };
+    /** Banks follow by themselves, as asking them is cheap. Only once it has been a while. */
+    const lookAtBanks = async () => {
+      const { state, isSyncing } = getBanksSync();
+      if (document.visibilityState !== "visible" || isSyncing || (state && !state.banks.some((bank) => isDue(bank)))) return;
+      if (!state) await readBanks().catch(() => undefined);
+      if (getBanksSync().state?.banks.some((bank) => isDue(bank))) requestBankSync("lazy");
+    };
     void look();
+    void lookAtBanks();
+    document.addEventListener("visibilitychange", lookAtBanks);
     document.addEventListener("visibilitychange", look);
-    return () => document.removeEventListener("visibilitychange", look);
+    return () => {
+      document.removeEventListener("visibilitychange", look);
+      document.removeEventListener("visibilitychange", lookAtBanks);
+    };
   }, [isSignedIn, catchUp]);
 
   const retry = useCallback(async () => {

@@ -202,7 +202,7 @@ function NewKey({ onClose }: { onClose: () => void }) {
   );
 }
 
-function formatAgo(date: string, now: number): string {
+export function formatAgo(date: string, now: number): string {
   const minutes = Math.round((now - Date.parse(date)) / 60_000);
   if (minutes < 1) return "Just now";
   const format = new Intl.RelativeTimeFormat("en-US");

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowRight, ChevronDown, Download, FileUp, Landmark, Trash2 } from "lucide-react";
+import { ArrowRight, ChevronDown, Download, FileUp, Link2, Landmark, Trash2 } from "lucide-react";
 import { BranchList } from "@/components/dashboard/branch-list";
 import { useDetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { EntryList, RecentList } from "@/components/dashboard/entry-list";
@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useRangeStatus, type RangeStatus } from "@/lib/account-read";
 import { localToday } from "@/lib/bank-csv";
+import { useBanksSync } from "@/lib/banks-sync";
 import { useBudget } from "@/lib/budget-context";
 import { describeRange, type DateRange } from "@/lib/date-range";
 import { formatIsoDate } from "@/lib/days";
@@ -153,7 +154,8 @@ function RangeDetails({ range }: { range: DateRange }) {
   const syncStatus = useSyncStatus();
   const reduceMotion = useReducedMotion();
   const { state, spending, updateSpending } = useBudget();
-  const { openBank, openLunchMoney } = useDetailDialogs();
+  const { openBank, openBanks, openLunchMoney } = useDetailDialogs();
+  const canConnect = useBanksSync().state?.isAvailable ?? false;
   const shape = useListShape();
   const span = useSpan(range);
   const name = sayName(range);
@@ -178,7 +180,7 @@ function RangeDetails({ range }: { range: DateRange }) {
         history={history}
       />
 
-      <AddPurchase span={span} onImportBank={openBank} onImportLunchMoney={openLunchMoney} />
+      <AddPurchase span={span} onConnectBank={canConnect ? () => openBanks() : undefined} onImportBank={openBank} onImportLunchMoney={openLunchMoney} />
 
       {inSpan.length === 0 ? (
         <p className="hatched mt-8 rounded-2xl border border-border px-6 py-14 text-center text-sm text-muted-foreground">
@@ -341,11 +343,13 @@ function ToSort({ unsorted }: { unsorted: MonthSummary["unsorted"] }) {
 
 interface AddPurchaseProps {
   span: DaySpan;
+  /** Left out where banks can’t be connected. */
+  onConnectBank?: () => void;
   onImportBank: () => void;
   onImportLunchMoney: () => void;
 }
 
-function AddPurchase({ span, onImportBank, onImportLunchMoney }: AddPurchaseProps) {
+function AddPurchase({ span, onConnectBank, onImportBank, onImportLunchMoney }: AddPurchaseProps) {
   const { state, spending, updateSpending } = useBudget();
   const today = localToday();
   const isWithin = (day: string) => day >= span.since && day <= span.until;
@@ -387,6 +391,11 @@ function AddPurchase({ span, onImportBank, onImportLunchMoney }: AddPurchaseProp
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-52">
+          {onConnectBank && (
+            <DropdownMenuItem className="pointer-coarse:h-11" onSelect={onConnectBank}>
+              <Link2 className="size-4" /> Connect a bank
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem className="pointer-coarse:h-11" onSelect={onImportBank}>
             <FileUp className="size-4" /> Bank CSV file
           </DropdownMenuItem>

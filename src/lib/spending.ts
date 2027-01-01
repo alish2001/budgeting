@@ -314,8 +314,8 @@ export interface ImportResult {
   duplicates: number;
 }
 
-/** Imported from an app, whose ids carry a prefix. Rows from files and typed ones get a plain id. */
-const isFromApp = ({ id }: Transaction) => id.includes(":");
+/** Imported from an app, whose ids carry a prefix, or from a connected bank, which knows the account. Rows from files and typed ones have neither. */
+const isFromApp = ({ id, account }: Transaction) => id.includes(":") || account !== undefined;
 
 /** Banks and apps can date the same purchase a few days apart. */
 const MAX_DAYS_APART = 3;

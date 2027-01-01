@@ -61,6 +61,11 @@ export interface ImportBatch {
   }[];
   /** Set when `transactions` is all there is between two days: any other from there is gone. */
   complete?: { since: string; until: string };
+  /**
+   * The categories are the source's own list, the same for everyone. They help to sort
+   * purchases into the plan, and never become categories in it.
+   */
+  hasOwnCategories?: boolean;
   /** What a unit was worth in the person's own currency today, for what no market here covers. */
   quotes?: { asset: AssetRef; value: number }[];
 }

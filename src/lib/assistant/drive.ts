@@ -913,7 +913,7 @@ export function createDriver(host: Host) {
   async function ask({ queries = [], transfers }: ToolInput<"query_purchases">): Promise<ToolResult> {
     if (queries.length === 0 && !transfers) throw new Problem("Give at least one question, or transfers.");
     const { total, answers, moves } = await books.look({ queries: queries.map((query) => toBookQuery(plan(), query, refs)), transfers, today: localToday() });
-    if (total === 0) throw new Problem("There are no purchases yet. They come from Lunch Money or a bank file: Overview has both.");
+    if (total === 0) throw new Problem("There are no purchases yet. They come from a connected bank, Lunch Money or a bank file: see Import in Overview.");
     const ready = answers.map((answer) => {
       if ("problem" in answer) throw new Problem(answer.problem);
       return withRefs(answer, refs);
@@ -948,7 +948,7 @@ export function createDriver(host: Host) {
     // First the days, then the page: otherwise both would ask for them
     await books.openMonth(getScope(range));
     if (!log().transactions.some(({ date }) => isInRange(date, range))) {
-      throw new Problem(`There are no purchases in ${describeRange(range)}. Try other days. Purchases come from a bank file or Lunch Money.`);
+      throw new Problem(`There are no purchases in ${describeRange(range)}. Try other days. Purchases come from a connected bank, a bank file or Lunch Money.`);
     }
     await visit(() => openFlow("actual", range));
     if (kind.length > 0 || look) await showInExplore({ kind, look: look === "streams" ? "flow" : look });

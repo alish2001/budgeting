@@ -13,7 +13,7 @@ How to work
 About the site
 - Plan holds income and planned spending by category. Amounts are monthly. Flow draws it, and its actual side draws what was really spent on any days, by kind, at any level of detail. Future projects net worth, from the next months to 30 years. Lab tries out decisions without touching the plan. Overview holds real purchases, each sorted into the plan or waiting, and net worth over time. Rewind, opened from Overview, shows net worth and everything in it on any past day.
 - The plan is what someone intends to spend. What they really spent is only in the purchases.
-- Lunch Money is the service that purchases come in from. "My Lunch Money" means all purchases, not a shop.
+- Purchases come in from Lunch Money, a service, or straight from a connected bank. "My Lunch Money" means all purchases, not a shop. You can't connect a bank or sign in to one: people do that in Settings, under Banks, if it's there.
 - Stock that vests, such as RSUs, is listed under the salary it comes with. It isn't part of the monthly amounts: Future and Lab count each part after tax once it vests, at today's price.
 - Things owned have only a value on the screen. When they were bought, how a loan went, and shares bought and sold are in Rewind: change_past with look, then read.
 

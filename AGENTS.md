@@ -20,6 +20,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Planned or actual**: Flow shows the plan, or what was really spent on any dates, as streams, bubbles or categories at any level of detail
 - **Your year** (`/wrapped`), opened from the palette or the end of Future: your own purchases played back as a full-screen story, with a picture to save
 - **Lunch Money import** (`Cmd/Ctrl+K`): paste an API key to bring in balances as assets and debts, transactions, and a plan with the same categories and typical amounts. With an account, the key can be saved to stay in sync
+- **Connected banks** (with an account, where Plaid is set up): balances and transactions straight from a bank, kept up to date
 - **Assistant** (with an account, once it’s switched on for you): a floating eye that answers questions and does things on the page while you watch, by typing, dictating or talking. Takes attached CSVs, PDFs and photos
 - **Assets** (optional): what you own, by type, each growing or losing value at its own rate; with debts they make up net worth
 - **Undo/redo** for every change to the current plan, plus downloadable backups
@@ -146,6 +147,7 @@ oversight/
 │   │   ├── usual-month.ts         # This month between how low and high months usually go
 │   │   ├── transfers.ts           # Moves between your own accounts: pairing, linking and showing them
 │   │   ├── spending-tags.ts, tagged-file.ts # What an AI or a person said about shops and purchases; reading it from a file
+│   │   ├── banks.ts, banks-sync.ts # Connected banks: shared types; asking the server, and opening Plaid’s window
 │   │   ├── lunch-money.ts         # Reads Lunch Money’s v2 API into `ImportedData`; knows nothing about plans
 │   │   ├── account-import.ts      # `ImportedData`, what every source produces, and applying it to a plan
 │   │   ├── plan-draft.ts          # A typical month by category, and adding it to the plan
@@ -524,6 +526,10 @@ Off unless the app is built with `NEXT_PUBLIC_BACKEND=on` and runs with `DATABAS
 - **Lunch Money sync** (`imports/connection.ts`, `imports/sync.ts`): the app asks for one when it opens or comes back to the front and the last is over an hour old, or on “Sync now”. The server reads everything since the chosen start with the saved key, then makes the database match in one transaction, deletions included. It only ever reads from Lunch Money
 - **Who wins in a sync**: the source, except for what a person changed here, which stands until the source itself says something new about that purchase. A `source_records` row pointing at nothing was removed or left out by the person and stays out. Plan amounts never change
 - **Saved keys** (`vault.ts`): sealed with `KEYS_SECRET`, in `connection_keys`, which only `asSystem` can read. The API says whether there is one, never what it is
+- **Banks through Plaid** (`imports/plaid.ts` asks Plaid, `imports/banks.ts` is what people do with it, `imports/desk.ts` wraps the `/api/banks` routes): one `connections` row per bank, its access token sealed like any other key and never sent to the browser. Only the `transactions` product, which can’t move money. Nothing comes in until each account is placed: new, left out, or the same as one that’s here. Pending purchases wait until they settle
+- **Plaid costs by connection**: the free trial has 10 in total, and disconnecting doesn’t give one back, so `roomFor` counts every bank ever connected, for a person and for everyone. Previews only ever reach Plaid’s Sandbox, and the demo person can’t connect real banks. Disconnecting ends it at Plaid first, as it may be billed until then. Deleting a connection any other way leaves it running there
+- **When banks sync**: on opening when the last read is over 4 hours old, on “Sync now”, and a few times after connecting while Plaid is still gathering the past. No webhooks, no cron. Never at the same time as Lunch Money. Plaid’s cursor is saved with what it brought, in one transaction
+- **One purchase from two sources counts once** (`findElsewhere` in `imports/sync.ts`): matched only within one account, so the accounts have to be matched first. What Lunch Money brought keeps following Lunch Money; what came from a file or was typed is the bank’s from then on
 - **Imports bump `plans.revision`**: a save sends everything the app knows, so one made before it saw an import would delete it
 - **Login is separate** (`auth.ts`): the site signs in under `/api/auth` and gets a 15-minute token; every other request carries it (`callApi` in `src/lib/api.ts`), and the backend only checks its signature. So the backend can be rewritten in any language against the same `/api` addresses, and login can move, without the site or the tables changing. Neon’s hosted Better Auth is used where `NEON_AUTH_BASE_URL` is set, our own everywhere else (Docker, or after leaving Neon)
 - **Starting over** (`start-over.ts`, `POST /api/start-over`): empties the person’s space and leaves a blank plan. `plans.fresh_from` makes other devices drop what they still hold, and a kept Lunch Money key is `is_paused` until the next import, which can use it through `/api/lunch-money/import`. A new table with a `space_id` has to be emptied there too; a test fails if it isn’t
@@ -688,7 +694,13 @@ Look for `transition={{ duration: X }}` in components:
 
 ### Environment Variables
 
-None are required. Storage and login have theirs in README.md. The assistant’s:
+None are required. Storage and login have theirs in README.md. Connected banks’, which also need `KEYS_SECRET`:
+
+- `PLAID_CLIENT_ID`, `PLAID_SECRET`: from Plaid’s dashboard. Each of its environments has its own secret
+- `PLAID_ENV`: `production` for real banks, and only on the live site. Anything else is the Sandbox, with made-up banks
+- `PLAID_BANKS_EACH` (3) and `PLAID_BANKS_TOTAL` (10): how many banks a person, and everyone together, can ever connect. Not limited in the Sandbox unless set
+
+The assistant’s:
 
 - `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`: a provider’s models are offered once it has a key. OpenAI’s also brings dictation and talking
 - `ASSISTANT_MODEL`: the one to start with, as `provider:model`. `stand-in` is no AI at all, for tests

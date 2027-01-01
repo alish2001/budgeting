@@ -11,6 +11,7 @@ import transfers from "./0009_transfers.sql" with { type: "text" };
 import startOver from "./0010_start_over.sql" with { type: "text" };
 import assistantChanges from "./0011_assistant_changes.sql" with { type: "text" };
 import realPast from "./0012_real_past.sql" with { type: "text" };
+import banks from "./0013_banks.sql" with { type: "text" };
 
 /** In order. Never edit one that has run anywhere that matters; add another. */
 const MIGRATIONS: Record<string, string> = {
@@ -26,6 +27,7 @@ const MIGRATIONS: Record<string, string> = {
   "0010_start_over": startOver,
   "0011_assistant_changes": assistantChanges,
   "0012_real_past": realPast,
+  "0013_banks": banks,
 };
 
 /** Brings a database up to date, and does nothing to one that already is. */

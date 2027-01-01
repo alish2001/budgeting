@@ -9,6 +9,7 @@ import { useAccountCount } from "@/lib/account-read";
 import { useOwner } from "@/lib/account";
 import { useBudget } from "@/lib/budget-context";
 import { getDebts } from "@/lib/debt";
+import { useBanksSync } from "@/lib/banks-sync";
 import { useLunchMoneySync } from "@/lib/lunch-money-sync";
 import { startOver } from "@/lib/start-over";
 
@@ -39,6 +40,8 @@ function Question({ onCancel, onDownloadBackup }: { onCancel: () => void; onDown
   const person = useOwner();
   const { state, savedBudgets, spending } = useBudget();
   const { connection, isSyncing } = useLunchMoneySync();
+  const bankSync = useBanksSync();
+  const hasBanks = (bankSync.state?.banks.length ?? 0) > 0;
   const [keepsKey, setKeepsKey] = useState(true);
   const [isBusy, setIsBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -96,13 +99,14 @@ function Question({ onCancel, onDownloadBackup }: { onCancel: () => void; onDown
       )}
       <p className="text-sm text-muted-foreground">
         {person && "Your sign-in stays. "}Nothing changes in Lunch Money or at your bank.
+        {hasBanks && " Connected banks stay connected, and bring nothing back until you look over their accounts again in Settings."}
       </p>
       {problem && <p role="alert" className="text-sm font-medium text-destructive">{problem}</p>}
       <DialogFooter className="sm:justify-between">
         <Button variant="outline" onClick={onDownloadBackup} className="pointer-coarse:h-11">Download a backup</Button>
         <div className="flex gap-2 max-sm:*:flex-1">
           <Button variant="ghost" onClick={onCancel} disabled={isBusy} className="pointer-coarse:h-11">Cancel</Button>
-          <Button variant="destructive" onClick={() => void erase()} disabled={isBusy || isSyncing} className="pointer-coarse:h-11">
+          <Button variant="destructive" onClick={() => void erase()} disabled={isBusy || isSyncing || bankSync.isSyncing} className="pointer-coarse:h-11">
             {isBusy && <Loader2 aria-hidden className="animate-spin" />} Erase everything
           </Button>
         </div>

@@ -114,7 +114,8 @@ export function toAppId({ source, kind, externalId }: RecordName): string | null
   return found ? `${found[0]}:${externalId.slice(found[1].prefix.length)}` : null;
 }
 
-function kindOf(type: string, about: string): AccountKind {
+/** From the words a source uses for an account, such as "credit" and "RRSP savings". */
+export function kindOf(type: string, about: string): AccountKind {
   if (type === "credit") return /line of credit|\bs?loc\b|heloc/i.test(about) ? "line_of_credit" : "credit_card";
   if (type === "mortgage" || (OWED.has(type) && /mortgage/i.test(about))) return "mortgage";
   if (OWED.has(type)) return "loan";
