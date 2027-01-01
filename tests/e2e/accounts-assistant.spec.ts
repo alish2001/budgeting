@@ -272,3 +272,59 @@ test.describe("purchases, in the account instead of on the page", () => {
     await expect(page.getByText("Not saved to your account yet")).toBeHidden();
   });
 });
+
+test("reads attached files on this device, adds a bank export, and hides numbers", async ({ page, context }) => {
+  const email = await signUp(page);
+  await give(email);
+  // A statement, and a scan: the same page as one big picture
+  const printer = await context.newPage();
+  await printer.setContent("<h1>Statement</h1><p>Card 4111 1111 1111 1111</p><table><tr><td>Nov 2</td><td width=300>LOBLAWS 12</td><td>80.10</td></tr></table>");
+  const statement = await printer.pdf();
+  const photo = await printer.screenshot();
+  await printer.setContent(`<img src="data:image/png;base64,${photo.toString("base64")}">`);
+  const scan = await printer.pdf();
+  await printer.close();
+
+  await page.goto("/");
+  await eye(page).click();
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/assistant")) sent.push(request.postData() ?? "");
+  });
+  const attach = (...files: { name: string; mimeType: string; buffer: Buffer }[]) => page.getByLabel("Files for the assistant").setInputFiles(files);
+  const waiting = page.getByRole("list", { name: "Attached files" });
+
+  await attach(
+    { name: "bank.csv", mimeType: "text/csv", buffer: Buffer.from("Date,Description,Amount\n2026-11-02,LOBLAWS 12,-80.10\n2026-11-03,Coffee Bar,-4.50\n2026-11-05,PAYROLL,2600.00") },
+    { name: "report.docx", mimeType: "", buffer: Buffer.from("PK\u0003\u0004") },
+  );
+  await expect(waiting.getByText("3 transactions")).toBeVisible();
+  await expect(waiting.getByText(/Save it as a PDF or CSV/)).toBeVisible();
+  await page.getByRole("button", { name: "Remove report.docx" }).click();
+  await say(page, "Import this file");
+  await expect(page.getByText("3 added, 0 were there already.")).toBeVisible();
+  await expect(page.locator("[data-transaction]")).toHaveCount(3);
+
+  await attach({ name: "statement.pdf", mimeType: "application/pdf", buffer: statement });
+  await expect(waiting.getByText("1 page")).toBeVisible();
+  await say(page, "What's in this file?");
+  await expect(page.getByText("It begins with “1: Page 1”.")).toBeVisible();
+  expect(sent.at(-1)).toContain("…1111");
+  expect(sent.join()).not.toContain("1111 1111");
+
+  await attach({ name: "photo.png", mimeType: "image/png", buffer: photo }, { name: "scan.pdf", mimeType: "application/pdf", buffer: scan });
+  await expect(page.getByText(/Pictures go as they are/)).toBeVisible();
+  await expect(waiting.getByText("Picture", { exact: true })).toHaveCount(2);
+  // Without a word about what to do
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText("I got a picture.")).toBeVisible();
+  expect(sent.at(-1)).toContain('"data":"/9j/');
+  // What was read for the question before stays behind
+  expect(sent.at(-1)).not.toContain("…1111 ");
+
+  await page.getByRole("button", { name: "Show the conversation" }).or(page.getByRole("button", { name: "New conversation" })).first().click();
+  await page.getByRole("button", { name: "New conversation" }).click();
+  await say(page, "What's in this file?");
+  await expect(page.getByText(/I’m a stand-in/)).toBeVisible();
+  expect(sent.at(-1)).not.toContain("bank.csv");
+});

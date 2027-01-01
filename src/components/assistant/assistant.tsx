@@ -3,6 +3,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ChevronDown, ChevronsUpDown, Maximize2, Minimize2, Minus, SquarePen } from "lucide-react";
+import { useAttachments } from "@/components/assistant/attachments";
 import { Composer, type ModelOption } from "@/components/assistant/composer";
 import { Conversation } from "@/components/assistant/conversation";
 import { AssistantEye, type EyeMood } from "@/components/assistant/assistant-eye";
@@ -96,6 +97,8 @@ function IconButton({ label, className, ...props }: React.ComponentProps<"button
 /** The floating O, and the chat it opens into. */
 export function Assistant({ models, canHear, canTalk }: { models: ModelOption[]; canHear: boolean; canTalk: boolean }) {
   const assistant = useAssistant();
+  const attachments = useAttachments();
+  const [isDraggedOver, setIsDraggedOver] = useState(false);
   const { messages, isBusy, isWorking, asked, startOver } = assistant;
   const { state, spending } = useBudget();
   const { transactions } = spending;
@@ -302,6 +305,20 @@ export function Assistant({ models, canHear, canTalk }: { models: ModelOption[];
             <motion.section
               ref={panelRef}
               aria-label="Assistant"
+              onDragOver={(event) => {
+                if (!event.dataTransfer.types.includes("Files")) return;
+                event.preventDefault();
+                setIsDraggedOver(true);
+              }}
+              onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsDraggedOver(false);
+              }}
+              onDrop={(event) => {
+                setIsDraggedOver(false);
+                if (event.dataTransfer.files.length === 0) return;
+                event.preventDefault();
+                attachments.add([...event.dataTransfer.files]);
+              }}
               initial={isPhone ? { scale: reduceMotion ? 1 : 0.3, y: reduceMotion ? 0 : -40, opacity: 0 } : { scale: reduceMotion ? 1 : 0.86, opacity: 0 }}
               animate={{ y: 0, scale: 1, opacity: 1 }}
               exit={isPhone ? { scale: reduceMotion ? 1 : 0.3, y: reduceMotion ? 0 : -40, opacity: 0, transition: { duration: 0.16 } } : { scale: reduceMotion ? 1 : 0.92, opacity: 0, transition: { duration: 0.12 } }}
@@ -342,7 +359,10 @@ export function Assistant({ models, canHear, canTalk }: { models: ModelOption[];
                 <IconButton label="Close" onClick={close}>{isPhone ? <ChevronDown /> : <Minus />}</IconButton>
               </header>
               <Conversation assistant={assistant} ideas={ideas} isBrief={isBrief} />
-              <Composer assistant={assistant} models={models} isFocused={!isPhone} isBrief={isBrief} onListening={setIsListening} canHear={canHear} onTalk={canTalk ? startTalking : undefined} />
+              <Composer assistant={assistant} attachments={attachments} models={models} isFocused={!isPhone} isBrief={isBrief} onListening={setIsListening} canHear={canHear} onTalk={canTalk ? startTalking : undefined} />
+              {isDraggedOver && (
+                <p className="pointer-events-none absolute inset-2 flex items-center justify-center rounded-xl border border-dashed border-(--assistant) bg-popover/90 text-sm font-medium">Drop it here</p>
+              )}
               {!isPhone && !isLarge && !isBrief && (
                 <div
                   aria-hidden="true"

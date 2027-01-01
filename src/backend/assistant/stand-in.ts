@@ -22,6 +22,8 @@ const HELP = `I’m a stand-in, not an AI yet, so I only know sentences like the
 - Put all my Tim Hortons under Dining out
 - Where will I be in 10 years?
 - Show my food in Flow
+- Import this file
+- What’s in this file?
 - Remove the kayak`;
 
 const toAmount = (text: string): number => {
@@ -50,6 +52,17 @@ export function planStep(said: string, results: Result[], screen: string): Step 
   const text = said.trim().replace(/[?.!]+$/, "");
   const last = results.at(-1);
   if (last && "problem" in last.output) return { say: String(last.output.problem) };
+
+  const file = screen.match(/^(f\d+) "(?![\s\S]*^f\d+ ")/m)?.[1];
+  if (file && /^(?:import|add) (?:this|it|these|the file)\b/i.test(text)) {
+    if (!last) return { say: "Adding those now.", calls: [{ tool: "add_purchases", input: { file } }] };
+    return { say: `**${last.output.added}** added, ${last.output.alreadyThere} were there already.` };
+  }
+  if (file && /\b(?:this|these|the) ?(?:file)?$/i.test(text)) {
+    if (!last) return { calls: [{ tool: "read_file", input: { file } }] };
+    const { text: lines, pictures } = last.output as { text?: string; pictures?: unknown[] };
+    return { say: pictures ? "I got a picture." : `It begins with “${lines?.split("\n")[0]}”.` };
+  }
 
   const buy = text.match(new RegExp(String.raw`(?:can|should|could) i (?:buy|get|afford) (.+?) (?:for|at) (${AMOUNT})`, "i"));
   if (buy) {
@@ -156,6 +169,7 @@ function readPrompt(prompt: LanguageModelV4Prompt) {
       const { output } = part;
       const value = output.type === "json"
         ? (output.value as Record<string, unknown>)
+        : output.type === "content" ? { pictures: output.value.filter(({ type }) => type === "file") }
         : { problem: "value" in output ? String(output.value) : "That didn’t work." };
       return [{ tool: part.toolName, output: value }];
     });

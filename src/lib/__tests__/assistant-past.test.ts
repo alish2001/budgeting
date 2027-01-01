@@ -74,9 +74,21 @@ describe("numbers that identify someone", () => {
     expect(hideNumbers("Account 002938475610.")).toBe("Account …5610.");
   });
 
+  test("short ones too, after a word that gives them away", () => {
+    for (const [text, hidden] of [
+      ["Account number: 1234567", "Account number: …567"], ["Acct # 12-34567, balance 5,200.00", "Acct # …567, balance 5,200.00"],
+      ["Chequing account 1234567 has 5200 in it", "Chequing account …567 has 5200 in it"], ["Account no.\n7654321", "Account no.\n…321"],
+      ["Transit 01234, institution 003", "Transit [hidden], institution [hidden]"], ["01234-003-1234567", "…567"], ["Loan number 88123456", "Loan number …456"],
+      ["Account Type,Account Number,Date,Amount\nChequing,01234-1234567,11/2/2026,-1200\n\"Savings, old\",7654321,11/3/2026,45000", "Account Type,Account Number,Date,Amount\nChequing,…567,11/2/2026,-1200\n\"Savings, old\",…321,11/3/2026,45000"],
+      ["Account | Balance\n1234567 | 5200", "Account | Balance\n…567 | 5200"],
+    ]) expect(hideNumbers(text)).toBe(hidden);
+  });
+
   test("and nothing else is", () => {
     for (const text of [
       "2024-01-15 100 45.20", "$123 456 789", "0.123456789 BTC", "1000 2000 3000 4000", "20240115", "$1234567890", "48,000.00 over 48 months", "2022-01-10..2023-07-02", "1234567890.55",
+      "Savings account 12000", "TFSA account: 34000", "account 120000", "Account balance 5200000", "Account 1,234,567", "Account 1234567.89", "account $1234567",
+      "transit 156 a month", "Transit 15000.50", "Account 20261102", "Account opened 2026-11-02", "Loan 25000 over 48 months", "Account number 1234567.50", "Account,Balance\nChequing,5200",
     ]) expect(hideNumbers(text)).toBe(text);
   });
 });

@@ -16,10 +16,15 @@ import { assistantTools, type AssistantMessage } from "@/lib/assistant/tools";
 const MOST_OUTPUT: Record<Effort, number> = { none: 6_000, low: 8_000, medium: 12_000, high: 20_000, xhigh: 32_000 };
 /** Bytes of conversation. The app sends less; anything longer didn't come from it. */
 const MOST_INPUT = 240_000;
+/** A picture from a file, as the page makes them: a JPEG of at most this many characters of base64. */
+const MOST_PICTURE = 900_000;
+const MOST_PICTURES = 4;
+/** More than any provider counts for a picture of that size. */
+const PICTURE_TOKENS = 10_000;
 /** Steps for one request, so a model going round in circles stops. */
 export const MOST_STEPS = 40;
 /** Tools and prompt, which every request carries. */
-const FIXED_BYTES = 30_000;
+const FIXED_BYTES = 36_000;
 
 export const REFUSALS: Record<Refusal, string> = {
   off: "The assistant isn’t switched on for your account.",
@@ -58,6 +63,16 @@ function withNewNames(messages: unknown): unknown {
   }));
 }
 
+/** Pictures from files, which count by how many there are. Null when they aren't what the page sends. */
+function findPictures(messages: unknown): string[] | null {
+  if (!Array.isArray(messages)) return [];
+  const found = messages.flatMap((message) => (Array.isArray(message?.parts) ? message.parts : []))
+    .flatMap((part: { type?: unknown; output?: { pictures?: unknown } } | null) => (part?.type === "tool-read_file" ? part.output?.pictures ?? [] : []))
+    .map((picture: { data?: unknown } | null) => picture?.data);
+  const isFine = found.length <= MOST_PICTURES && found.every((data) => typeof data === "string" && data.length <= MOST_PICTURE && /^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(data));
+  return isFine ? (found as string[]) : null;
+}
+
 /** The screen goes in with the latest message only: older ones show a site that has changed since. */
 function withScreen(messages: AssistantMessage[]): AssistantMessage[] {
   const last = messages.findLastIndex(({ role }) => role === "user");
@@ -73,7 +88,9 @@ export async function answer(
   },
 ): Promise<Response> {
   const raw = body && typeof body === "object" && "messages" in body ? body.messages : null;
-  const bytes = Buffer.byteLength(JSON.stringify(raw ?? null));
+  const pictures = findPictures(raw);
+  if (!pictures) return refuse("Those pictures can’t be read. Start a new conversation and attach fewer.", 413);
+  const bytes = Buffer.byteLength(JSON.stringify(raw ?? null)) - pictures.reduce((sum, { length }) => sum + length, 0);
   if (bytes > MOST_INPUT) return refuse("This conversation has become too long. Start a new one.", 413);
   const checked = await safeValidateUIMessages<AssistantMessage>({ messages: withNewNames(raw), tools: assistantTools });
   // Only the server says what the assistant is told to be
@@ -87,7 +104,7 @@ export async function answer(
   const { price, effort } = chosen;
   const mostOutput = MOST_OUTPUT[effort];
   // Few tokens are shorter than two bytes, so this is more than it can come to
-  const most = ((bytes + FIXED_BYTES) / 2) * price.input * 1.25 + mostOutput * price.output;
+  const most = ((bytes + FIXED_BYTES) / 2 + pictures.length * PICTURE_TOKENS) * price.input * 1.25 + mostOutput * price.output;
   const booking = await book(database, userId, { model: chosen.id, most, limits });
   if ("refused" in booking) return refuse(REFUSALS[booking.refused], booking.refused === "off" ? 403 : 429);
 

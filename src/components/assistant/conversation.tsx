@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Minus, Undo2, X } from "lucide-react";
+import { SentFiles } from "@/components/assistant/attachments";
 import { AnswerPicture } from "@/components/assistant/answer";
 import { toBlocks, type Step } from "@/components/assistant/steps";
 import { Words } from "@/components/assistant/words";
@@ -103,9 +104,12 @@ export function Conversation({ assistant, ideas, isBrief }: ConversationProps) {
           const isLast = index === shown.length - 1;
           if (message.role === "user") {
             return (
-              <motion.p key={message.id} {...RISE} className="ml-auto max-h-72 max-w-[85%] overflow-y-auto whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-muted px-3.5 py-2">
-                {message.parts.map((part) => (part.type === "text" ? part.text : "")).join("")}
-              </motion.p>
+              <motion.div key={message.id} {...RISE} className="flex flex-col gap-1.5">
+                {message.metadata?.files && <SentFiles files={message.metadata.files} />}
+                <p className="ml-auto max-h-72 max-w-[85%] overflow-y-auto whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-muted px-3.5 py-2">
+                  {message.parts.map((part) => (part.type === "text" ? part.text : "")).join("")}
+                </p>
+              </motion.div>
             );
           }
           const blocks = toBlocks(message, isLast && isBusy);

@@ -166,6 +166,40 @@ export const assistantTools = {
     }),
   }),
 
+  read_file: tool({
+    description:
+      "Read a file the person attached (f1). Gives numbered lines, or what a picture shows, a part at a time: go on from next. A bank export that the screen calls purchases needs no reading: add_purchases takes it as it is.",
+    inputSchema: z.object({
+      file: ref,
+      from: z.number().int().min(1).max(1_000_000).optional().describe("First line, or page of a scan. Leave out for the start"),
+      find: z.string().max(80).optional().describe("Only lines with all of these words, for one fact in a long file"),
+    }),
+    toModelOutput: ({ output }) => {
+      const { pictures = [], ...rest } = output as ToolResult & { pictures?: { data: string }[] };
+      const value = JSON.parse(JSON.stringify(rest));
+      if (pictures.length === 0) return { type: "json", value };
+      return {
+        type: "content",
+        value: [{ type: "text", text: JSON.stringify(value) }, ...pictures.map(({ data }) => ({ type: "file" as const, mediaType: "image/jpeg", data: { type: "data" as const, data } }))],
+      };
+    },
+  }),
+
+  add_purchases: tool({
+    description:
+      "Add real purchases to Overview: a whole bank export by its reference, or lines you read in a statement, a receipt or the person's message. Leaves out what is there already, and sorts shops it knows. Returns totals to compare with the statement.",
+    inputSchema: z.object({
+      file: ref.optional().describe("Where they come from, also with lines. Without lines, the whole bank export is added"),
+      swap: z.boolean().optional().describe("Only for a bank export whose money in and out on the screen are plainly the wrong way round"),
+      lines: z.array(z.object({
+        on: day,
+        shop: z.string().min(1).max(120).describe("As printed, without reference numbers"),
+        amount: z.number().positive().max(1e9),
+        in: z.boolean().optional().describe("Money that came in: pay, a refund, a payment to the card"),
+      })).max(150).optional().describe("More than 150: the rest in a next call"),
+    }),
+  }),
+
   calculate: tool({
     description:
       "Exact maths. Use it for any sum you can't read straight from a result, several in one call. A step can use the names of earlier steps.",
@@ -244,6 +278,8 @@ export interface MessageDetails {
   /** Who was asked. */
   model?: string;
   effort?: string;
+  /** Attached to it. For the person: the model hears about files in `screen`. */
+  files?: { name: string; isPicture: boolean }[];
 }
 
 export type AssistantMessage = UIMessage<MessageDetails, never, {
