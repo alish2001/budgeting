@@ -52,9 +52,10 @@ export const MOST_PICTURES_SENT = 4;
 export const ACCEPTED = ".csv,.tsv,.txt,.pdf,text/csv,text/comma-separated-values,application/vnd.ms-excel,text/plain,application/pdf,image/*";
 
 /** One line of a file as the AI may see it. */
-const clean = (line: string) => hideNumbers(line).replace(/[<>\u0000-\u0008\u000b-\u001f]+/g, " ").trimEnd().slice(0, LONGEST_LINE);
+const clean = (line: string) => line.replace(/[<>\u0000-\u0008\u000b-\u001f]+/g, " ").trimEnd().slice(0, LONGEST_LINE);
 
-const withoutBlanks = (lines: string[]) => lines.map(clean).filter((line) => line.trim() !== "");
+/** All of it at once: what a number is can be on the line above, or at the top of its column. */
+const withoutBlanks = (lines: string[]) => hideNumbers(lines.join("\n")).split("\n").map(clean).filter((line) => line.trim() !== "");
 
 function decode(bytes: ArrayBuffer): string {
   const [first, second] = new Uint8Array(bytes, 0, Math.min(2, bytes.byteLength));
@@ -67,7 +68,7 @@ export function readText(name: string, text: string): FileContent {
   const bank = readBankCsv(text) ?? undefined;
   const isTable = bank !== undefined || /\.(?:csv|tsv)$/i.test(name);
   // Each cell by itself: a comma before a number would make an account look like an amount
-  const lines = withoutBlanks(isTable ? parseCsv(text).map((cells) => cells.map(hideNumbers).join(" | ")) : text.split(/\r?\n/));
+  const lines = withoutBlanks(isTable ? parseCsv(text).map((cells) => cells.map((cell) => hideNumbers(cell.replace(/\s+/g, " "))).join(" | ")) : text.split(/\r?\n/));
   if (lines.length === 0) throw new FileProblem("It’s empty.");
   return { kind: isTable ? "table" : "text", lines, bank };
 }

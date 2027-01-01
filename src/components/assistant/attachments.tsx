@@ -88,7 +88,7 @@ export function WaitingFiles({ attachments: { items, ready, remove } }: { attach
       </ul>
       {(hasPicture || hasText) && (
         <p className="shrink-0 px-1 pt-2 text-xs text-muted-foreground">
-          {hasText && "The AI gets only what it needs, with ID, card and long account numbers hidden, but not names or addresses. "}
+          {hasText && "The AI gets only what it needs, with ID, card and account numbers hidden where they can be recognized. Names and addresses aren’t. "}
           {hasPicture && "Pictures go as they are, so cover any numbers you don’t want to send. "}
           Oversight doesn’t keep files.
         </p>

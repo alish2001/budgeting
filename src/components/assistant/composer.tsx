@@ -172,7 +172,7 @@ export function Composer({ assistant: { say, stop, isBusy }, attachments, models
       <WaitingFiles attachments={attachments} />
       {text.length > LONG && (
         <p role="status" className="px-1 pb-2 text-xs text-muted-foreground">
-          This goes to the AI model you picked, and again with each question until you start a new conversation. ID, card and long account numbers are hidden first. Names and addresses aren’t.
+          This goes to the AI model you picked, and again with each question until you start a new conversation. ID, card and account numbers are hidden first where they can be recognized. Names and addresses aren’t.
         </p>
       )}
       <div className={cn(isBrief && "flex items-end", "rounded-2xl border border-input bg-background transition-shadow focus-within:ring-2 focus-within:ring-ring/60")}>
