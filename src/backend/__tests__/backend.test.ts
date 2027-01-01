@@ -6,7 +6,7 @@ import { readLunchMoneyData, type LunchMoneyData } from "@/backend/imports/lunch
 import { findAssets, saveRecords, writeBatch } from "@/backend/imports/write";
 import { migrate } from "@/backend/migrations";
 import { addPerson } from "@/backend/people";
-import { hasMovedOn, loadState, RevisionConflict, saveState, type AppState } from "@/backend/plan-store";
+import { hasMovedOn, loadPurchasePage, loadState, RevisionConflict, saveState, type AppState } from "@/backend/plan-store";
 import { toUuid } from "@/backend/ids";
 import { bankOfCanada, refreshMarketPrices } from "@/backend/prices/market";
 import { loanBalancesSince, pricesBetween, refreshEstimates } from "@/backend/prices/estimates";
@@ -461,6 +461,25 @@ describe("the app's state", () => {
     expect(spending.transactions.find(row => row.id === one.id)?.amount).toBe(71);
     expect(spending.transactions.some(row => row.id === two.id)).toBe(false);
     expect(spending.rules).toEqual(initial.spending.rules);
+  });
+
+  test("a month extension matches the account rows without resending account metadata", async () => {
+    const me = await person();
+    await database.asUser(me, (db, space) => saveState(db, space, state(), { revision: 0, today: TODAY }));
+    const full = await read(me);
+    const page = (month: string, offset = 0) => database.asUser(me, (db, space) =>
+      loadPurchasePage(db, space, { month, offset, limit: 3 }));
+    const first = await page("2026-11");
+    expect(first.next).toBe(3);
+    const second = await page("2026-11", 3);
+    expect(second.next).toBeNull();
+    expect([...first.transactions, ...second.transactions]).toEqual(full.spending.transactions);
+    expect({ ...first.names, ...second.names }).toEqual(full.spending.names);
+    expect(Object.keys(first).sort()).toEqual(["names", "next", "transactions"]);
+    expect(await page("2026-10")).toEqual({ transactions: [], names: {}, next: null });
+    // Several months at once, the last one included
+    expect((await page("2026-10..2026-11")).transactions).toEqual(first.transactions);
+    expect((await page("2026-09..2026-10")).transactions).toEqual([]);
   });
 
   test("read a month in pages without changing the full account history", async () => {

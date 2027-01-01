@@ -51,9 +51,10 @@ test("isn't there until someone switches it on, and then does things on the page
     const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
     const messages = [{ id: "1", role: "user", parts: [{ type: "text", text: "Hello" }] }];
     const asked = await fetch("/api/assistant", { method: "POST", headers, body: JSON.stringify({ messages }) });
-    return [asked.status, (await fetch("/api/assistant/people", { headers })).status];
+    const looked = await fetch("/api/assistant/purchases", { method: "POST", headers, body: JSON.stringify({ do: "summary" }) });
+    return [asked.status, (await fetch("/api/assistant/people", { headers })).status, looked.status];
   });
-  expect(refused).toEqual([403, 403]);
+  expect(refused).toEqual([403, 403, 403]);
 
   await give(email);
   await page.goto("/");
@@ -97,4 +98,144 @@ test("asks before every change in Manual", async ({ page }) => {
   await expect(page.getByText("Condo", { exact: true })).toBeHidden();
   await page.getByRole("button", { name: "Yes", exact: true }).click();
   await expect(page.getByText("Condo", { exact: true })).toBeVisible();
+});
+
+test.describe("purchases, in the account instead of on the page", () => {
+  const month = (ago: number) => {
+    const day = new Date();
+    day.setUTCDate(1);
+    day.setUTCMonth(day.getUTCMonth() - ago);
+    return day.toISOString().slice(0, 7);
+  };
+
+  /** Asks the site's own API as whoever is signed in. */
+  const callApi = (page: Page, path: string, body?: unknown) => page.evaluate(async ([path, body]) => {
+    const { token } = await (await fetch("/api/auth/token")).json();
+    const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+    return (await fetch(path as string, body ? { method: "PUT", headers, body: JSON.stringify(body) } : { headers })).json();
+  }, [path, body] as const);
+  const readAll = async (page: Page) => {
+    const { spending, currentPlan } = await callApi(page, "/api/state");
+    return {
+      items: currentPlan.budgetItems.map(({ label }: { label: string }) => label),
+      sorted: Object.fromEntries(spending.transactions.map(({ id, target }: { id: string; target?: string }) => [id, target ? spending.names[target]?.at(-1) ?? target : null])),
+    };
+  };
+
+  /** Plays the AI: each entry is what it asks for in one answer. */
+  async function play(page: Page, steps: [string, unknown][]) {
+    await page.route("**/api/assistant", (route) => {
+      if (route.request().method() === "GET") return route.continue();
+      const step = steps.shift();
+      const chunks = [{ type: "start" }, { type: "start-step" }, ...(step
+        ? [{ type: "tool-input-available", toolCallId: randomUUID(), toolName: step[0], input: step[1] }]
+        : [{ type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta: "All finished" }, { type: "text-end", id: "t" }]),
+      { type: "finish-step" }, { type: "finish" }];
+      return route.fulfill({
+        headers: { "content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" },
+        body: [...chunks.map((chunk) => JSON.stringify(chunk)), "[DONE]"].map((data) => `data: ${data}\n\n`).join(""),
+      });
+    });
+  }
+
+  /** Someone with a coffee and a lunch in each of four months. Only the latest is on the page. */
+  async function start(page: Page) {
+    await give(await signUp(page));
+    const { revision } = await callApi(page, "/api/state");
+    const upserts = [0, 1, 2, 3].flatMap((ago) => [
+      { id: `coffee-${ago}`, date: `${month(ago)}-01`, label: "Corner Coffee", amount: 5 },
+      { id: `lunch-${ago}`, date: `${month(ago)}-01`, label: "Noodle House", amount: 20 },
+    ]);
+    await callApi(page, "/api/state", { revision, scoped: true, patch: { upserts, deletes: [] } });
+    await page.goto(`/?view=transactions`);
+    await expect(page.getByText("Corner Coffee").first()).toBeVisible();
+    const sent: string[] = [];
+    page.on("request", (request) => {
+      const { pathname, search } = new URL(request.url());
+      if (pathname === "/api/state") sent.push(`${request.method()} ${search}${/"upserts":\[\{/.test(request.postData() ?? "") ? " with purchases" : ""}`);
+    });
+    return sent;
+  }
+  const FUND = [
+    ["change_plan", { changes: [{ do: "add", what: "spending", name: "Coffee fund", amount: 40, in: "Wants" }] }],
+    ["organize_purchases", { groups: [{ shops: ["corner coffee"], to: "Coffee fund" }] }],
+  ] satisfies [string, unknown][];
+  const everyMonth = (coffee: string | null) => Object.fromEntries([0, 1, 2, 3].flatMap((ago) => [[`coffee-${ago}`, coffee], [`lunch-${ago}`, null]]));
+
+  test("a request that changes the plan and purchases goes back and comes again as one", async ({ page }) => {
+    const sent = await start(page);
+    await play(page, [...FUND]);
+    await eye(page).click();
+    await say(page, "Put my coffees in a coffee fund");
+    await expect(page.getByText("All finished")).toBeVisible();
+    await expect.poll(() => readAll(page)).toMatchObject({ items: ["Coffee fund"], sorted: everyMonth("Coffee fund") });
+
+    await page.getByRole("button", { name: "Undo all of it" }).click();
+    await expect.poll(() => readAll(page)).toEqual({ items: [], sorted: everyMonth(null) });
+    await page.keyboard.press("ControlOrMeta+Shift+z");
+    await expect.poll(() => readAll(page)).toEqual({ items: ["Coffee fund"], sorted: everyMonth("Coffee fund") });
+    await page.waitForTimeout(1500);
+    // Neither read all of it nor sent what the account did by itself
+    expect(sent.filter((request) => request.includes("all") || request.includes("with purchases"))).toEqual([]);
+    await page.goto("/");
+    await expect(page.getByText("Coffee fund").first()).toBeVisible();
+  });
+
+  test("undoing keeps what another device changed since", async ({ page, context }) => {
+    await start(page);
+    await play(page, [...FUND]);
+    await eye(page).click();
+    await say(page, "Put my coffees in a coffee fund");
+    await expect(page.getByText("All finished")).toBeVisible();
+    await expect.poll(() => readAll(page)).toMatchObject({ sorted: everyMonth("Coffee fund") });
+
+    const other = await context.newPage();
+    await other.goto("/?view=settings");
+    const { revision, spending } = await callApi(other, "/api/state");
+    const theirs = ["coffee-0", "coffee-2"].map((id) => ({ ...spending.transactions.find((one: { id: string }) => one.id === id), target: "skip" }));
+    await callApi(other, "/api/state", { revision, scoped: true, patch: { upserts: theirs, deletes: [] } });
+
+    await page.getByRole("button", { name: "Undo all of it" }).click();
+    await expect.poll(() => readAll(page)).toEqual({ items: [], sorted: { ...everyMonth(null), "coffee-0": "skip", "coffee-2": "skip" } });
+    // And the page sees it too, without writing its own idea over it
+    await page.waitForTimeout(1500);
+    expect((await readAll(page)).sorted).toMatchObject({ "coffee-0": "skip", "coffee-1": null, "coffee-2": "skip" });
+  });
+
+  test("an answer that got lost doesn’t make it happen twice", async ({ page }) => {
+    await start(page);
+    await play(page, [...FUND]);
+    const ids: string[] = [];
+    await page.route("**/api/assistant/purchases", async (route) => {
+      const asked = route.request().postDataJSON();
+      if (asked.do !== "change") return route.continue();
+      ids.push(asked.id);
+      if (ids.length > 1) return route.continue();
+      await route.fetch();
+      return route.abort("connectionreset");
+    });
+    await eye(page).click();
+    await say(page, "Put my coffees in a coffee fund");
+    await expect(page.getByText("All finished")).toBeVisible();
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
+    await expect.poll(() => readAll(page)).toMatchObject({ sorted: everyMonth("Coffee fund") });
+    await page.getByRole("button", { name: "Undo all of it" }).click();
+    await expect.poll(() => readAll(page)).toEqual({ items: [], sorted: everyMonth(null) });
+  });
+
+  test("an undo from while the connection was gone arrives later", async ({ page, context }) => {
+    await start(page);
+    await play(page, [...FUND]);
+    await eye(page).click();
+    await say(page, "Put my coffees in a coffee fund");
+    await expect(page.getByText("All finished")).toBeVisible();
+    await expect.poll(() => readAll(page)).toMatchObject({ sorted: everyMonth("Coffee fund") });
+    await context.setOffline(true);
+    await page.getByRole("button", { name: "Undo all of it" }).click();
+    await expect(page.getByText("Not saved to your account yet")).toBeVisible({ timeout: 15_000 });
+    await context.setOffline(false);
+    await expect.poll(() => readAll(page), { timeout: 20_000 }).toEqual({ items: [], sorted: everyMonth(null) });
+    await expect(page.getByText("Not saved to your account yet")).toBeHidden();
+  });
 });

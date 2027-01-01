@@ -1,5 +1,6 @@
 import { tool, type InferUITools, type UIMessage } from "ai";
 import { z } from "zod";
+import { LAB_REQUEST_KINDS } from "@/lib/lab-request";
 import { toBriefAnswer, type Answer } from "@/lib/assistant/look";
 
 /**
@@ -40,10 +41,22 @@ const loan = z.object({
   months: z.number().int().min(1).max(480),
 });
 
+/** RSUs and the like. */
+const stock = z.object({
+  shares: z.number().positive().max(1e9).optional().describe("In all, over the whole grant"),
+  price: money.optional().describe("What one share is worth today. Leave out for a ticker, to have it looked up"),
+  usd: z.boolean().optional().describe("The price is in US dollars"),
+  start: month.optional().describe("When vesting began or begins. Leave out for this month"),
+  over: z.number().int().min(1).max(240).optional().describe("Months until the last shares vest: 48 for four years"),
+  every: z.number().int().min(1).max(60).optional().describe("Months between vests: 3 for quarterly"),
+  cliff: z.number().int().min(0).max(240).optional().describe("Months before the first vest: 12 for a one-year cliff. 0 for none"),
+  private: z.boolean().optional().describe("A private company, so there is nothing to sell yet"),
+});
+
 /** One line of a change. Flat on purpose: every provider reads it, and small models get it right. */
 const planChange = z.object({
   do: z.enum(["add", "change", "remove"]),
-  what: z.enum(["income", "spending", "category", "asset", "debt"]).optional().describe("For add"),
+  what: z.enum(["income", "spending", "category", "asset", "debt", "stock"]).optional().describe("For add"),
   ref: ref.optional().describe("For change and remove"),
   name: name.optional(),
   amount: money.optional().describe("Income or spending: how much each time. Asset: what it's worth today. Debt: what is still owed"),
@@ -55,6 +68,19 @@ const planChange = z.object({
   payment: money.optional().describe("Debt, paid each month. 0 when not known"),
   saving: z.boolean().optional().describe("Category whose money is kept rather than spent"),
   target: rate.optional().describe("Category, percent of income"),
+  stock: stock.optional().describe("With what: stock, for shares that vest on top of a salary, such as RSUs. name is the company or ticker, in is the salary when there are several"),
+});
+
+export const purchaseQuery = z.object({
+  ...purchaseFilter,
+  group: z.enum(["none", "shop", "month", "category", "place", "kind", "detail", "need"]).optional()
+    .describe("One row for each shop, month, plan category (category: top level, place: the exact spot), kind of spending (kind: broad, such as Food; detail: such as Food › Coffee), or need/want/saving. Leave out for the purchases themselves, largest first"),
+  show: z.number().int().min(1).max(150).optional().describe("Most rows to return. Usually 12 is plenty"),
+  skip: z.number().int().min(0).max(100_000).optional().describe("Rows to pass over, for the next ones after a result with notShown"),
+  present: z.object({
+    title: z.string().min(1).max(60).describe('Such as "What you spend a month"'),
+    as: z.enum(["breakdown", "usual month"]).describe("breakdown: a bar for each row. usual month: this month's line inside the range that months usually fall in"),
+  }).optional().describe("Put the result on the Plan page as a picture, for questions worth looking at. At most one of the queries"),
 });
 
 export const assistantTools = {
@@ -79,16 +105,7 @@ export const assistantTools = {
     description:
       "Answer questions about real purchases. Sums, averages and counts come back exact. Ask everything you need as several queries in one call. Always use this for what was really spent; the plan on the screen is only what was planned.",
     inputSchema: z.object({
-      queries: list(z.object({
-        ...purchaseFilter,
-        group: z.enum(["none", "shop", "month", "category", "place", "kind", "detail", "need"]).optional()
-          .describe("One row for each shop, month, plan category (category: top level, place: the exact spot), kind of spending (kind: broad, such as Food; detail: such as Food › Coffee), or need/want/saving. Leave out for the purchases themselves, largest first"),
-        show: z.number().int().min(1).max(150).optional().describe("Most rows to return. Usually 12 is plenty"),
-        present: z.object({
-          title: z.string().min(1).max(60).describe('Such as "What you spend a month"'),
-          as: z.enum(["breakdown", "usual month"]).describe("breakdown: a bar for each row. usual month: this month's line inside the range that months usually fall in"),
-        }).optional().describe("Put the result on the Plan page as a picture, for questions worth looking at. At most one of the queries"),
-      }), 8).optional(),
+      queries: list(purchaseQuery, 8).optional(),
       transfers: z.boolean().optional().describe("Check moves between the person's own accounts: two sides that fit each other, ones that could be moves, and ones not marked yet"),
     }),
     // The chat draws all of it; the model gets by on much less
@@ -106,6 +123,7 @@ export const assistantTools = {
         shops: z.array(z.string().max(120)).max(300).optional().describe("References (h1, h2) from query_purchases with group shop"),
         purchases: z.array(ref).max(200).optional().describe("Only these purchases (t1), when they differ from the rest of the shop"),
         to: z.string().max(80).optional().describe('Where they go in the plan: a category or item, by reference or name. "transfer" for credit card payments and moves between own accounts. "not spending" for pay and anything else to leave out'),
+        everything: z.boolean().optional().describe("Also move purchases that somebody put elsewhere by hand. Only when the person asks for all of them"),
         account: z.string().max(80).optional().describe('With to "transfer": the account or debt on the other side, by reference or name, when it is known and isn\'t in the purchases itself'),
         kind: z.array(z.string().min(1).max(40)).min(1).max(4).optional().describe('What it is, from broad to narrow: ["Food", "Eating out", "Coffee"]. Reuse the words already in use'),
         need: z.enum(["Need", "Want", "Saving"]).optional().describe("Goes with kind"),
@@ -132,16 +150,22 @@ export const assistantTools = {
 
   try_in_lab: tool({
     description:
-      'Play a decision through in Lab, in front of the person: "Can I buy this?", "What if I got…", a home, a car, a raise, a new monthly cost. Returns what it does to their money. Use the usual price of a well-known product and say that you assumed it; ask only when you have no idea of the price.',
+      'Play a decision through in Lab, in front of the person: "Can I buy this?", "What if I got…", a home, a car, a raise, a new monthly cost, company stock reaching a price or listing, more stock that vests (a refresher). Works out Canadian tax on a raise and on stock. Returns what it does to their money. Use the usual price of a well-known product and say that you assumed it; ask only when you have no idea of the price.',
     inputSchema: z.object({
       name,
-      kind: z.enum(["purchase", "car", "home", "monthly change", "one-off"]),
+      kind: z.enum(LAB_REQUEST_KINDS),
       amount: z.number().finite().min(-1e9).max(1e9)
-        .describe("Price of a purchase, car or home. For a monthly change or a one-off: positive when money comes in, negative when it goes out"),
+        .describe("Price of a purchase, car or home. For a monthly change or a one-off: positive when money comes in, negative when it goes out. Raise: percent, negative for a pay cut. New salary: a year, before tax. Company stock: the price each share reaches. Stock grant: what a share is worth today"),
       month: month.optional().describe("When. Leave out for next month"),
       loan: loan.optional().describe("Leave out when paid in full. A home always has one"),
       monthlyCosts: money.optional().describe("Insurance, upkeep, tax, a subscription it needs"),
       monthlySavings: money.optional().describe("What it replaces, such as rent"),
+      shares: z.object({
+        count: z.number().positive().max(1e9),
+        cost: money.optional().describe("What each cost, or an option's exercise price. 0 when they came for nothing"),
+        holds: z.enum(["shares", "options", "units"]).optional().describe("units: RSUs that have yet to vest"),
+      }).optional().describe("For company stock; ask when the person hasn't said how many"),
+      stock: stock.omit({ price: true, start: true, private: true }).optional().describe("For a stock grant. Leave out what wasn't said: it follows the grant they already have"),
       keep: z.boolean().optional().describe("Save it in Lab. Otherwise the person decides"),
     }),
   }),

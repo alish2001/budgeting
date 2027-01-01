@@ -2,19 +2,14 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
-import { Car, ChevronRight, House, Plus, Repeat, ShoppingBag, TrendingDown } from "lucide-react";
-import { EmptyView } from "@/components/dashboard/flow-view";
+import { ChevronRight, Plus } from "lucide-react";
+import { EmptyView } from "@/components/dashboard/empty-view";
 import { focusRow, LabBoard, type Horizon } from "@/components/dashboard/lab-board";
 import { NumberField } from "@/components/dashboard/lab-fields";
 import type { Box, LabFlowProps } from "@/components/dashboard/lab-flow";
+import { LAB_KINDS, LabKindMenu } from "@/components/dashboard/lab-kind-menu";
 import { LabStart } from "@/components/dashboard/lab-start";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { getTotalOwned } from "@/lib/assets";
 import { endLab, useStage } from "@/lib/assistant/stage";
 import { useBudget } from "@/lib/budget-context";
@@ -22,19 +17,12 @@ import { createId, getTotalIncome, hasPlanData, isSavingsCategory } from "@/lib/
 import { getDebts } from "@/lib/debt";
 import { addMonths, createBlankScenario, toMonthKey, type ScenarioTemplate } from "@/lib/lab";
 import { avoidTints, getStartTint, tintOf } from "@/lib/lab-colors";
+import { getLabOwn, getMainSalary, getScenarios } from "@/lib/lab-own";
 import { getLabBasis, getProjection } from "@/lib/lab-share";
 import { DEFAULT_ANNUAL_RETURN, getMonthlyContribution, MAX_ANNUAL_RATE } from "@/lib/projection";
 import { setDashboardView } from "@/lib/url-state";
 import { formatWholeMoney } from "@/lib/utils";
 import type { Scenario } from "@/types/budget";
-
-const TEMPLATES: { id: ScenarioTemplate; title: string; Icon: typeof Car }[] = [
-  { id: "car", title: "Buy a car", Icon: Car },
-  { id: "home", title: "Buy a home", Icon: House },
-  { id: "purchase", title: "Buy something", Icon: ShoppingBag },
-  { id: "pay", title: "Change in pay", Icon: TrendingDown },
-  { id: "monthly", title: "New monthly cost", Icon: Repeat },
-];
 
 const NO_SCENARIOS: Scenario[] = [];
 
@@ -63,6 +51,7 @@ export function LabView({
 }) {
   const { state, saveScenario, removeScenario, updateSettings } = useBudget();
   const [horizon, setHorizon] = useState<Horizon>("10");
+  const own = useMemo(() => getLabOwn(state), [state]);
   const [flow, setFlow] = useState<PendingFlow | null>(null);
   // Fetched once Lab is open, so it's ready by the first tap.
   const [Flow, setFlowComponent] = useState<React.ComponentType<LabFlowProps> | null>(null);
@@ -86,17 +75,17 @@ export function LabView({
     const { innerWidth, innerHeight } = window;
     const middle = { top: innerHeight * 0.45, bottom: innerHeight * 0.55, left: innerWidth * 0.4, right: innerWidth * 0.6 };
     const { id, startMonth, tint } = scenario;
-    const blank = createBlankScenario(template, { id, startMonth, income: getTotalIncome(state), rent: 0 });
+    const blank = createBlankScenario(template, { id, startMonth, income: getTotalIncome(state), rent: 0, salary: getMainSalary(own, template) });
     setFlow({
       template,
       origin: middle,
       takenTints: (state.scenarios ?? []).map(tintOf),
-      initial: { ...blank, tint, ...(blank.kind === "cash" && scenario.kind === "cash" && { label: "" }) },
+      initial: { ...blank, tint, ...((blank.kind === "cash" || blank.kind === "shares") && { label: "" }) },
       playedFor: request,
     });
   }
 
-  const saved = state.scenarios ?? NO_SCENARIOS;
+  const saved = useMemo(() => (state.scenarios ? getScenarios(state) : NO_SCENARIOS), [state]);
   const thisMonth = toMonthKey(new Date());
   const hasAssets = (state.settings.assets?.length ?? 0) > 0;
   const annualReturn = state.settings.annualReturn ?? DEFAULT_ANNUAL_RETURN;
@@ -119,7 +108,7 @@ export function LabView({
   const add = (
     template: ScenarioTemplate,
     origin: Box,
-    tint = getStartTint(TEMPLATES.findIndex(({ id }) => id === template)),
+    tint = getStartTint(LAB_KINDS.findIndex(({ id }) => id === template)),
   ) => {
     const takenTints = saved.map(tintOf);
     const scenario = createBlankScenario(template, {
@@ -127,6 +116,7 @@ export function LabView({
       startMonth: addMonths(thisMonth, 1),
       income,
       rent,
+      salary: getMainSalary(own, template),
     });
     const initial = { ...scenario, tint: avoidTints(tint, takenTints) };
     // Now, while the tap still counts: a phone only opens its keyboard then
@@ -141,6 +131,7 @@ export function LabView({
       income={income}
       rent={rent}
       leftNow={contribution.unplanned}
+      own={own}
       onSave={(scenario) => {
         flushSync(() => saveScenario(scenario));
         return bringIntoView(scenario.id);
@@ -159,7 +150,7 @@ export function LabView({
       <>
         {flowDialog}
         <div key="start" ref={heroRef}>
-          <LabStart assumptions={assumptions} leftNow={contribution.unplanned} income={income} rent={rent} isPaused={flow !== null} onStart={(origin, tint) => add("purchase", origin, tint)} />
+          <LabStart assumptions={assumptions} leftNow={contribution.unplanned} income={income} rent={rent} salary={getMainSalary(own)} isPaused={flow !== null} onStart={add} />
         </div>
       </>
     );
@@ -170,6 +161,7 @@ export function LabView({
       {flowDialog}
       <LabBoard
         basis={basis}
+        own={own}
         scenarios={saved}
         onSave={saveScenario}
         onRemove={removeScenario}
@@ -179,33 +171,23 @@ export function LabView({
         heroRef={heroRef}
         onShare={onShare}
         renderAdd={(closeEditor) => (
-          // Not modal, which would hold on to focus that the flow's first field needs
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                data-lab-add=""
-                className="mt-2 -ml-1 text-muted-foreground hover:text-foreground pointer-coarse:h-11"
-              >
-                <Plus /> Try something else
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
-              {TEMPLATES.map(({ id, title, Icon }) => (
-                <DropdownMenuItem
-                  key={id}
-                  onSelect={() => {
-                    const button = document.querySelector("[data-lab-add]");
-                    if (!button) return;
-                    closeEditor();
-                    add(id, button.getBoundingClientRect());
-                  }}
-                >
-                  <Icon className="size-4" /> {title}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <LabKindMenu
+            align="start"
+            onPick={(kind) => {
+              const button = document.querySelector("[data-lab-add]");
+              if (!button) return;
+              closeEditor();
+              add(kind, button.getBoundingClientRect());
+            }}
+          >
+            <Button
+              variant="ghost"
+              data-lab-add=""
+              className="mt-2 -ml-1 text-muted-foreground hover:text-foreground pointer-coarse:h-11"
+            >
+              <Plus /> Try something else
+            </Button>
+          </LabKindMenu>
         )}
         assumptionFields={
           <div className="grid grid-cols-2 gap-2 pt-4">
@@ -243,7 +225,7 @@ export function LabView({
           <>
             An estimate, not advice. Your plan itself doesn’t change. Amounts are in today’s
             dollars, with steady returns, {basis.worth.projection.annualInflation}% inflation a year
-            and no tax. Loan payments stay fixed, so inflation makes them lighter over time.
+            and no tax on them. Loan payments stay fixed, so inflation makes them lighter over time.
           </>
         }
       />

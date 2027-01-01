@@ -1,13 +1,17 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import Link from "next/link";
 import { CloudOff } from "lucide-react";
 import type { AppChanges, StoredState } from "@/backend/plan-store";
 import { fetchPerson, useOwner } from "@/lib/account";
 import { callApi } from "@/lib/api";
-import { useDashboardView, useTransactionsMonth } from "@/lib/url-state";
-import { readAccount, setAccountCount, setHistoryLoader } from "@/lib/account-read";
-import { clearLegacyBudget, useBudget } from "@/lib/budget-context";
+import { getMissing, getMonths, getScope, thisMonth } from "@/lib/date-range";
+import { useAskedFlowSide, useDashboardView, useRange } from "@/lib/url-state";
+import { askAccount, setAccountBooks, UNREACHABLE, type Loaded } from "@/lib/account-books";
+import { BooksProblem } from "@/lib/assistant/books";
+import { publishMonths, readAccount, readMonth, setAccountCount, setHistoryLoader, type MonthRows } from "@/lib/account-read";
+import { clearLegacyBudget, useBudget, type Owed } from "@/lib/budget-context";
 import { getWorths } from "@/lib/assets";
 import { normalizePlan } from "@/lib/budget-normalize";
 import {
@@ -23,8 +27,9 @@ import {
 import { getLunchMoneySync, setLunchMoneySync, useLunchMoneySync } from "@/lib/lunch-money-sync";
 import type { LunchMoneyConnection } from "@/lib/lunch-money-connection";
 import { rebase, type Rebased } from "@/lib/rebase";
-import { batches, spendingPatch } from "@/lib/spending-patch";
-import { EMPTY_SPENDING } from "@/lib/spending";
+import { batches, isEmptyPatch, spendingPatch } from "@/lib/spending-patch";
+import { applyDelta } from "@/lib/purchase-delta";
+import { EMPTY_SPENDING, type Transaction } from "@/lib/spending";
 import { NO_TAGS } from "@/lib/spending-tags";
 import { setSaver, setSyncStatus as setStatus, useSyncStatus } from "@/lib/sync-status";
 import { retryDelay } from "@/lib/save-retry";
@@ -45,17 +50,26 @@ const isSame = (a: Partial<Rebased>, b: Rebased) =>
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function BackendSync() {
-  const { state: plan, savedBudgets, spending, isHydrated, openStored } = useBudget();
+  const { state: plan, savedBudgets, spending, isHydrated, openStored, owed, followAccount, settleOwed } = useBudget();
   const status = useSyncStatus();
   const owner = useOwner();
   const lunchMoney = useLunchMoneySync();
   const view = useDashboardView();
-  const month = useTransactionsMonth();
-  const scope = view === "explore" || (typeof location !== "undefined" && location.pathname === "/wrapped") ? "all" : month;
+  const range = useRange();
+  const isPlanOnly = useAskedFlowSide() === "planned" && view === "flow";
+  const scope = typeof location !== "undefined" && location.pathname === "/wrapped"
+    ? "all"
+    // The plan's own flow needs no purchases
+    : getScope(isPlanOnly ? thisMonth() : range);
   const wanted = useRef(scope);
   const loaded = useRef(new Set<string>());
-  useEffect(() => { wanted.current = scope; }, [scope]);
+  /** Single purchases that are here without the rest of their month. */
+  const strays = useRef(new Set<string>());
+  const navigation = useRef(scope);
+  useEffect(() => { wanted.current = navigation.current = scope; }, [scope]);
   const latest = useRef<Rebased>({ plan, savedBudgets, spending });
+  /** Undone or redone here, and still to be done in the database. */
+  const owing = useRef<Owed[]>(owed);
   /** What the database has, as far as this device knows. Empty means all of it needs sending. */
   const agreed = useRef<Partial<Rebased> | null>(null);
   /** What was here when the page opened, if all of it had been saved. */
@@ -75,6 +89,7 @@ export function BackendSync() {
 
   useEffect(() => {
     latest.current = { plan, savedBudgets, spending };
+    owing.current = owed;
     if (!isHydrated) return;
     if (!hasOpened.current) {
       hasOpened.current = true;
@@ -82,8 +97,11 @@ export function BackendSync() {
       return;
     }
     const from = agreed.current ?? opened.current;
-    if (from && !isSame(from, latest.current) && !isDeviceForgotten()) setUnsaved(true);
-  }, [plan, savedBudgets, spending, isHydrated]);
+    if (from && !(isSame(from, latest.current) && owed.length === 0) && !isDeviceForgotten()) setUnsaved(true);
+  }, [plan, savedBudgets, spending, owed, isHydrated]);
+
+  /** Whether the database has everything that's here. */
+  const isInStep = useCallback(() => agreed.current !== null && isSame(agreed.current, latest.current) && owing.current.length === 0, []);
 
   const agree = useCallback((next: number, state: Rebased) => {
     attempts.current = 0;
@@ -91,6 +109,25 @@ export function BackendSync() {
     revision.current = next;
     agreed.current = state;
   }, []);
+
+  const extendHistory = useCallback((requested: string, incoming: MonthRows, base: Rebased, here: Rebased) => {
+    const known = new Set(base.spending.transactions.map(row => row.id));
+    const rows = incoming.transactions.filter(row => !known.has(row.id));
+    const extend = (state: Rebased) => ({ ...state, spending: { ...state.spending,
+      transactions: [...state.spending.transactions, ...rows], names: { ...incoming.names, ...state.spending.names } } });
+    const next = extend(base);
+    const visible = isSame(base, here) ? next : extend(here);
+    getMonths(requested).forEach((month) => loaded.current.add(month));
+    latest.current = visible;
+    agree(revision.current, next);
+    openStored({ currentPlan: visible.plan, savedBudgets: visible.savedBudgets, spending: visible.spending }, undefined, true);
+  }, [agree, openStored]);
+
+  // Let the view leave its skeleton only after React has committed the rows.
+  useEffect(() => {
+    publishMonths(loaded.current);
+  }, [spending, status]);
+  useEffect(() => () => publishMonths(new Set()), []);
 
   const pull = useCallback(async () => {
     if (isDeviceForgotten()) return;
@@ -112,7 +149,7 @@ export function BackendSync() {
     allowGuestStorage(false);
     setOwner(person);
     const requested = wanted.current;
-    const changing = !loaded.current.has(requested) && !loaded.current.has("all");
+    const changing = getMissing(requested, loaded.current) !== null;
     const result = await readAccount(requested, changing ? undefined : revision.current).catch(() => new Response(null, { status: 503 }));
     if (isDeviceForgotten()) return;
     if (result instanceof Response) {
@@ -122,6 +159,8 @@ export function BackendSync() {
     }
 
     const stored = result;
+    // Undone while this was being read: that has to reach the database first
+    if (owing.current.length > 0 && !(stored?.revision === revision.current)) return setStatus("saving");
     setAccountCount(stored?.total ?? 0);
     if (stored?.freshFrom && agreed.current && revision.current < stored.freshFrom) {
       // They started over on another device, so what's here is what they wiped
@@ -143,38 +182,32 @@ export function BackendSync() {
     const base = agreed.current?.plan ? agreed.current as Rebased : null;
     if (base && stored.revision === revision.current) {
       if (changing) {
-        const known = new Set(base.spending.transactions.map(row => row.id));
-        const rows = stored.spending.transactions.filter(row => !known.has(row.id));
-        const extend = (state: Rebased) => ({ ...state, spending: { ...state.spending,
-          transactions: [...state.spending.transactions, ...rows], names: { ...stored.spending.names, ...state.spending.names } } });
-        const next = extend(base);
-        const visible = isSame(base, here) ? next : extend(here);
-        loaded.current.add(requested);
-        agree(stored.revision, next);
-        openStored({ currentPlan: visible.plan, savedBudgets: visible.savedBudgets, spending: visible.spending }, undefined, true);
+        extendHistory(requested, stored.spending, base, here);
       }
       return setStatus("saving");
     }
     const theirs: Rebased = { plan: storedPlan, savedBudgets: stored.savedBudgets, spending: stored.spending };
     const next = base && !isSame(base, here) ? rebase(base, here, theirs) : theirs;
     if (!next) return fail(new Response(null, { status: 409 }));
-    loaded.current = new Set([requested]);
+    loaded.current = new Set(getMonths(requested));
+    strays.current.clear();
+    latest.current = next;
     agree(stored.revision, theirs);
     if (next === theirs) { setUnsaved(false); clearLegacyBudget(); }
     openStored({ currentPlan: next.plan, savedBudgets: next.savedBudgets, spending: next.spending });
     setStatus("saving");
-  }, [agree, fail, openStored]);
+  }, [agree, extendHistory, fail, openStored]);
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (!isDeviceForgotten() && agreed.current && !isSame(agreed.current, latest.current)) {
+      if (!isDeviceForgotten() && agreed.current && !isInStep()) {
         event.preventDefault();
         event.returnValue = true;
       }
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, []);
+  }, [isInStep]);
 
   useEffect(() => {
     if (!isHydrated) return;
@@ -182,18 +215,119 @@ export function BackendSync() {
     return () => window.clearTimeout(start);
   }, [isHydrated, pull]);
 
-  const push = useCallback(async (isRetry = false) => {
-    if (!agreed.current || isBusy.current || isDeviceForgotten()) return;
-    const now = latest.current;
+  /** Sends what is different from what the database has. Never two at a time. */
+  const send = useCallback(async (now: Rebased): Promise<"saved" | "conflict" | "failed"> => {
+    if (!agreed.current) return "failed";
     const changes: AppChanges = {};
     if (now.plan !== agreed.current.plan) changes.currentPlan = now.plan;
     if (now.savedBudgets !== agreed.current.savedBudgets) changes.savedBudgets = now.savedBudgets;
-    if (now.spending !== agreed.current.spending) {
-      // Leaving tags out would leave them alone, so taking them all away is said out loud.
-      const isUntagged = !now.spending.tags && agreed.current.spending?.tags;
-      changes.spending = isUntagged ? { ...now.spending, tags: NO_TAGS } : now.spending;
+    const { spending: before = EMPTY_SPENDING } = agreed.current;
+    // Leaving tags out would leave them alone, so taking them all away is said out loud.
+    const isUntagged = !now.spending.tags && before.tags;
+    const delta = now.spending === agreed.current.spending ? null : spendingPatch(before, isUntagged ? { ...now.spending, tags: NO_TAGS } : now.spending);
+    const creating = !agreed.current.plan;
+    if (Object.keys(changes).length === 0 && !creating && (!delta || isEmptyPatch(delta))) {
+      agree(revision.current, now);
+      return "saved";
     }
-    if (Object.keys(changes).length === 0) {
+    try {
+      const seen = agreed.current.plan ? seenIn(agreed.current.plan) : undefined;
+      let first = true;
+      let joined: BudgetPlan | null = null;
+      for (const patch of delta ? batches(delta) : [undefined]) {
+        const body = { ...(first ? changes : {}), scoped: true, revision: revision.current, patch, seen: first && changes.currentPlan ? seen : undefined };
+        const response = await callApi("/api/state", { method: "PUT", body });
+        if (response.status === 409) return "conflict";
+        if (response.status === 401) {
+          setStatus("signed-out");
+          return "failed";
+        }
+        if (!response.ok) {
+          fail(response);
+          return "failed";
+        }
+        const saved = (await response.json()) as { revision: number; currentPlan?: BudgetPlan; state?: StoredState };
+        revision.current = saved.revision;
+        if (first) joined = normalizePlan(saved.currentPlan ?? saved.state?.currentPlan);
+        first = false;
+      }
+      const next = joined && latest.current === now ? { ...now, plan: joined } : now;
+      if (delta) setAccountCount((storedCount) => storedCount + now.spending.transactions.length - before.transactions.length);
+      agree(revision.current, next);
+      if (next !== now) {
+        latest.current = next;
+        openStored({ currentPlan: next.plan, savedBudgets: next.savedBudgets, spending: next.spending });
+      }
+      if (creating) clearLegacyBudget();
+      return "saved";
+    } catch {
+      fail();
+      return "failed";
+    }
+  }, [agree, fail, openStored]);
+
+  /** What the page would like to hear about. */
+  const getLoaded = useCallback((): Loaded => ({ months: [...loaded.current], ids: loaded.current.has("all") ? [] : [...strays.current] }), []);
+
+  /**
+   * Has the database take back, or do again, what it changed by itself. The page shows it
+   * already. First everything from before that has to arrive, and the plan as it is now, so
+   * that every place a purchase goes back to is there again.
+   */
+  const settleNext = useCallback(async (): Promise<boolean> => {
+    const [next] = owing.current;
+    if (await send({ ...latest.current, spending: next.from }) === "failed") return false;
+    const { changes, isUndo } = next;
+    const done = await askAccount({ do: "undo", changes, isUndo, revision: revision.current, loaded: getLoaded() }).catch(() => undefined);
+    if (done === undefined) {
+      fail();
+      return false;
+    }
+    // Something else is being saved there this very moment
+    if (done === null) return pause(SAVE_WAIT_MS).then(() => true);
+    const word = isUndo ? "undone" : "redone";
+    if (done.isGone) {
+      flushSync(() => settleOwed(next, null, `That was too long ago to be ${word}`));
+      return true;
+    }
+    const known = agreed.current as Rebased;
+    agree(done.before === null ? revision.current : done.revision, { ...known, spending: applyDelta(known.spending, done.delta) });
+    flushSync(() => settleOwed(next, done.delta, done.kept > 0
+      ? `${done.kept.toLocaleString("en-CA")} changed again since, so ${done.kept === 1 ? "that one wasn’t" : "those weren’t"} ${word}` : undefined));
+    await pause(0);
+    // Somebody else changed something in between
+    if (done.before === null) await pull();
+    return true;
+  }, [send, getLoaded, fail, settleOwed, agree, pull]);
+
+  /** Until the database has everything that's here. Whoever calls it has the account to themselves. */
+  const getInStep = useCallback(async (): Promise<boolean> => {
+    for (let tries = 0; tries < SAVE_TRIES; tries++) {
+      if (!agreed.current) return false;
+      if (owing.current.length > 0) {
+        if (!await settleNext()) return false;
+      } else if (isInStep()) {
+        setUnsaved(false);
+        setStatus("saved");
+        return true;
+      }
+      else {
+        const sent = await send(latest.current);
+        if (sent === "failed") return false;
+        if (sent === "conflict") {
+          await pull();
+          if (attempts.current) return false;
+        }
+      }
+      // What was opened just now takes a moment to be noticed
+      await pause(0);
+    }
+    return isInStep();
+  }, [send, settleNext, isInStep, pull]);
+
+  const push = useCallback(async (isRetry = false) => {
+    if (!agreed.current || isBusy.current || isDeviceForgotten()) return;
+    if (isInStep()) {
       setUnsaved(false);
       return setStatus("saved");
     }
@@ -201,45 +335,25 @@ export function BackendSync() {
     // While offline, the note stays until a save has worked
     if (!isRetry) setStatus("saving");
     try {
-      const creating = !agreed.current.plan;
-      const seen = agreed.current.plan ? seenIn(agreed.current.plan) : undefined;
-      const { spending, ...plans } = changes;
-      const delta = spending && spendingPatch(agreed.current.spending ?? EMPTY_SPENDING, spending);
-      let first = true;
-      let joined: BudgetPlan | null = null;
-      for (const patch of delta ? batches(delta) : [undefined]) {
-        const body = { ...(first ? plans : {}), scoped: true, revision: revision.current, patch, seen: first && changes.currentPlan ? seen : undefined };
-        const response = await callApi("/api/state", { method: "PUT", body });
-        if (response.status === 409) return await pull();
-        if (response.status === 401) return setStatus("signed-out");
-        if (!response.ok) return fail(response);
-        const saved = (await response.json()) as { revision: number; currentPlan?: BudgetPlan; state?: StoredState };
-        revision.current = saved.revision;
-        if (first) joined = normalizePlan(saved.currentPlan ?? saved.state?.currentPlan);
-        first = false;
+      if (owing.current.length > 0) {
+        if (!await settleNext()) return;
+      } else {
+        const sent = await send(latest.current);
+        if (sent === "conflict") return await pull();
+        if (sent === "failed") return;
       }
-      const isLatest = latest.current === now;
-      const next = joined && isLatest ? { ...now, plan: joined } : now;
-      if (delta) setAccountCount((storedCount) => storedCount + now.spending.transactions.length -
-        (agreed.current?.spending?.transactions.length ?? 0));
-      agree(revision.current, next);
-      if (next !== now) openStored({ currentPlan: next.plan, savedBudgets: next.savedBudgets, spending: next.spending });
-      if (creating) clearLegacyBudget();
-      if (isLatest) setUnsaved(false);
-      setStatus(isLatest ? "saved" : "saving");
-    } catch {
-      fail();
+      if (isInStep()) setUnsaved(false);
+      setStatus(isInStep() ? "saved" : "saving");
     } finally {
       isBusy.current = false;
     }
-  }, [agree, fail, openStored, pull]);
+  }, [send, settleNext, isInStep, pull]);
 
   // Signing out waits for this
   useEffect(() => {
     setSaver(async () => {
       if (status === "offline" && (failure?.status !== undefined || !navigator.onLine)) return false;
-      const isSaved = () => agreed.current !== null && isSame(agreed.current, latest.current);
-      for (let tries = 0; tries < SAVE_TRIES && !isSaved(); tries++) {
+      for (let tries = 0; tries < SAVE_TRIES && !isInStep(); tries++) {
         if (isBusy.current) await pause(SAVE_WAIT_MS);
         else if (agreed.current) {
           await push(true);
@@ -251,53 +365,173 @@ export function BackendSync() {
           if (!agreed.current) return !hasUnsaved();
         }
         // What was just opened or typed takes a moment to be noticed
-        if (!isSaved()) await pause(SAVE_WAIT_MS);
+        if (!isInStep()) await pause(SAVE_WAIT_MS);
       }
-      return isSaved();
+      return isInStep();
     });
     return () => setSaver(null);
-  }, [push, pull, status, failure]);
+  }, [push, pull, isInStep, status, failure]);
 
   // Also runs when a save ends, for whatever changed while it was on its way.
   useEffect(() => {
     if (status !== "saving" && status !== "saved") return;
     const timer = window.setTimeout(() => void push(), SAVE_AFTER_MS);
     return () => window.clearTimeout(timer);
-  }, [plan, savedBudgets, spending, status, push]);
+  }, [plan, savedBudgets, spending, owed, status, push]);
 
-  /** Reads what the database has now, once nothing is on its way there. */
-  const catchUp = useCallback(async () => {
-    while (isBusy.current) await pause(100);
+  /** Does something with the account while nothing else is on its way there. */
+  const alone = useCallback(async <Result,>(work: () => Promise<Result>): Promise<Result> => {
+    while (isBusy.current) await pause(50);
     isBusy.current = true;
     try {
-      await pull();
+      return await work();
     } finally {
       isBusy.current = false;
     }
-  }, [pull]);
+  }, []);
 
-  useEffect(() => {
-    if (status !== "saved" || !scope || (loaded.current.has(scope) || loaded.current.has("all")) || lunchMoney.isSyncing) return;
-    if (!agreed.current || !isSame(agreed.current, latest.current)) return;
-    void catchUp();
-  }, [status, scope, catchUp, lunchMoney.isSyncing]);
+  /** Reads what the database has now, once nothing is on its way there. */
+  const catchUp = useCallback(() => alone(pull), [alone, pull]);
 
+  const requests = useRef(new Map<string, ReturnType<typeof readMonth>>());
+  const [retryMonth, setRetryMonth] = useState(0);
   useEffect(() => {
-    setHistoryLoader(async () => {
-      if (loaded.current.has("all")) return true;
-      const previous = wanted.current;
-      wanted.current = "all";
+    if ((status !== "saved" && status !== "saving") || !scope || lunchMoney.isSyncing) return;
+    const missing = getMissing(scope, loaded.current);
+    if (!missing) return;
+    const base = agreed.current;
+    if (!base?.plan || !isInStep()) return;
+    if (scope === "all") {
+      if (status === "saved") void catchUp();
+      return;
+    }
+
+    // Navigation uses the existing authenticated token. Only a revision conflict
+    // requires another account snapshot. Reuse a pending read on quick back/forward.
+    const version = revision.current;
+    const key = version + "/" + missing;
+    const pending = requests.current;
+    const current = () => !isDeviceForgotten() && revision.current === version && navigation.current === scope;
+    let active = true;
+    const retry = () => {
+      publishMonths(loaded.current);
+      setRetryMonth(n => n + 1);
+    };
+    const load = async () => {
+      const request = pending.get(key) ?? readMonth(missing, version, current).finally(() => pending.delete(key));
+      pending.set(key, request);
+      const result = await request.catch(() => new Response(null, { status: 503 }));
+      if (!result || !active || !current()) return;
+      // Serialize publication with assistant changes and undo. An edit may
+      // have committed since the read began, so recheck inside the lock.
+      await alone(async () => {
+        if (!active || !current() || agreed.current !== base || !isInStep()) return;
+        if (result instanceof Response) {
+          if (result.status === 409) return pull();
+          if (result.status === 401) return setStatus("signed-out");
+          publishMonths(loaded.current, { month: scope, retry });
+          return;
+        }
+        extendHistory(missing, result, base as Rebased, latest.current);
+      });
+    };
+    void load();
+    return () => { active = false; };
+  }, [status, scope, catchUp, extendHistory, lunchMoney.isSyncing, retryMonth, plan, spending, savedBudgets, owed, isInStep, alone, pull]);
+
+  /** Has another part of the purchases here: a month, several, or "all". */
+  const load = useCallback(async (part: string): Promise<boolean> => {
+    const isHere = () => getMissing(part, loaded.current) === null;
+    const previous = wanted.current;
+    for (let tries = 0; tries < 3 && !isHere(); tries++) {
+      wanted.current = part;
       try {
         await catchUp();
       } finally {
-        if (wanted.current === "all") wanted.current = previous;
+        if (wanted.current === part) wanted.current = previous;
       }
       // Wait for React to publish the new context to the assistant.
       await pause(0);
-      return loaded.current.has("all");
-    });
-    return () => setHistoryLoader(null);
+      if (attempts.current) break;
+    }
+    return isHere();
   }, [catchUp]);
+
+  useEffect(() => {
+    setHistoryLoader({ load: () => load("all"), isLoaded: () => loaded.current.has("all") });
+    return () => setHistoryLoader(null);
+  }, [load]);
+
+  // What the assistant asks and changes happens in the database, with everything from here in it
+  useEffect(() => {
+    const inStep = <Result,>(work: () => Promise<Result>) => alone(async () => {
+      if (!await getInStep()) throw new BooksProblem(UNREACHABLE);
+      return work();
+    });
+    /** Again after reading what somebody else changed there. */
+    const insist = async <Result,>(ask: () => Promise<Result | null>): Promise<Result> => {
+      for (let tries = 0; tries < 3; tries++) {
+        const answer = await inStep(ask);
+        if (answer) return answer;
+        await catchUp();
+      }
+      throw new BooksProblem("Something else keeps changing the account just now. Try again in a moment.");
+    };
+    const followRows = (rows: Transaction[], names: Record<string, string[]>) => {
+      const extend = (state: Rebased): Rebased => {
+        const known = new Set(state.spending.transactions.map(({ id }) => id));
+        return { ...state, spending: {
+          ...state.spending, names: { ...names, ...state.spending.names },
+          transactions: [...state.spending.transactions, ...rows.filter(({ id }) => !known.has(id))],
+        } };
+      };
+      const before = agreed.current as Rebased;
+      const next = extend(before);
+      latest.current = isSame(before, latest.current) ? next : extend(latest.current);
+      agree(revision.current, next);
+      for (const { id } of rows) strays.current.add(id);
+      const { plan: currentPlan, ...rest } = latest.current;
+      flushSync(() => openStored({ currentPlan, ...rest }, undefined, true));
+    };
+    setAccountBooks({
+      look: (question) => insist(() => askAccount({ do: "look", ...question })),
+      summarize: () => insist(() => askAccount({ do: "summary" })),
+      prepare: (change) => insist(() => askAccount({ do: "prepare", change })),
+      carryOut: async (change, label) => {
+        const id = crypto.randomUUID();
+        const { left } = await insist(async () => {
+          const done = await askAccount({ do: "change", id, revision: revision.current, change, loaded: getLoaded() });
+          if (!done) return null;
+          const before = agreed.current as Rebased;
+          const next = { ...before, spending: applyDelta(before.spending, done.delta) };
+          agree(done.before === null ? revision.current : done.revision, next);
+          flushSync(() => followAccount(id, label, before.spending, done.delta));
+          await pause(0);
+          // It had arrived before, and somebody changed something since
+          if (done.before === null) await pull();
+          return done;
+        });
+        return left;
+      },
+      bring: async (ids) => {
+        const known = new Set(latest.current.spending.transactions.map((row) => row.id));
+        const wanted = ids.filter((id) => !known.has(id));
+        if (wanted.length === 0) return;
+        await insist(async () => {
+          const found = await askAccount({ do: "rows", ids: wanted });
+          if (!found || found.revision !== revision.current) return null;
+          followRows(found.transactions, found.names);
+          await pause(0);
+          return found;
+        });
+      },
+      openMonth: async (month) => {
+        if (!await load(month)) throw new BooksProblem(UNREACHABLE);
+      },
+      finish: () => inStep(async () => undefined),
+    });
+    return () => setAccountBooks(null);
+  }, [alone, getInStep, catchUp, agree, openStored, getLoaded, followAccount, pull, load]);
 
   const syncLunchMoney = useCallback(async () => {
     const { keyToSave, full } = getLunchMoneySync();
@@ -343,9 +577,9 @@ export function BackendSync() {
   useEffect(() => {
     if (status !== "saved" || lunchMoney.isSyncing || !lunchMoney.connection) return;
     // Something that changed a moment ago still has to be sent. This runs again once it is.
-    if (!agreed.current || !isSame(agreed.current, latest.current)) return;
+    if (!isInStep()) return;
     if (lunchMoney.isWanted) void syncLunchMoney();
-  }, [status, lunchMoney, syncLunchMoney]);
+  }, [status, lunchMoney, isInStep, syncLunchMoney]);
 
   // On opening the page, and on coming back to it.
   const isSignedIn = status === "saved" || status === "saving";
@@ -369,9 +603,9 @@ export function BackendSync() {
 
   const retry = useCallback(async () => {
     if (isBusy.current || isDeviceForgotten()) return;
-    if (agreed.current && !isSame(agreed.current, latest.current)) await push(true);
+    if (agreed.current && !isInStep()) await push(true);
     else await catchUp();
-  }, [push, catchUp]);
+  }, [push, catchUp, isInStep]);
 
   useEffect(() => {
     if (status !== "offline" || !failure || failure.at === null) return;

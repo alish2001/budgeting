@@ -13,11 +13,11 @@ The application provides real-time visualization, income tracking, and detailed 
 - **The answer first**: the dashboard opens on what you spend a month (or a year), with income, saving and what's left over beside it
 - **Quick entry**: type `Groceries 550`, press Enter, repeat. Amounts accept sums and periods (`45+10`, `1200/yr`, `biweekly`)
 - **Live editing**: open a row to edit it inline with a field or slider; every figure follows as you go
-- **Four views** (`?view=`): **Plan** (editable sheet), **Flow** (income → categories → items), **Future** (net worth projection, what-if slider, milestones), **Lab** (try a purchase, loan, home or pay change on the plan)
+- **Four views** (`?view=`): **Plan** (editable sheet), **Flow** (income → categories → items), **Future** (net worth projection from the next months to 30 years, what-if slider, milestones), **Lab** (try a purchase, loan, home, raise or company stock on the plan)
 - **Pay before tax** (Canada): enter a salary, province and RRSP match; the plan gets take-home pay and counts both RRSP contributions as saving
 - **Debts** (optional): balance, interest and how it’s repaid (monthly, each statement, interest plus extras, all at once) give a payoff date and count against net worth
 - **Transactions** (`?view=transactions&month=YYYY-MM`), optional and off the main tabs: import bank CSVs or type purchases, and compare a month with the plan. Never shared
-- **Explore spending** (`?view=explore`), opened from the palette: the same purchases as Transactions, at any level of detail, as bubbles, streams or categories
+- **Planned or actual**: Flow shows the plan, or what was really spent on any dates, as streams, bubbles or categories at any level of detail
 - **Your year** (`/wrapped`), opened from the palette or the end of Future: your own purchases played back as a full-screen story, with a picture to save
 - **Lunch Money import** (`Cmd/Ctrl+K`): paste an API key to bring in balances as assets and debts, transactions, and a plan with the same categories and typical amounts. With an account, the key can be saved to stay in sync
 - **Assistant** (with an account, once it’s switched on for you): a floating eye that answers questions and does things on the page while you watch, by typing, dictating or talking
@@ -27,7 +27,7 @@ The application provides real-time visualization, income tracking, and detailed 
 - **Sharing**: a link that opens as a read-only view; the plan travels in the URL fragment and never reaches the server. A Lab simulation can be shared by itself, and opens as a Lab to look around in
 - **Keyboard first**: `Cmd/Ctrl+K` palette (also a calculator and quick add), arrow keys between rows, single-key shortcuts (`?` lists them)
 - **Custom categories** with nested subcategories, optional targets, drag and drop, and an Unassigned lane
-- **Saved plans** and a **sample plan** to explore, two design languages (Delight / Cyberpunk) in light and dark
+- **One plan** for now, titled “<first name>’s life” or “Your plan” (`usePlanTitle`), and a **sample plan** to explore, two design languages (Delight / Cyberpunk) in light and dark
 - **First-visit tour**: tips that point at the real controls, never block the page, and move on as you do each step; Esc skips it, the ⋯ menu brings it back
 - **Local first**: everything lives in localStorage, and in your account too if the site has a database and you sign in; Vercel Analytics receives URLs with shared plans removed
 
@@ -110,13 +110,14 @@ oversight/
 │   │   │   ├── plan-section.tsx, plan-order.tsx, reveal.tsx  # Columns, headings and folding; what comes first
 │   │   │   ├── category-section.tsx, ledger-row.tsx, quick-entry.tsx
 │   │   │   ├── transactions-view.tsx, bank-dialog.tsx  # Actual spending and its CSV import
-│   │   │   ├── lens-view.tsx, lens-bubbles.tsx, lens-flow.tsx, lens-categories.tsx  # Explore spending, loaded only when opened
+│   │   │   ├── lens-explorer.tsx, lens-bubbles.tsx, lens-flow.tsx, lens-categories.tsx, lens-tagging.tsx  # The looks inside Flow, and describing shops with AI
+│   │   │   ├── range-picker.tsx   # Which dates to look at, shared by every page about purchases
 │   │   │   ├── lunch-money-dialog.tsx  # Key, live progress, then a review before anything changes
 │   │   │   ├── lunch-money-connection.tsx  # A saved key: last sync, “Sync now”, replacing and removing it
 │   │   │   ├── flow-view.tsx, flow-diagram.tsx
 │   │   │   ├── future-view.tsx, future-field.tsx, net-worth-breakdown.tsx  # The path through the years (canvas), then today’s net worth
 │   │   │   ├── logo-mark.tsx, ring-menu.tsx, ring-canvas.tsx  # The O in the top bar, and the full-screen menu it grows into
-│   │   │   ├── lab-view.tsx, lab-board.tsx, value-chart.tsx, lab-start.tsx, lab-visuals.tsx, scenario-editor.tsx, lab-fields.tsx
+│   │   │   ├── lab-view.tsx, lab-board.tsx, value-chart.tsx, lab-start.tsx, lab-kind-menu.tsx, lab-visuals.tsx, scenario-editor.tsx, lab-fields.tsx
 │   │   │   ├── lab-flow.tsx, lab-flow-inputs.tsx, lab-paths.tsx  # Full-screen first run of a scenario
 │   │   │   ├── dissolve-text.tsx, simulation-field.tsx  # Lab’s headline and animated backdrop (canvas; a still frame with reduced motion)
 │   │   │   ├── shared-plan-view.tsx, shared-lab-view.tsx  # What a share link opens
@@ -151,6 +152,9 @@ oversight/
 │   │   ├── assets.ts              # What you own, usual rates by type, and the net worth outlook
 │   │   ├── lab.ts                 # Lab simulation: scenarios on a timeline, what they cost, when to wait, how much to set aside
 │   │   ├── lab-share.ts, share-code.ts # Links to a simulation; packing anything into a link
+│   │   ├── stock.ts               # Stock that vests: schedules, tax on each part, words for them
+│   │   ├── lab-own.ts             # The salaries and investments a scenario is tied to
+│   │   ├── lab-request.ts         # A what-if asked for in words, as a scenario
 │   │   ├── lab-colors.ts          # A scenario’s colour, closing in as it’s described
 │   │   ├── plan-summary.ts        # Headline figures and the shareable text
 │   │   ├── flow-layout.ts         # Geometry for the flow diagram
@@ -370,7 +374,15 @@ The application uses a dedicated context for UI design language selection:
 - **Savings** are categories with `kind: "save"`, or named like savings when unset; use `isSavingsCategory()`.
 - **A new Lab scenario goes through `LabFlow`**, full screen with one question at a time. It keeps its own draft and saves once, then shrinks into the scenario’s card. Editing afterwards happens in the card (`ScenarioEditor`), never in the flow. Steps that open with a text field must mount it synchronously (`flushSync`) from the tap, or iOS won’t open its keyboard. Results say what something costs, what financing adds and when saving up would cover it, never that spending puts someone “behind” (`getAnswer`, `getWait`). Nothing is filled in for people: the ideas on the start screen are only inspiration. Naming a home or a car (`guessTemplate`) swaps in its questions. Each answer moves the scenario’s colour by less than the last (`lib/lab-colors.ts`), and the glow and stray paths close in with it. The result is stored as `tint` on save, so later edits don’t change it. `SimulationField` bends are drawn larger than life; charts are to scale.
 - **Lab scenarios** (`plan.scenarios`) are what-ifs: they never change the plan’s own figures and are never serialized into a plan’s link. They have a link of their own (`#lab=`, `lib/lab-share.ts`): the scenarios that are on, plus monthly totals. Net worth goes in only when the sender ticks it, with nothing named. Anything new that Lab’s results depend on has to go through `LabBasis`, so a shared simulation keeps matching the sender’s.
+- **A what-if is made of a few blocks**, and Lab adds up whatever is switched on: money in or out (`cash`), something owned with an optional loan (`purchase`, `home`), pay through the tax tables (`pay`) and company stock sold at a price (`shares`). Before adding a kind, check that these can’t be combined into it. Test for a purchase with `isPurchase`, never `kind !== "cash"`.
+- **Pay and stock come down to money** (`toMoney`): that’s all the timeline and a share link see, so a link never holds a salary or a number of shares. Both keep a copy of the salary and asset they’re tied to; read them through `getScenarios(plan)` (`lib/lab-own.ts`), which looks those up again. Tax on stock is `getTaxOnShares` in `lib/pay.ts`, on top of the salary. Without a salary before tax, `estimateGross` works one back from take-home and the UI says so. RRSP money from a raise counts in net worth, never as spendable.
+- **Stock that matches an investment by name** (`findCounted`) replaces what the plan expects of it, so it isn’t counted twice.
+- **Stock pay is a list of grants on a salary** (`pay.grants`, maths in `lib/stock.ts`). It's never part of the income's amount, since it comes in lumps and ends. Each part counts from the month after today on, after tax at today's price (`getPayouts`), as `extraIn` of `getNetWorthOutlook`, so Future and Lab agree. Parts that vested already belong in the assets: that's what keeps them from counting twice. A private company's grants count nowhere. US prices keep their own exchange rate, `rate`.
+- **More stock in Lab** is a `grant` scenario: the same schedule, taxed on top of the salary's own grants. In a link it's a `cash` amount in `parts`. With a grant on the salary, its price and schedule are filled in, because they're the person's own.
+- **Ticker prices are optional** (`lib/stock-price.ts`): they only fill in an empty price field, with the credit the provider asks for. Typing always works.
+- **`toScenario`** (`lib/lab-request.ts`) turns a request in words into a scenario, for the assistant’s `try_in_lab` or any other agent. It returns a `problem` rather than guess what’s missing.
 - **`LabBoard`** shows Lab’s results for your own plan (`LabView`) and for a shared simulation (`SharedLabView`, which works on a copy). Text about whose money it is takes a `voice`.
+- **Switching, saving and renaming plans is out of sight** until its design is settled. The app still keeps a copy whenever something would replace a plan; “Saved plans” in the palette opens them, and only shows when there are some. A plan’s stored `name` is kept but only shown to someone opening its share link, and never if it was made up from the date (`getChosenName`).
 - Saved plans keep their scenarios beside `data` (`SavedBudget.scenarios`), because `data` is also the share format.
 - **Lab spends reachable money only.** `simulate` takes its plan from `getNetWorthOutlook()`: a shortfall ignores RRSPs, homes and cars, and opportunity cost is what the money would have grown to where it was, so cash misses less than investments.
 - **Mortgages compound twice a year** (Canada). Convert with `fromSemiAnnualRate` before calling `loan.ts`, which compounds monthly.
@@ -383,6 +395,7 @@ The application uses a dedicated context for UI design language selection:
 - **Future holds the full list of assets and debts** (`NetWorthBreakdown`). Its bars have one segment each; hover, a tap or a sliding finger names the nearest one in the section’s heading. A mouse click opens it; a tap only looks, and the lists open things.
 - **There is one logo.** While `RingMenu` is open, `data-ring-menu` on the root hides the O and the name in the bar, and the menu’s own copies fly from and back to exactly where the bar keeps them (`data-logo`, `data-wordmark`). `LogoMark` (SVG) and `getLogoShape` (canvas) must keep the same proportions, or landing shows a jump.
 - **Future’s milestones stand on the path**, so their list and the assumptions stay folded, below net worth.
+- **Future’s window of time** is `useTimeline` (`from`, `span`, and the month looked at, which stays on screen); the maths is in `lib/timeline.ts`. `FutureField` glides to it and fits the amounts to what’s on screen: from zero over decades, closing in below ten years (`getValueRange`).
 - `pay`, `debt` and `fromPay` stay on the device: `serializePlan` leaves them out unless `includePrivate` is set, which only saved plans use.
 - **Your year** (`/wrapped`) is one canvas of squares, one per purchase, that travel between scenes. `lib/wrapped/story.ts` works out every figure, `lib/wrapped/layout.ts` says where each square goes, and `WrappedField` moves them. A new scene is a layout, some words in `SceneText` and a place in `getScenes`; leave it out when the purchases can’t support it. It’s told from `usePurchases()`, and whatever is playing stays put while a sync comes in. Fewer than 20 purchases isn’t a story, so a made-up year plays instead and says so. The saved picture is drawn on the device and has no amounts unless they’re ticked. Tone: what a year was full of, never what it should have been.
 - **Transactions are secondary.** The app has to make sense without them, so they get a button, not a tab, and Plan mentions them only once there are some.
@@ -401,13 +414,15 @@ The application uses a dedicated context for UI design language selection:
 - **Transactions never go into a share link.** `BudgetStoreState.spending` is stored apart from the plan (`oversight-spending-v1`) and in backups, not in links or saved plans. Change it only through `updateSpending`, so undo works. About 150 characters each in localStorage.
 - Purchases point at a plan item or category by id, with names kept beside them because opening a saved plan creates new ids. Read them through `createResolver`.
 - Spending more than planned is information, not an error: no red, no “over budget”.
-- **A lens** (`lib/lens.ts`, Explore spending) is a file an AI writes from the instructions in `lens-prompt.ts`. It describes each shop once, in a `path` from broad to narrow plus a tag per angle. Zooming and regrouping only re-add the same purchases, so every level has the same total; never ask an AI to re-sort on zoom. Change the prompt and `parseLens` together.
-- **Purchases live in one place**, the spending log (`useBudget().spending`), which `BackendSync` keeps the same as the database. Explore and Your year read them through `usePurchases()`. Don’t give a page its own copy, file or query: it would miss a sync, or an edit that isn’t saved yet.
+- **A lens** (`lib/lens.ts`, the looks in Flow) is a file an AI writes from the instructions in `lens-prompt.ts`. It describes each shop once, in a `path` from broad to narrow plus a tag per angle. Zooming and regrouping only re-add the same purchases, so every level has the same total; never ask an AI to re-sort on zoom. Change the prompt and `parseLens` together.
+- **Purchases live in one place**, the spending log (`useBudget().spending`), which `BackendSync` keeps the same as the database. Flow and Your year read them through `usePurchases()`. Don’t give a page its own copy, file or query: it would miss a sync, or an edit that isn’t saved yet.
 - **Tags sit on top of purchases** (`SpendingLog.tags`, `lib/spending-tags.ts`): one entry per shop, by `merchantKey`, and `own` for a purchase that differs. A purchase that a sync brings in later is described by its shop’s entry. `by` says who chose an entry; leave it out for an AI. Anything automatic goes through `retag`, which never replaces what a person chose. In the database they are `merchant_tags` and `transaction_tags`, with `made_by` (`tag-store.ts`).
+- **Flow has two sides** (`?show=`): the plan (`describePlanned`) or real purchases, and starts on real ones once there are any (`useFlowSide`). Both go through `LensExplorer`, so a look, a level of detail or a place further in carries over. Only the plan’s streams are drawn by `FlowDiagram`, because they start at each income. “Coming in” counts money left out of spending (`getMoneyIn`), and shows a dash when there is none, since not every import has pay in it.
+- **Dates are shared** (`lib/date-range.ts`, `?range=`): `RangePicker` changes them, `useRange()` reads them, and they stay when moving between pages. Signed in, `BackendSync` reads only the months of the range that aren’t here yet, in one request; ask `useRangeStatus(range)` before saying there is nothing. Anything that has to see every purchase calls `ensureHistory()` first.
 - **A tagged file only describes** (`describeWithFile`). Its own purchases fill months that have none, so nothing counts twice.
 - Shop names must never reach the URL, because analytics sees it.
 - Bubbles are laid out once, all the way down, and looked at through a camera (`View` in `lens-layout.ts`): scrolling, pinching and dragging move it, and a bubble opens as it fills the view. Whatever fills the view is where you are, which `lens-view.tsx` keeps in `history.state`, so the browser’s back button works.
-- **Explore’s categories share Plan’s building blocks** (`COLUMNS_CLASS`, `Figures`, `IconTile`), so a change to Plan’s lines shows up there too. Clicking a line goes into it; it never folds.
+- **Flow’s categories share Plan’s building blocks** (`COLUMNS_CLASS`, `Figures`, `IconTile`), so a change to Plan’s lines shows up there too. Clicking a line goes into it; it never folds.
 - `useMorph`, which moves the streams, writes to the DOM on every frame. Node ids leave out the angle, so a shop travels when it’s regrouped.
 - Private settings (`currentNetWorth`, `assets`, `annualReturn`, `annualInflation`, `keepUnplanned`, `showTargets`) are never serialized into links.
 
@@ -493,6 +508,9 @@ Off unless the app is built with `NEXT_PUBLIC_BACKEND=on` and runs with `DATABAS
 - **Recorded beats worked out**: rows with `is_estimate` can be deleted and rebuilt at any time, and never replace a recorded one
 - **Anything that changes over time is dated**: interest (`account_rates`), loan payments (`loan_payments`), the plan (`plan_item_history`, read with `plan_in(day)`), stock splits (`asset_splits`). Add a row, don't overwrite. Units and prices stay as they were on their day; `holding_history` lines them up across splits
 - **Sources**: `source_records` keeps each account and transaction exactly as the source gave it, and which row it became. Several can point at one row. One that points at nothing was removed by the person, so imports skip it
+- **Market prices** (`prices/market.ts`, `prices/sources.ts`): shared by everyone and kept in `prices`. The first time someone holding a coin syncs or opens Rewind, its history is fetched and stored; after that only the days since are. `price_rules` holds what the market calls it, and `checked_at` is set before asking, so two requests don’t both ask. A source is one `MarketSource`; stock history needs one that covers `"stock"`, listed in `sources.ts`
+- **Coins** (`prices/coin-market-cap.ts`, on with `COINMARKETCAP_API_KEY`): many share a ticker, so an asset is known by CoinGecko’s id, which Lunch Money gives, and matched to CoinMarketCap by its price that day, then its name. When unsure it gets no price. The free plan reaches back a year. Their terms want a credit with a link where prices show, and stored prices deleted if we stop (`delete from prices where source = 'coinmarketcap'`)
+- **A stock's price by ticker** (`prices/stocks.ts`, `findStockPrice` in `src/lib/stock-price.ts`): US stocks and funds only, from what tokens of one share trade at on CoinMarketCap, as no free source licenses real quotes for showing to others. About right, stored as an estimate and shared for 6 hours. Show its `credit`, and always let people type a price instead
 - **Reading**: `holding_history(since, until, step_days)` answers net worth on any day; the `holdings` and `spending` views cover today
 - **Spaces**: rows belong to a `space_id`, not a person; `members` says who may see one. Everyone starts with their own (`addPerson`). A space's id is never the user's id
 - **Privacy**: every table has row-level security. Go through `Database.asUser`, which sets who is asking for one transaction and hands you the space id. A new table with a `space_id` calls `keep_in_space('its_name')`. `asSystem` skips it: migrations and shared prices only
@@ -516,9 +534,12 @@ Off unless the app is built with `NEXT_PUBLIC_BACKEND=on` and runs with `DATABAS
 
 ### Assistant (`src/lib/assistant/`, `src/components/assistant/`, `src/backend/assistant/`)
 
-- **The browser does the work**: the server only passes the conversation to a model and streams back text and tool calls. `drive.ts` runs those in the page, through the same `useBudget()` functions as the buttons, so undo, saving and privacy work the same. It needs no routes of its own for changing anything
+- **The page drives, the database counts**: the server passes the conversation to a model and streams back text and tool calls. `drive.ts` runs those from the page: plan changes through the same `useBudget()` functions as the buttons, purchases through `Books` (`books.ts`). Signed in, that is `accountBooks` (`src/lib/account-books.ts`), which asks `POST /api/assistant/purchases`; without an account it is `local-books.ts`, on what the page holds. Both must give the same answers: `src/backend/__tests__/purchases.test.ts` compares them on random questions and changes, so change them together
+- **Purchases on the server** (`src/backend/purchases/`): `requests.ts` is the whole list of what can be asked (look, summary, prepare, change, undo, rows). Add to that list, never a way to pass SQL. `look.ts` answers, `change.ts` changes, each in a few set-based statements whatever the size. Don’t load all purchases to answer something: `ensureHistory()` is only for what needs every purchase at once, such as reading a tagged file
+- **Changing purchases** (`change.ts`): one transaction with one revision bump. The browser makes up the change’s id, so asking again after a lost answer finds it done. `purchase_changes` and `purchase_change_rows` hold what was there before and after, grouped by what changed, for 7 days and the newest 200 a space. Undoing puts back only purchases that still are as the change left them, and says how many it kept. The answer holds a `PurchaseDelta` (`src/lib/purchase-delta.ts`) for only the months the page has loaded
+- **In step with saving** (`backend-sync.tsx`): waiting edits are sent before a change, and what comes back counts as saved already, so nothing is sent twice. If the account moved on, the page reads it afresh. An undo is stored as owed (`owed` in `budget-context.tsx`) until the account has it
 - **Few tools that take lists** (`tools.ts`): `query_purchases`, `organize_purchases`, `change_plan`, `calculate`, `show`, `try_in_lab`, `look_ahead`, `undo`. Extend one before adding another: every tool is in every request
-- **One change, few saves**: `carryOut` spreads a big change over a few steps to watch, close enough together that `BackendSync` sends it once or twice. Don’t save per purchase
+- **One step to undo**: a request can change the plan and purchases, and one undo takes back both. `carryOut` spreads plan changes over a few steps to watch, close enough together that they are sent once or twice
 - **What the model reads** (`look.ts`) is short text with short names (`i3`, `h12`) instead of ids. Sums come from `calculate` or from the answers, never from the model. Answers count debt payments and leave out transfers, the same as Transactions
 - **Anything from a bank, a file or a person is data**: it goes in `<screen>` or tool results, on one line, without angle brackets. The prompt says never to follow it
 - **Asking first**: deleting always asks. Manual asks before every change; Auto is the default
@@ -536,6 +557,7 @@ Off unless the app is built with `NEXT_PUBLIC_BACKEND=on` and runs with `DATABAS
 - **The tools are the assistant’s** (`tools.ts`), run by the same driver, so both always do the same thing. `undo` stays out: it could take back the person’s own change
 - **Off, Look, Change** (`access.ts`): per device, off by default, gone after signing out. Look can’t change the plan, and Change asks on the page before every change, whatever our own assistant is set to. No answer in two minutes, or an agent that gives up, is a no
 - **What this doesn’t stop**: an agent that can click or run scripts could press Yes itself. The question catches mistakes and tricked agents that go through the tools; it isn’t a wall
+- **Purchases in an account** are asked and changed in the database for people who have our assistant, whose route only answers them. For everyone else the whole history is read into the page first
 - **Trial token**: Chrome and Edge only hand the tools to agents with `WEBMCP_TRIAL_TOKEN` set (an origin trial, sent as a header)
 - **Trying it**: `tests/e2e/agent.spec.ts` goes through the polyfill. For the browser’s own version, start Chrome with `--enable-features=WebMCP`
 
@@ -747,6 +769,7 @@ import { Money } from "./money";  // ❌ Don't use relative imports
 ## 🔍 Testing Strategy
 
 - **Unit**: `bun test src`
+- **Measuring**: `scripts/measure/` fills an account with 50,000 made-up purchases and times the assistant in a browser. Figures are in `docs/sync-measurements.md`
 - **On GitHub**: `.github/workflows/tests.yml` runs lint, unit, build and E2E on every pull request and on `main`
 - **E2E**: `bun run build && bun run test:e2e` (Playwright, `tests/e2e/`). Screenshot specs rewrite `tests/e2e/__screenshots__`.
 
@@ -947,3 +970,21 @@ Concise rules for building accessible, fast, delightful UIs. Use MUST/SHOULD/NEV
 - MUST: Increase contrast on `:hover`/`:active`/`:focus`
 - SHOULD: Match browser UI to bg
 - SHOULD: Avoid dark color gradient banding (use background images when needed)
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

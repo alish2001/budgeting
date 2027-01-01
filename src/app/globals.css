@@ -483,7 +483,6 @@ html.dark[data-design-language="delight"] {
 /* The outline shown while the app loads. The attributes come from boot-script.ts. */
 html[data-boot="plan"] .boot-shell [data-boot-in]:not([data-boot-in~="plan"]),
 html[data-boot="empty"] .boot-shell [data-boot-in]:not([data-boot-in~="empty"]),
-html[data-boot="flow"] .boot-shell [data-boot-in]:not([data-boot-in~="flow"]),
 html[data-boot="future"] .boot-shell [data-boot-in]:not([data-boot-in~="future"]),
 html[data-boot="lab"] .boot-shell [data-boot-in]:not([data-boot-in~="lab"]),
 html[data-boot="bare"] .boot-shell [data-boot-in]:not([data-boot-in~="bare"]),
@@ -505,12 +504,12 @@ html:is([data-boot="shared"], [data-boot="shared-lab"]) .boot-sample {
   display: none;
 }
 
-/* On a phone, a plan's own name takes the place of the wordmark. */
+/* On a phone, and beside the view switch on a tablet, a plan’s own name takes the place of the wordmark. */
 .boot-plan-name {
   display: none;
 }
 
-@media (width < 40rem) {
+@media (width < 40rem) or (48rem <= width < 64rem) {
   html:is([data-boot="plan"], [data-boot="future"], [data-boot="lab"]) .boot-wordmark {
     display: none;
   }

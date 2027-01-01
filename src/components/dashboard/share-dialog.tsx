@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { useBudget } from "@/lib/budget-context";
 import { encodeBudget, generateShareUrl } from "@/lib/budget-serialization";
+import { getChosenName } from "@/lib/budget-storage";
 import { toMonthKey } from "@/lib/lab";
 import { describeSimulation, getLabShareUrl, getShareable, nameAll } from "@/lib/lab-share";
 import { describePlan } from "@/lib/plan-summary";
@@ -83,7 +84,7 @@ function ShareForm() {
 
   const share = async () => {
     try {
-      await navigator.share({ title: isLab ? `What if… ${nameAll(simulated)}?` : (state.name ?? "My plan"), text: summary.split("\n")[0], url });
+      await navigator.share({ title: isLab ? `What if… ${nameAll(simulated)}?` : (getChosenName(state.name) ?? "My plan"), text: summary.split("\n")[0], url });
     } catch {
       // Closing the system share sheet rejects too; nothing went wrong.
     }

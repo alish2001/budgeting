@@ -9,7 +9,7 @@ A modern budgeting web application that helps you track expenses using the **50/
 - Enter a Canadian salary before tax, with an RRSP match, and get your take-home pay
 - Track debts and see when they’re paid off
 - See what you actually spent: import a bank CSV or type purchases in. Never part of a share link
-- Explore spending at any level of detail, with finer tags from your own AI if you like (`⌘K`, “Explore spending”)
+- See in Flow where money really went, on any dates and at any level of detail, with finer tags from your own AI if you like
 - List what you own, from a TFSA to a car, and see your net worth and where it’s heading
 - **Plan**, **Flow** and **Future** views of the same numbers
 - **Lab** to try a decision first: buy a car or a home, finance something, take a pay cut
@@ -57,6 +57,8 @@ Sign in as `demo@example.com` with `oversight-demo` to look around ten made-up y
 `NEXT_PUBLIC_BACKEND=on`, and set `DATABASE_URL`, `BETTER_AUTH_URL` and `BETTER_AUTH_SECRET` when it runs. On Neon, set `NEON_AUTH_BASE_URL` instead of the last two to use its hosted login.
 
 Set `KEYS_SECRET` (`openssl rand -base64 32`) to let people save a Lunch Money key and stay in sync. It encrypts those keys, so keep it out of the database and give each environment its own. Without it, Oversight only offers a one-time import. On Vercel, tick **Production** only: previews make their own, and can’t open keys saved on the live site.
+
+Set `COINMARKETCAP_API_KEY` (a free key from <https://coinmarketcap.com/api/>) for daily coin prices in Rewind and US share prices by ticker. Without it, a coin is only worth what Lunch Money says on the day of a sync.
 
 To try syncing with made-up money, run `bun src/backend/__tests__/fake-lunch-money.ts`, which says what to do next.
 

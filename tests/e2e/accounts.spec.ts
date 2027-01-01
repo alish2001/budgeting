@@ -56,8 +56,10 @@ test("works without an account, and a new account takes the plan along", async (
   await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
   await addItem(page, "Pottery 85");
   await expect(page.getByText("Pottery").first()).toBeVisible();
+  await expect(page.getByRole("banner")).toContainText("Your plan");
 
   await signUp(page, email);
+  await expect(page.getByRole("banner")).toContainText("Robin’s life");
   await expect(account(page)).toContainText("R");
   await expect(page.getByText("Pottery").first()).toBeVisible();
 
@@ -232,7 +234,7 @@ test("Explore shows the account's purchases and tags on another device", async (
   const email = newEmail();
   await signUp(page, email);
   await expect(account(page)).toBeVisible();
-  await page.goto("/?view=explore");
+  await page.goto("/?view=explore&range=2026");
   await page.getByLabel("Tagged spending file").setInputFiles({
     name: "oversight-spending.json",
     mimeType: "application/json",
@@ -245,14 +247,26 @@ test("Explore shows the account's purchases and tags on another device", async (
       ],
     })),
   });
-  await expect(page.locator('[data-bubble="Food"]')).toBeVisible();
+  await expect(page.locator("main .display-number .sr-only")).toHaveText("$50");
   await expect.poll(() => stored(page)).not.toContain("oversight-unsaved");
 
   const other = await browser.newContext({ reducedMotion: "reduce" });
   const phone = await other.newPage();
   await signIn(phone, email);
   await phone.waitForURL("/");
-  await phone.goto("/?view=explore");
+  await phone.goto("/?view=explore&range=2026");
+  await expect(phone.locator("main .display-number .sr-only")).toHaveText("$50");
+  // Every month of the year is here now, so another one is there right away and asks for nothing
+  const asked: string[] = [];
+  phone.on("request", (request) => asked.push(request.url()));
+  await phone.getByRole("button", { name: /^Dates/ }).click();
+  await phone.getByRole("button", { name: "January 2026" }).click();
+  await expect(phone.locator("main .display-number .sr-only")).toHaveText("$50");
+  await phone.getByRole("button", { name: "Earlier", exact: true }).click();
+  await expect(phone.getByText("No purchases on these days.")).toBeVisible();
+  expect(asked.filter((url) => /api\/(state|transactions)/.test(url)).map((url) => new URL(url).search.replace(/revision=\d+/, "")))
+    .toEqual(["?month=2025-12&"]);
+  await phone.getByRole("button", { name: "Later", exact: true }).click();
   await expect(phone.locator("main .display-number .sr-only")).toHaveText("$50");
   await expect(phone.getByLabel("Group by")).toContainText("Need or want");
   await phone.getByRole("button", { name: "Remove tags" }).click();
@@ -285,4 +299,39 @@ test("an existing session discards stale browser finances after loading the acco
   expect(await stored(page)).not.toContain("oversight-spending-v1");
   expect(await stored(page)).not.toContain("oversight-synced");
   expect(writes).toEqual([]);
+});
+
+test("month navigation shows progress, shares pending reads and caches even an empty month", async ({ page }) => {
+  const saved = page.waitForResponse(r => r.url().endsWith("/api/state") && r.request().method() === "PUT" && r.ok());
+  await signUp(page, newEmail());
+  await saved;
+  await page.goto("/?view=transactions&month=2025-06");
+  await expect(page.getByText(/Nothing for June yet/)).toBeVisible();
+
+  const paths: string[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (["/api/auth/get-session", "/api/state", "/api/transactions"].includes(url.pathname)) paths.push(url.pathname);
+  });
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/transactions?*", async route => {
+    await hold;
+    await route.continue();
+  });
+  const previous = page.getByRole("button", { name: "Previous month" });
+  const next = page.getByRole("button", { name: "Next month" });
+  await previous.click();
+  await expect(page.getByText("Loading purchases for May 2025")).toBeAttached();
+  await expect(page.getByText(/Nothing for May yet/)).toHaveCount(0);
+  await expect.poll(() => paths.length).toBe(1);
+  await next.click();
+  await expect(page.getByText(/Nothing for June yet/)).toBeVisible();
+  await previous.click();
+  release();
+  await expect(page.getByText(/Nothing for May yet/)).toBeVisible();
+  await next.click();
+  await previous.click();
+  await expect(page.getByText(/Nothing for May yet/)).toBeVisible();
+  expect(paths).toEqual(["/api/transactions"]);
 });

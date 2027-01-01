@@ -16,6 +16,8 @@ export interface AssetRef {
   symbol: string;
   /** Where it trades, such as "XTSE". The same ticker can be another company elsewhere. */
   market?: string;
+  /** CoinGecko's id for a coin. Many coins share a ticker, but never this. */
+  coinId?: string;
   name?: string;
   /** The currency it's priced in, unless it is one. */
   quote?: string;
@@ -62,5 +64,13 @@ export interface ImportBatch {
   /** What a unit was worth in the person's own currency today, for what no market here covers. */
   quotes?: { asset: AssetRef; value: number }[];
 }
+
+/** What an asset is known by in `asset_codes`. */
+export const codeOf = ({ kind, symbol, market, coinId }: AssetRef) =>
+  coinId ? { scheme: "coingecko", code: coinId } : { scheme: market ?? kind, code: symbol.toUpperCase() };
+export const assetKey = (asset: AssetRef) => {
+  const { scheme, code } = codeOf(asset);
+  return `${scheme}:${code}`;
+};
 
 export const currency = (symbol: string): AssetRef => ({ kind: "currency", symbol: symbol.toUpperCase() });
