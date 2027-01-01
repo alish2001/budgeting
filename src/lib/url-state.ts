@@ -7,9 +7,9 @@ import {
 } from "@/lib/budget-serialization";
 import { readRange, RECENT, thisMonth, type DateRange } from "@/lib/date-range";
 
-/** Transactions and settings have views of their own but no tabs. */
-export type DashboardView = "plan" | "flow" | "future" | "lab" | "transactions" | "settings";
-export const DASHBOARD_VIEWS: DashboardView[] = ["plan", "flow", "future", "lab"];
+/** Settings have a view of their own but no tab. */
+export type DashboardView = "overview" | "plan" | "flow" | "future" | "lab" | "settings";
+export const DASHBOARD_VIEWS: DashboardView[] = ["overview", "plan", "flow", "future", "lab"];
 
 const CHANGE_EVENT = "oversight:urlchange";
 
@@ -21,7 +21,9 @@ function subscribe(onChange: () => void) {
 
 function readView(): DashboardView {
   const view = new URLSearchParams(window.location.search).get("view");
-  if (view === "transactions" || view === "settings") return view;
+  if (view === "settings") return view;
+  // What Overview was called before
+  if (view === "transactions") return "overview";
   // Exploring had a page of its own before Flow showed purchases.
   if (view === "explore") return "flow";
   return DASHBOARD_VIEWS.find((candidate) => candidate === view) ?? "plan";
@@ -44,30 +46,43 @@ export function setDashboardView(view: DashboardView): void {
   if (view === readView()) return;
   const url = new URL(window.location.href);
   url.searchParams.delete("month");
+  url.searchParams.delete("list");
   if (view === "plan") url.searchParams.delete("view");
   else url.searchParams.set("view", view);
   window.history.pushState(null, "", url.pathname + url.search);
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
-/** The month open in the transactions section, as YYYY-MM. */
-function readTransactionsMonth(): string {
-  const month = new URLSearchParams(window.location.search).get("month");
-  return month && /^20\d{2}-(?:0[1-9]|1[0-2])$/.test(month) ? month : localToday().slice(0, 7);
-}
-
-export function useTransactionsMonth(): string {
-  return useSyncExternalStore(subscribe, readTransactionsMonth, () => "");
-}
-
-/** Going from month to month doesn't fill up the back button. */
-export function openTransactions(month = localToday().slice(0, 7)): void {
+/**
+ * For a month, or any other days an address can hold. Going from month to month doesn't
+ * fill up the back button.
+ */
+export function openOverview(range = localToday().slice(0, 7)): void {
   const url = new URL(window.location.href);
-  const isOpen = readView() === "transactions";
-  url.searchParams.delete("range");
-  url.searchParams.set("view", "transactions");
-  url.searchParams.set("month", month);
+  const isOpen = readView() === "overview";
+  url.searchParams.delete("month");
+  url.searchParams.set("view", "overview");
+  url.searchParams.set("range", range);
   window.history[isOpen ? "replaceState" : "pushState"](null, "", url.pathname + url.search);
+  window.dispatchEvent(new Event(CHANGE_EVENT));
+}
+
+/** Transactions as they happened, or by category. */
+export type ListShape = "recent" | "category";
+
+function readListShape(): ListShape {
+  return new URLSearchParams(window.location.search).get("list") === "category" ? "category" : "recent";
+}
+
+export function useListShape(): ListShape {
+  return useSyncExternalStore(subscribe, readListShape, () => "recent");
+}
+
+export function setListShape(shape: ListShape): void {
+  const url = new URL(window.location.href);
+  if (shape === "recent") url.searchParams.delete("list");
+  else url.searchParams.set("list", shape);
+  window.history.replaceState(null, "", url.pathname + url.search);
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
@@ -79,6 +94,12 @@ function readRangeCode(): string {
   const query = new URLSearchParams(window.location.search);
   return [query.get("range"), query.get("month")].find((code) => readRange(code)) ?? getUsualRange(readView());
 }
+
+/** The days a page would open with. */
+export const readRangeFor = (view: DashboardView): DateRange => {
+  const query = new URLSearchParams(window.location.search);
+  return readRange(query.get("range")) ?? readRange(query.get("month")) ?? readRange(getUsualRange(view))!;
+};
 
 /** The days to look at purchases for. Every page shares them, so moving between pages keeps them. */
 export function useRange(): DateRange {
@@ -111,11 +132,16 @@ export function useAskedFlowSide(): FlowSide | null {
   return useSyncExternalStore(subscribe, readFlowSide, () => null);
 }
 
-export function openFlow(side: FlowSide): void {
+/** With a range, both go in one change: the router loses the second of two right after each other. */
+export function openFlow(side: FlowSide, range?: DateRange): void {
   const url = new URL(window.location.href);
   const isOpen = readView() === "flow";
   url.searchParams.set("view", "flow");
   url.searchParams.set("show", side);
+  if (range) {
+    url.searchParams.delete("month");
+    url.searchParams.set("range", range.code);
+  }
   window.history[isOpen ? "replaceState" : "pushState"](isOpen ? window.history.state : null, "", url.pathname + url.search);
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }

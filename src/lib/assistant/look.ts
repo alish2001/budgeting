@@ -24,8 +24,8 @@ import { getUsualMonth, type UsualMonth } from "@/lib/usual-month";
 
 /** What the assistant gets to read, always as short text or plain rows. */
 
-/** Income, stock grant, plan item, category, asset, scenario, purchase and shop. */
-export type RefKind = "n" | "g" | "i" | "c" | "a" | "s" | "t" | "h";
+/** Income, stock grant, plan item, category, asset, scenario, purchase, shop and something in Rewind. */
+export type RefKind = "n" | "g" | "i" | "c" | "a" | "s" | "t" | "h" | "p";
 
 /** Short names for long ids, the same all through a conversation. */
 export class Refs {
@@ -52,7 +52,7 @@ export class Refs {
 
 const round = (value: number) => Math.round(value * 100) / 100;
 /** One line, whatever someone typed or a bank sent. */
-const quote = (text: string) => `"${text.replace(/["\n\r<>]+/g, " ").trim().slice(0, 80)}"`;
+export const quote = (text: string) => `"${text.replace(/["\n\r<>]+/g, " ").trim().slice(0, 80)}"`;
 
 function describeScenario(scenario: Scenario): string {
   if (scenario.kind === "cash") return `${round(scenario.amount)} ${scenario.repeats === "monthly" ? "a month" : "once"}`;
@@ -67,7 +67,7 @@ export function describeScreen(plan: BudgetPlan, log: SpendingLog, refs: Refs, p
 
 /** The same without the purchases, which can be far too many to have here. */
 export function describePlan(plan: BudgetPlan, refs: Refs, page: string, today: string): string {
-  const lines = [`Page: ${page}. Today: ${today}. Plan ${quote(plan.name ?? "Untitled")}. Amounts a month, in dollars.`, "Income"];
+  const lines = [`Page: ${page}. Today: ${today}. Amounts a month, in dollars.`, "Income"];
   const income = getSortedIncomeItems(plan);
   for (const item of income) {
     lines.push(`  ${refs.of("n", item.id)} ${quote(item.label)} ${round(item.amount)}${item.pay ? " (worked out from a salary)" : ""}`);

@@ -21,7 +21,9 @@ const HELP = `I’m a stand-in, not an AI yet, so I only know sentences like the
 - Is this a normal month?
 - Put all my Tim Hortons under Dining out
 - Where will I be in 10 years?
-- Show my food in Explore
+- Show my food in Flow
+- Import this file
+- What’s in this file?
 - Remove the kayak`;
 
 const toAmount = (text: string): number => {
@@ -50,6 +52,17 @@ export function planStep(said: string, results: Result[], screen: string): Step 
   const text = said.trim().replace(/[?.!]+$/, "");
   const last = results.at(-1);
   if (last && "problem" in last.output) return { say: String(last.output.problem) };
+
+  const file = screen.match(/^(f\d+) "(?![\s\S]*^f\d+ ")/m)?.[1];
+  if (file && /^(?:import|add) (?:this|it|these|the file)\b/i.test(text)) {
+    if (!last) return { say: "Adding those now.", calls: [{ tool: "add_purchases", input: { file } }] };
+    return { say: `**${last.output.added}** added, ${last.output.alreadyThere} were there already.` };
+  }
+  if (file && /\b(?:this|these|the) ?(?:file)?$/i.test(text)) {
+    if (!last) return { calls: [{ tool: "read_file", input: { file } }] };
+    const { text: lines, pictures } = last.output as { text?: string; pictures?: unknown[] };
+    return { say: pictures ? "I got a picture." : `It begins with “${lines?.split("\n")[0]}”.` };
+  }
 
   const buy = text.match(new RegExp(String.raw`(?:can|should|could) i (?:buy|get|afford) (.+?) (?:for|at) (${AMOUNT})`, "i"));
   if (buy) {
@@ -123,13 +136,13 @@ export function planStep(said: string, results: Result[], screen: string): Step 
     return { say: `About **${money(point.netWorth)}** in today’s dollars, if things carry on as planned.` };
   }
 
-  const show = text.match(/^(?:show|open)(?: me)?(?: my)? (.+?)(?: in explore)?$/i);
+  const show = text.match(/^(?:show|open)(?: me)?(?: my)? (.+?)(?: in flow)?$/i);
   if (show) {
     if (last) return { say: "Here you go." };
-    const page = show[1].toLowerCase().match(/plan|flow|future|lab|transactions/)?.[0];
-    if (page && !/explore/i.test(text)) return { calls: [{ tool: "show", input: { page } }] };
-    const kind = /explore|everything|spending/i.test(show[1]) ? [] : [capital(show[1])];
-    return { calls: [{ tool: "show", input: { page: "explore", kind } }] };
+    const page = show[1].toLowerCase().match(/plan|^flow|future|lab|overview/)?.[0];
+    if (page) return { calls: [{ tool: "show", input: { page } }] };
+    const kind = /everything|spending/i.test(show[1]) ? [] : [capital(show[1])];
+    return { calls: [{ tool: "show", input: { page: "flow", side: "actual", kind } }] };
   }
 
   const remove = text.match(/^(?:remove|delete) (.+)$/i);
@@ -156,6 +169,7 @@ function readPrompt(prompt: LanguageModelV4Prompt) {
       const { output } = part;
       const value = output.type === "json"
         ? (output.value as Record<string, unknown>)
+        : output.type === "content" ? { pictures: output.value.filter(({ type }) => type === "file") }
         : { problem: "value" in output ? String(output.value) : "That didn’t work." };
       return [{ tool: part.toolName, output: value }];
     });

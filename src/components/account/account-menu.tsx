@@ -37,10 +37,10 @@ export function AccountMenu({ onSignOut }: { onSignOut: () => void }) {
         <button
           type="button"
           aria-label={`${person.name}, account`}
-          className="-mr-1 ml-0.5 flex h-9 items-center gap-2 rounded-full px-1 text-sm font-medium outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent pointer-coarse:h-11 max-lg:pointer-coarse:w-11 max-lg:justify-center lg:pr-3"
+          className="-mr-1 ml-0.5 flex h-9 items-center gap-2 rounded-full px-1 text-sm font-medium outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent pointer-coarse:h-11 max-xl:pointer-coarse:w-11 max-xl:justify-center xl:pr-3"
         >
           <Avatar person={person} />
-          <span className="max-w-24 truncate max-lg:hidden">{person.name.split(/\s+/)[0]}</span>
+          <span className="max-w-20 truncate max-xl:hidden">{person.name.split(/\s+/)[0]}</span>
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-52 max-w-72">

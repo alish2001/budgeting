@@ -24,6 +24,12 @@ export interface ExploreRequest {
   onShown: () => void;
 }
 
+/** How far Future should look, in months. */
+export interface AheadRequest {
+  months: number;
+  onShown: () => void;
+}
+
 /** An answer worth looking at, on top of the Plan page until it's closed. */
 export interface Board {
   id: string;
@@ -40,11 +46,12 @@ interface Stage {
   target: string | null;
   lab: LabRequest | null;
   explore: ExploreRequest | null;
+  ahead: AheadRequest | null;
   /** How much of the window's bottom the chat covers. */
   covered: number;
 }
 
-const EMPTY: Stage = { flight: null, board: null, target: null, lab: null, explore: null, covered: 0 };
+const EMPTY: Stage = { flight: null, board: null, target: null, lab: null, explore: null, ahead: null, covered: 0 };
 let stage = EMPTY;
 let count = 0;
 const listeners = new Set<() => void>();
@@ -102,4 +109,9 @@ export const endLab = (): void => change({ lab: null });
 export async function showInExplore(request: Omit<ExploreRequest, "id" | "onShown">): Promise<void> {
   await perform(8_000, (onShown) => change({ explore: { ...request, id: ++count, onShown } }));
   change({ explore: null });
+}
+
+export async function showAhead(months: number): Promise<void> {
+  await perform(1_500, (onShown) => change({ ahead: { months, onShown } }));
+  change({ ahead: null });
 }

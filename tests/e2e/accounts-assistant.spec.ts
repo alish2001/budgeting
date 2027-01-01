@@ -181,6 +181,39 @@ test.describe("purchases, in the account instead of on the page", () => {
     await expect(page.getByText("Coffee fund").first()).toBeVisible();
   });
 
+  test("a pasted loan is shown, saved and then there, in net worth and in the plan", async ({ page }) => {
+    await start(page);
+    const loan = { borrowed: 48_000, interest: 6.99, months: 48, events: [{ what: "lump sum", on: "2024-01-20", amount: 20_000 }] };
+    const bought = new Date(Date.now() - 400 * 86_400_000).toISOString().slice(0, 10);
+    await play(page, [
+      ["change_past", { look: true }],
+      ["change_past", { save: [{ what: "car", name: "Camper van", on: bought, price: 60_000, loan: { ...loan, events: [] } }, { what: "loan", name: "Boat loan", on: "2023-01-10", loan: { ...loan, events: [...loan.events, { what: "paid off", on: "2024-06-01" }] } }] }],
+    ]);
+    await eye(page).click();
+    await say(page, "Here is my credit report. SIN 046 454 286");
+    await expect(page.getByText("SIN [hidden]")).toBeVisible();
+    await expect(page.getByText(/Boat loan.*paid off Jun 1, 2024/)).toBeVisible();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("All finished")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Rewind" })).toBeVisible();
+    await page.goto("/");
+    await expect(page.getByText("Camper van loan").first()).toBeVisible();
+    await expect(page.getByText("Boat loan")).toBeHidden();
+    await page.goto("/rewind");
+    await expect(page.getByText("Camper van").first()).toBeVisible();
+  });
+
+  test("shows a kind in Flow for the days that were asked for, reading only those", async ({ page }) => {
+    const sent = await start(page);
+    await play(page, [["show", { page: "flow", range: month(2), kind: ["Coffee"] }]]);
+    await eye(page).click();
+    await say(page, "Show my coffee two months ago");
+    await expect(page.getByText("All finished")).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`range=${month(2)}`));
+    await expect(page.getByText(/^2 purchases/)).toBeVisible();
+    expect(sent.filter((request) => request.includes("all"))).toEqual([]);
+  });
+
   test("undoing keeps what another device changed since", async ({ page, context }) => {
     await start(page);
     await play(page, [...FUND]);
@@ -238,4 +271,60 @@ test.describe("purchases, in the account instead of on the page", () => {
     await expect.poll(() => readAll(page), { timeout: 20_000 }).toEqual({ items: [], sorted: everyMonth(null) });
     await expect(page.getByText("Not saved to your account yet")).toBeHidden();
   });
+});
+
+test("reads attached files on this device, adds a bank export, and hides numbers", async ({ page, context }) => {
+  const email = await signUp(page);
+  await give(email);
+  // A statement, and a scan: the same page as one big picture
+  const printer = await context.newPage();
+  await printer.setContent("<h1>Statement</h1><p>Card 4111 1111 1111 1111</p><table><tr><td>Nov 2</td><td width=300>LOBLAWS 12</td><td>80.10</td></tr></table>");
+  const statement = await printer.pdf();
+  const photo = await printer.screenshot();
+  await printer.setContent(`<img src="data:image/png;base64,${photo.toString("base64")}">`);
+  const scan = await printer.pdf();
+  await printer.close();
+
+  await page.goto("/");
+  await eye(page).click();
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/assistant")) sent.push(request.postData() ?? "");
+  });
+  const attach = (...files: { name: string; mimeType: string; buffer: Buffer }[]) => page.getByLabel("Files for the assistant").setInputFiles(files);
+  const waiting = page.getByRole("list", { name: "Attached files" });
+
+  await attach(
+    { name: "bank.csv", mimeType: "text/csv", buffer: Buffer.from("Date,Description,Amount\n2026-11-02,LOBLAWS 12,-80.10\n2026-11-03,Coffee Bar,-4.50\n2026-11-05,PAYROLL,2600.00") },
+    { name: "report.docx", mimeType: "", buffer: Buffer.from("PK\u0003\u0004") },
+  );
+  await expect(waiting.getByText("3 transactions")).toBeVisible();
+  await expect(waiting.getByText(/Save it as a PDF or CSV/)).toBeVisible();
+  await page.getByRole("button", { name: "Remove report.docx" }).click();
+  await say(page, "Import this file");
+  await expect(page.getByText("3 added, 0 were there already.")).toBeVisible();
+  await expect(page.locator("[data-transaction]")).toHaveCount(3);
+
+  await attach({ name: "statement.pdf", mimeType: "application/pdf", buffer: statement });
+  await expect(waiting.getByText("1 page")).toBeVisible();
+  await say(page, "What's in this file?");
+  await expect(page.getByText("It begins with “1: Page 1”.")).toBeVisible();
+  expect(sent.at(-1)).toContain("…1111");
+  expect(sent.join()).not.toContain("1111 1111");
+
+  await attach({ name: "photo.png", mimeType: "image/png", buffer: photo }, { name: "scan.pdf", mimeType: "application/pdf", buffer: scan });
+  await expect(page.getByText(/Pictures go as they are/)).toBeVisible();
+  await expect(waiting.getByText("Picture", { exact: true })).toHaveCount(2);
+  // Without a word about what to do
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText("I got a picture.")).toBeVisible();
+  expect(sent.at(-1)).toContain('"data":"/9j/');
+  // What was read for the question before stays behind
+  expect(sent.at(-1)).not.toContain("…1111 ");
+
+  await page.getByRole("button", { name: "Show the conversation" }).or(page.getByRole("button", { name: "New conversation" })).first().click();
+  await page.getByRole("button", { name: "New conversation" }).click();
+  await say(page, "What's in this file?");
+  await expect(page.getByText(/I’m a stand-in/)).toBeVisible();
+  expect(sent.at(-1)).not.toContain("bank.csv");
 });

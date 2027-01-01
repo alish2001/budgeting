@@ -155,8 +155,8 @@ export function FlowView({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
             {sample
               ? "Made-up purchases, to show how it works."
               : isTagged
-                ? "Your purchases from Transactions, described by an AI. Never part of a share link."
-                : "Your purchases from Transactions, grouped by your categories. An AI can describe each shop in more detail."}
+                ? "Your purchases from Overview, described by an AI. Never part of a share link."
+                : "Your purchases from Overview, grouped by your categories. An AI can describe each shop in more detail."}
           </p>
           <div className="-mx-3 flex flex-wrap">
             <Button

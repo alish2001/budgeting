@@ -60,7 +60,7 @@ import { cn, formatCurrency, formatMoney } from "@/lib/utils";
 import { useDesignLanguage } from "@/lib/design-language-context";
 import { getIncomeColor, resolveCategoryColor } from "@/lib/design-language";
 
-import { DASHBOARD_VIEWS, getWrappedHref, openFlow, openTransactions, setDashboardView, useDashboardView } from "@/lib/url-state";
+import { DASHBOARD_VIEWS, getWrappedHref, openFlow, openOverview, setDashboardView, useDashboardView } from "@/lib/url-state";
 
 import type { PaletteMode } from "./types";
 
@@ -241,7 +241,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           break;
         case "transactions":
           closePalette();
-          openTransactions();
+          openOverview();
           break;
         case "explore":
           closePalette();
@@ -645,7 +645,7 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
                             <span className="flex-1">Share Budget</span>
                           </Command.Item>
                         )}
-                        <Command.Item value="Transactions" keywords={["actual", "month", "purchases", "spent"]} onSelect={() => handleSelect("transactions")} className={itemClass}>
+                        <Command.Item value="Transactions" keywords={["overview", "actual", "month", "purchases", "spent"]} onSelect={() => handleSelect("transactions")} className={itemClass}>
                           <Receipt className="size-4 text-muted-foreground" />
                           <span className="flex-1">Transactions</span>
                         </Command.Item>

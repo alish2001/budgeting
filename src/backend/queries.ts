@@ -71,6 +71,71 @@ export interface Moment {
   label: string;
 }
 
+/**
+ * One holding through time. Everything that stays the same is said once, and what rarely
+ * moves only when it does, so ten years of someone's money is one small answer.
+ */
+export interface HoldingSeries extends Omit<HoldingRow, "units" | "price" | "value" | "isEstimate"> {
+  /** The first step it was there. */
+  from: number;
+  /** What it was worth at each step from there. Null when it wasn't held. */
+  values: (number | null)[];
+  /** [step, amount], each holding until the next. Left out for money. */
+  units: [step: number, units: number][];
+  prices: [step: number, price: number | null][];
+  /** From which steps it's worked out (1) or recorded (0). */
+  estimates: [step: number, isEstimate: 0 | 1][];
+}
+
+export interface WorthSeries {
+  /** Every step, oldest first. */
+  days: string[];
+  holdings: HoldingSeries[];
+}
+
+/** Everything held at each of about `points` steps, from the first day anything is known. */
+export async function getWorthSeries(db: Db, until: string, points: number): Promise<WorthSeries> {
+  const [{ since }] = await db.query<{ since: string | null }>(
+    `select least(
+       (select min(t.on_date) from transactions t join accounts ac on ac.id = t.account_id where ac.kind <> 'untracked'),
+       (select min(b.on_date) from balances b join accounts ac on ac.id = b.account_id where ac.kind <> 'untracked'),
+       (select min(opened_on) from accounts where kind <> 'untracked')) as since`);
+  if (!since || since > until) return { days: [], holdings: [] };
+  const span = (Date.parse(until) - Date.parse(since)) / 86_400_000;
+  const stepDays = Math.max(1, Math.ceil(span / points));
+  const last = Math.floor(span / stepDays);
+  const rows = await db.query<Omit<HoldingSeries, "from" | "values" | "units" | "prices" | "estimates"> & {
+    steps: [step: number, units: number, price: number | null, value: number | null, isEstimate: 0 | 1][];
+  }>(
+    `select ac.id as "accountId", ac.name as account, ac.institution, ac.kind as "accountKind",
+            a.id as "assetId", a.symbol, a.name as asset, a.kind as "assetKind", ${GROUP} as "group", a.quote,
+            (select r.provider from price_rules r where r.asset_id = a.id and r.provider_symbol is not null) as market,
+            h.steps
+     from (
+       select account_id, asset_id,
+              jsonb_agg(jsonb_build_array($3::int - ($2::date - on_date) / $4::int, units, price, value, is_estimate::int) order by on_date) as steps
+       from holding_history($1, $2, $4) group by 1, 2
+     ) h join accounts ac on ac.id = h.account_id join assets a on a.id = h.asset_id`,
+    [since, until, last, stepDays]);
+  return {
+    days: Array.from({ length: last + 1 }, (_, step) => new Date(Date.parse(until) - (last - step) * stepDays * 86_400_000).toISOString().slice(0, 10)),
+    holdings: rows.map(({ steps, ...about }) => {
+      const from = steps[0][0];
+      const values = Array<number | null>(steps.at(-1)![0] - from + 1).fill(null);
+      for (const [step, , , value] of steps) values[step - from] = value ?? 0;
+      const changes = <Value>(pick: (step: (typeof steps)[number]) => Value) =>
+        steps.map((step): [number, Value] => [step[0], pick(step)]).filter(([, value], index, all) => index === 0 || value !== all[index - 1][1]);
+      const isCounted = about.assetKind !== "currency";
+      return {
+        ...about, from, values,
+        units: isCounted ? changes(([, units]) => units) : [],
+        prices: isCounted ? changes(([, , price]) => price) : [],
+        estimates: changes(([, , , , isEstimate]) => isEstimate),
+      };
+    }),
+  };
+}
+
 /** The days worth marking on a chart: something big bought, sold, opened or paid off. */
 export function getMoments(db: Db): Promise<Moment[]> {
   return db.query<Moment>(
@@ -78,7 +143,12 @@ export function getMoments(db: Db): Promise<Moment[]> {
      union all
      select on_date, label from transactions where kind = 'trade' and units < 0
      union all
-     select closed_on, name || ' closed' from accounts where closed_on is not null
+     select ac.closed_on, ac.name || case when l.account_id is null then ' closed' else ' paid off' end
+     from accounts ac left join loan_terms l on l.account_id = ac.id
+       and exists (select 1 from balances b where b.account_id = ac.id and b.on_date = ac.closed_on and b.units = 0)
+     where ac.closed_on is not null
+       -- Selling the last of it says so already.
+       and not exists (select 1 from transactions t where t.account_id = ac.id and t.kind = 'trade' and t.on_date = ac.closed_on)
      order by 1`);
 }
 
@@ -100,7 +170,7 @@ export function getPriceGaps(db: Db): Promise<PriceGap[]> {
        where ac.kind <> 'untracked' group by asset_id
      ) h
      join assets a on a.id = h.asset_id and a.kind <> 'currency'
-     left join lateral (select min(on_date) as first from prices where asset_id = a.id) p on true
+     left join lateral (select least((select min(on_date) from prices where asset_id = a.id), (select min(on_date) from own_prices where asset_id = a.id)) as first) p on true
      -- A few days without one isn't worth mentioning.
      where p.first is null or p.first > h.first + 7
      order by a.name`);
@@ -168,46 +238,4 @@ export function getSpendingByTag(
      from tagged s join below b on b.id = s.tag_id join tags g on g.id = b.top
      group by g.id order by total desc`,
     [since, until, within]);
-}
-
-/** Adds something bought in the past and still held, then works out what it was worth since. */
-export interface PastPurchase {
-  kind: "property" | "vehicle" | "other";
-  name: string;
-  boughtOn: string;
-  price: number;
-  worthNow: number | null;
-  loan: { principal: number; annualRate: number; payment: number } | null;
-}
-
-export async function addPastPurchase(db: Db, spaceId: string, purchase: PastPurchase, today: string): Promise<void> {
-  const { kind, name, boughtOn, price, worthNow, loan } = purchase;
-  const [{ base }] = await db.query<{ base: string }>("select base_currency as base from spaces where id = $1", [spaceId]);
-  const [account] = await db.query<{ id: string }>(
-    "insert into accounts (space_id, name, kind, opened_on) values ($1, $2, $3, $4) returning id", [spaceId, name, kind, boughtOn]);
-  const [asset] = await db.query<{ id: string }>(
-    "insert into assets (owner_id, kind, name, quote) values ($1, $2, $3, $4) returning id", [spaceId, kind, name, base]);
-  await db.query(
-    `insert into transactions (space_id, account_id, asset_id, on_date, units, kind, label, unit_price)
-     values ($1, $2, $3, $4, 1, 'opening', $5, $6)`,
-    [spaceId, account.id, asset.id, boughtOn, `Bought ${name}`, price]);
-  await db.query("insert into prices (asset_id, on_date, price, source) values ($1, $2, $3, 'What it cost')", [asset.id, boughtOn, price]);
-  if (worthNow !== null && boughtOn < today) {
-    await db.query("insert into prices (asset_id, on_date, price, source) values ($1, $2, $3, 'person')", [asset.id, today, worthNow]);
-  }
-  await db.query("insert into price_rules (asset_id, method, annual_rate) values ($1, 'growth', $2)",
-    [asset.id, kind === "property" ? 3.1 : kind === "vehicle" ? -15 : 2.1]);
-  if (loan) {
-    const [debt] = await db.query<{ id: string }>(
-      "insert into accounts (space_id, name, kind, opened_on) values ($1, $2, $3, $4) returning id",
-      [spaceId, `${name} loan`, kind === "property" ? "mortgage" : "loan", boughtOn]);
-    await db.query("insert into account_rates (space_id, account_id, starts_on, annual_rate) values ($1, $2, $3, $4)",
-      [spaceId, debt.id, boughtOn, loan.annualRate]);
-    await db.query(
-      `insert into loan_terms (space_id, account_id, principal, started_on, compounds_per_year, secured_by)
-       values ($1, $2, $3, $4, $5, $6)`,
-      [spaceId, debt.id, loan.principal, boughtOn, kind === "property" ? 2 : 12, asset.id]);
-    await db.query("insert into loan_payments (space_id, account_id, starts_on, payment) values ($1, $2, $3, $4)",
-      [spaceId, debt.id, boughtOn, loan.payment]);
-  }
 }

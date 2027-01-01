@@ -1,15 +1,18 @@
 import type { AssetKind, BudgetLineItem, BudgetPlan, IncomeItem, StockGrant, Vesting } from "@/types/budget";
 import { calculate } from "@/lib/assistant/calculate";
-import { flyTo, playInLab, pointAt, setBoard, showInExplore } from "@/lib/assistant/stage";
+import { readPart, sumBank, type AttachedFile } from "@/lib/assistant/files";
+import { describeListing, readEntry, toDetails, type PastBooks } from "@/lib/assistant/past";
+import { flyTo, playInLab, pointAt, setBoard, showAhead, showInExplore } from "@/lib/assistant/stage";
 import { BooksProblem, type Books, type Change as PurchaseChange } from "@/lib/assistant/books";
 import { createLocalBooks } from "@/lib/assistant/local-books";
 import { describePlan, describeScreen, Refs, toBookQuery, toBriefMoves, withRefs, type Answer } from "@/lib/assistant/look";
 import type { ToolInput, ToolName, ToolResult } from "@/lib/assistant/tools";
 import { getNetWorth, getNetWorthOutlook, guessAssetKind } from "@/lib/assets";
-import { localToday } from "@/lib/bank-csv";
+import { localToday, type BankRow } from "@/lib/bank-csv";
 import type { BudgetContextType } from "@/lib/budget-context";
 import { createId, getCategoryPath, getSubtreeCategoryIds, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
 import { getOwnAccounts } from "@/lib/transfers";
+import { describeRange, getScope, isInRange, rangeBetween, readRange } from "@/lib/date-range";
 import { setCollapsed } from "@/lib/collapsed-sections";
 import { getInterestPlusExtra, suggestDebtCategory } from "@/lib/debt";
 import {
@@ -26,11 +29,12 @@ import {
 } from "@/lib/lab";
 import { toScenario } from "@/lib/lab-request";
 import { getLabBasis, getProjection } from "@/lib/lab-share";
+import { PastProblem } from "@/lib/past-problem";
 import { getMonthlyContribution, projectNetWorth } from "@/lib/projection";
-import { CATEGORY_SEPARATOR, isTransferTarget, NOT_SPENDING, removeTransactions, TRANSFER, transferWith } from "@/lib/spending";
+import { addRows, CATEGORY_SEPARATOR, findTwins, isTransferTarget, NOT_SPENDING, removeTransactions, TRANSFER, transferWith } from "@/lib/spending";
 import { describeGrant, describeNext, toVesting, type StockAsk } from "@/lib/stock";
 import { cleanTicker, findStockPrice } from "@/lib/stock-price";
-import { openFlow, openTransactions, setDashboardView, type DashboardView } from "@/lib/url-state";
+import { openFlow, openOverview, readRangeFor, setDashboardView, setListShape, type DashboardView } from "@/lib/url-state";
 import { formatMoney, formatWholeMoney } from "@/lib/utils";
 
 /** What the person is asked before something happens. */
@@ -45,8 +49,10 @@ export interface Host {
   budget: () => BudgetContextType;
   /** All the purchases, when there can be more of them than the page has. */
   books?: Books;
-  /** Whether Explore can open without reading years of purchases first. */
-  hasHistory?: () => boolean;
+  /** What happened before, which only an account keeps. */
+  past?: PastBooks;
+  /** What the person attached to this conversation. */
+  files?: () => AttachedFile[];
   /** Runs a change and has the page show it before going on. */
   apply: (change: () => void) => void;
   ask: (question: Question) => Promise<boolean>;
@@ -66,6 +72,8 @@ interface Job {
   alwaysAsks?: boolean;
   /** Where the O goes before anything changes. */
   first?: () => string | null;
+  /** Something to read before the page opens, so it's only read once. */
+  prepare?: () => Promise<void>;
   /** All of it at once, somewhere else. The steps then only point at what came of it. */
   commit?: () => Promise<void>;
   /** One at a time, so they can be watched. Each says what to point at. */
@@ -95,6 +103,7 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count.toLoca
 /** "Rent", or "3 items". */
 const nameSome = (names: string[], many: string) => (names.length === 1 ? names[0] : `${names.length} ${many}`);
 const rowOf = (id: string) => `[data-row-id="${id}"]`;
+const NET_WORTH = '[data-figure="Net worth"]';
 const sectionOf = (id: string) => `#category-${id}`;
 
 /** A category can only go inside one that's there. */
@@ -111,7 +120,7 @@ function parentsFirst(categories: NewCategory[]): NewCategory[] {
 }
 
 const VIEW_NAMES: Record<DashboardView, string> = {
-  plan: "Plan", flow: "Flow", future: "Future", lab: "Lab", transactions: "Transactions", settings: "Settings",
+  overview: "Overview", plan: "Plan", flow: "Flow", future: "Future", lab: "Lab", settings: "Settings",
 };
 
 export function createDriver(host: Host) {
@@ -545,7 +554,7 @@ export function createDriver(host: Host) {
         }
       }
       if (purchases.length > 0) {
-        places.push("transactions");
+        places.push("overview");
         steps.push(() => host.apply(() =>
           budget().updateSpending(removeTransactions(log(), new Set(purchases)), `Removed ${plural(purchases.length, "purchase")}`)));
       }
@@ -611,7 +620,8 @@ export function createDriver(host: Host) {
     const point = (id: string | undefined) => () => (id && isOnList ? `[data-transaction="${id}"]` : null);
     let left: Awaited<ReturnType<Books["carryOut"]>> | undefined;
     return {
-      page: isOnList ? () => openTransactions(month) : host.hasHistory?.() ?? true ? () => openFlow("actual") : undefined,
+      prepare: () => books.openMonth(isOnList ? month : getScope(readRangeFor("flow"))),
+      page: isOnList ? () => openOverview(month) : () => openFlow("actual"),
       question: `${did.replace(/^Sorted/, "Sort").replace(/^Described/, "Describe").replace(/^Tidied/, "Tidy").replace(/^Linked/, "Link").replace(" and linked", " and link").replace(" and described", " and describe")}?`,
       lines: [
         ...ready.map((group, index) => [
@@ -624,7 +634,6 @@ export function createDriver(host: Host) {
         ...(tidied > 0 ? [`${plural(tidied, "name")} tidied up`] : []),
       ],
       commit: async () => {
-        if (isOnList) await books.openMonth(month);
         left = await books.carryOut(change, did);
       },
       steps: [...ready.map(({ sample }) => point(sample)), ...(moves.count > 0 ? [point(moves.sample)] : [])],
@@ -726,12 +735,95 @@ export function createDriver(host: Host) {
     };
   }
 
+  // -------------------------------------------------------------------------
+  // Files
+  // -------------------------------------------------------------------------
+
+  function findFile(said: string): AttachedFile {
+    const files = host.files?.() ?? [];
+    const file = files.find(({ ref }) => ref === said.trim().toLowerCase());
+    if (!file) throw new Problem(files.length === 0 ? "No file is attached. The person can add one with the paperclip." : `There’s no file ${said}. There is ${files.map(({ ref }) => ref).join(", ")}.`);
+    return file;
+  }
+
+  function readFile({ file: said, from, find }: ToolInput<"read_file">): ToolResult {
+    const file = findFile(said);
+    const part = readPart(file, { from, find });
+    if (!part) throw new Problem(find ? `Nothing in ${said} has all of those words${from ? ` from line ${from} on` : ""}. Try fewer words.` : `${said} ends before that.`);
+    return { did: `Read ${file.name.slice(0, 40)}`, ...part };
+  }
+
+  /** Which file each was added from, so that the next part of a statement isn't taken for the last. */
+  const addedFrom = new Map<string, string>();
+
+  async function addPurchases({ file: said, swap = false, lines = [] }: ToolInput<"add_purchases">): Promise<Job> {
+    const file = said ? findFile(said) : null;
+    const bank = file && "bank" in file.content ? file.content.bank : undefined;
+    const source = file?.ref ?? "";
+    const isWhole = lines.length === 0;
+    if (isWhole && !bank) throw new Problem(file ? `${said} isn’t a bank export the page can take as it is. Use read_file, then give its purchases as lines.` : "Give a file or lines.");
+    const rows: BankRow[] = isWhole
+      ? bank!.rows.map((row) => (swap ? { ...row, amount: -row.amount } : row))
+      : lines.map(({ on, shop, amount, in: isIn }) => ({ date: on, label: shop.replace(/\s+/g, " ").trim(), amount: isIn ? -amount : amount }));
+    const today = localToday();
+    const { first, last } = sumBank({ rows });
+    const late = isWhole ? undefined : rows.find(({ date }) => date > today);
+    if (late) throw new Problem(`${late.date} hasn’t happened yet. Check the year on the statement.`);
+
+    // A few days around it, as banks post the same purchase on different days
+    const around = (day: string, by: number) => new Date(Date.parse(`${day}T00:00:00Z`) + by * 86_400_000).toISOString().slice(0, 10);
+    const range = rangeBetween(around(first, -3), around(last, 3));
+    await books.openMonth(range ? getScope(range) : "all");
+    const work = () => {
+      // A statement and an export name shops differently, so lines that were read are compared more loosely
+      const twins = isWhole ? null : findTwins(rows, log().transactions.filter(({ id }) => addedFrom.get(id) !== source));
+      const result = addRows(log(), plan(), twins ? rows.filter((row) => !twins.has(row)) : rows);
+      return { ...result, duplicates: result.duplicates + (twins?.size ?? 0) };
+    };
+    const { added, duplicates } = work();
+    if (added.length === 0) throw new Problem(`All ${rows.length} of them are there already, so nothing was added.`);
+    const newest = added.reduce((latest, row) => (row.date > latest.date ? row : latest));
+    const { spent, moneyIn } = sumBank({ rows: added });
+    const did = `Added ${plural(added.length, "purchase")}`;
+    let done = { added, duplicates };
+    return {
+      page: () => openOverview(newest.date.slice(0, 7)),
+      question: `Add ${plural(added.length, "purchase")}?`,
+      lines: [
+        `${formatMoney(spent)} out${moneyIn > 0 ? ` and ${formatMoney(moneyIn)} in` : ""}, ${first} to ${last}`,
+        ...[...added].sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)).slice(0, 8).map(({ date, label, amount }) => `${date} ${label}: ${formatMoney(Math.abs(amount))}${amount < 0 ? " in" : ""}`),
+        ...(added.length > 8 ? [`and ${added.length - 8} more`] : []),
+        ...(duplicates > 0 ? [`${duplicates} already here, so left out`] : []),
+      ],
+      yes: "Add",
+      commit: async () => {
+        // Again, in case something changed while the person was asked
+        const result = work();
+        done = result;
+        host.apply(() => host.budget().updateSpending(result.log, did));
+        for (const { id } of result.added) addedFrom.set(id, source);
+        if (file) file.isImported = true;
+      },
+      steps: [() => {
+        const shown = done.added.find(({ date }) => date === newest.date);
+        return shown ? `[data-transaction="${shown.id}"]` : null;
+      }],
+      did,
+      details: () => ({
+        added: done.added.length, alreadyThere: done.duplicates, givenInAll: sumBank({ rows }), addedOnly: { spent, moneyIn },
+        notSortedYet: done.added.filter(({ target }) => target === undefined).length,
+        ...(isWhole && bank!.unreadable > 0 && { linesThatCouldNotBeRead: bank!.unreadable }),
+      }),
+    };
+  }
+
   async function carryOut(job: Job): Promise<ToolResult> {
     const { steps, did, details } = job;
     if (host.isManual() || job.alwaysAsks) {
       const isAllowed = await host.ask({ title: job.question, lines: job.lines, yes: job.yes ?? "Yes" });
       if (!isAllowed) return { did: "Left it as it was", cancelled: true };
     }
+    await job.prepare?.();
     if (job.page) await visit(job.page);
     // First there, then the change. A list is one trip: from then on only the outline moves
     const first = job.first?.();
@@ -821,7 +913,7 @@ export function createDriver(host: Host) {
   async function ask({ queries = [], transfers }: ToolInput<"query_purchases">): Promise<ToolResult> {
     if (queries.length === 0 && !transfers) throw new Problem("Give at least one question, or transfers.");
     const { total, answers, moves } = await books.look({ queries: queries.map((query) => toBookQuery(plan(), query, refs)), transfers, today: localToday() });
-    if (total === 0) throw new Problem("There are no purchases yet. They come from Lunch Money or a bank file: Transactions has both.");
+    if (total === 0) throw new Problem("There are no purchases yet. They come from Lunch Money or a bank file: Overview has both.");
     const ready = answers.map((answer) => {
       if ("problem" in answer) throw new Problem(answer.problem);
       return withRefs(answer, refs);
@@ -833,6 +925,123 @@ export function createDriver(host: Host) {
       await flyTo("[data-assistant-board]");
     }
     return { did: `Looked through ${plural(total, "purchase")}`, answers: ready satisfies Answer[], ...(moves && { transfers: toBriefMoves(moves, refs) }) };
+  }
+
+  async function show({ page, range: code, list, side, kind = [], look }: ToolInput<"show">): Promise<ToolResult> {
+    const asked = code === undefined ? null : readRange(code);
+    if (code !== undefined && !asked) throw new Problem(`${code} isn’t a range. Use one like 2026-11, 2026, 3m, 2026-10-05..2026-11-20 or all.`);
+    if (page === "overview") {
+      if (asked) await books.openMonth(getScope(asked));
+      await visit(() => {
+        if (asked) openOverview(asked.code);
+        else setDashboardView("overview");
+        if (list) setListShape(list);
+      });
+      return { did: `Opened Overview${asked ? `, ${describeRange(asked)}` : ""}`, showing: describeRange(readRangeFor("overview")) };
+    }
+    const isActual = page === "flow" && (side === "actual" || (side === undefined && Boolean(asked || look || kind.length > 0)));
+    if (!isActual) {
+      await visit(() => (page === "flow" && side ? openFlow(side) : setDashboardView(page)));
+      return { did: `Opened ${VIEW_NAMES[page]}` };
+    }
+    const range = asked ?? readRangeFor("flow");
+    // First the days, then the page: otherwise both would ask for them
+    await books.openMonth(getScope(range));
+    if (!log().transactions.some(({ date }) => isInRange(date, range))) {
+      throw new Problem(`There are no purchases in ${describeRange(range)}. Try other days. Purchases come from a bank file or Lunch Money.`);
+    }
+    await visit(() => openFlow("actual", range));
+    if (kind.length > 0 || look) await showInExplore({ kind, look: look === "streams" ? "flow" : look });
+    return { did: `Opened ${kind.at(-1) ?? "what was spent"} in Flow`, showing: describeRange(range) };
+  }
+
+  async function lookAhead({ years = [], months = [] }: ToolInput<"look_ahead">): Promise<ToolResult> {
+    const wanted = [...months, ...years.map((year) => Math.round(year * 12))].sort((a, b) => a - b);
+    if (wanted.length === 0) throw new Problem("Say how far ahead, in months or years.");
+    const longest = wanted[wanted.length - 1];
+    const name = (count: number) => (count % 12 === 0 ? plural(count / 12, "year") : plural(count, "month"));
+    await visit(goTo("future"));
+    await showAhead(longest);
+    const values = projectNetWorth({ ...getNetWorthOutlook(plan(), longest).netWorth, months: longest });
+    const now = toMonthKey(new Date());
+    return {
+      did: `Looked ${name(longest)} ahead`,
+      netWorthNow: cents(getNetWorth(plan())),
+      points: wanted.map((count) => ({ in: name(count), month: monthName(addMonths(now, count)), netWorth: cents(values[count]) })),
+    };
+  }
+
+  /** Whether the model has seen what's in Rewind, or it could add something twice. */
+  let knowsPast = false;
+
+  async function changePast({ look, read = [], save = [], remove = [] }: ToolInput<"change_past">): Promise<ToolResult> {
+    const { past } = host;
+    if (!past) throw new Problem("Only an account remembers the past. The person has to sign in first.");
+    if (!look && read.length + save.length + remove.length === 0) throw new Problem("Say what to do: look, read, save or remove.");
+    const today = localToday();
+    const listings = await past.list();
+    const here = listings.map((listing) => `${refs.of("p", `${listing.accountId}|${listing.assetId}`)} ${describeListing(listing)}`);
+    const find = (said: string) => {
+      const found = refs.find(said);
+      const listing = found?.kind === "p" ? listings.find(({ accountId, assetId }) => found.id === `${accountId}|${assetId}`) : undefined;
+      if (!listing) throw new Problem(`There’s nothing called ${said} in Rewind. Use look.`);
+      return listing;
+    };
+    const isNew = save.some(({ ref }) => !ref);
+    if (isNew && !knowsPast && listings.length > 0) {
+      knowsPast = true;
+      return { did: "Checked what’s there already", problem: "Nothing is saved yet. These are there already: give the ref of any that is the same thing, then save again.", here };
+    }
+    if (look) knowsPast = true;
+    const details = await Promise.all(read.map(async (said) => {
+      const known = await past.read(find(said));
+      return { ref: said, ...(known ? toDetails(known) : { nothing: "No past can be told about this one" }) };
+    }));
+    const looked = { ...(look && { here: here.length > 0 ? here : "nothing yet" }), ...(read.length > 0 && { details }) };
+    if (save.length + remove.length === 0) return { did: "Looked at what’s in Rewind", ...looked };
+
+    const twice = save.flatMap(({ ref }) => ref ?? []).find((ref, index, all) => all.indexOf(ref) !== index);
+    if (twice) throw new Problem(`${twice} is in there twice. Put it in one entry.`);
+    const ready = await Promise.all(save.map(async (entry) => {
+      const listing = entry.ref ? find(entry.ref) : null;
+      return readEntry(entry, { listing, before: listing && await past.read(listing), others: listings, today });
+    }));
+    const going = [...new Set(remove)].map(find);
+    const count = ready.length + going.length;
+    const isAllowed = await host.ask({
+      title: ready.length === 0 ? `Remove ${nameSome(going.map(({ name }) => name), "things")} from Rewind?` : `Save ${count === 1 ? "this" : `these ${count}`} to Rewind?`,
+      lines: [...ready.flatMap(({ lines }) => lines), ...going.map(({ name, isFed }) => `${isFed ? "Forget the past of" : "Remove"} ${name}`), "Undo doesn’t cover this. You can change it in Rewind."],
+      yes: ready.length === 0 ? "Remove" : "Save",
+    });
+    if (!isAllowed) return { did: "Left it as it was", cancelled: true };
+
+    // Each is saved by itself, so what worked stays and the rest is named
+    const saved: Record<string, unknown>[] = [];
+    const failed: { name: string; why: string }[] = [];
+    const attempt = async (name: string, work: () => Promise<void>, details = {}) => {
+      if (host.isStopped()) return void failed.push({ name, why: "The person stopped it." });
+      try {
+        await work();
+        saved.push({ name, ...details });
+      } catch (error) {
+        failed.push({ name, why: error instanceof PastProblem ? error.message : "That didn’t go through. It may have been saved all the same: look before trying again." });
+      }
+    };
+    await books.finish();
+    for (const { name, past: entry, facts } of ready) await attempt(name, () => past.save(entry), facts);
+    for (const listing of going) await attempt(listing.name, () => past.remove(listing), { removed: true });
+    await past.follow();
+    if (saved.length > 0) {
+      await visit(goTo("overview"));
+      await flyTo(NET_WORTH);
+      // Its line, and the way into Rewind, come with choosing it
+      if (typeof document !== "undefined") host.apply(() => document.querySelector<HTMLElement>(NET_WORTH)?.click());
+    }
+    return {
+      did: saved.length === 0 ? "That didn’t work" : `${ready.length === 0 ? "Removed" : "Saved"} ${nameSome(saved.map(({ name }) => String(name)), "things")} ${ready.length === 0 ? "from" : "to"} Rewind`,
+      ...looked, saved,
+      ...(failed.length > 0 && { failed, ...(saved.length === 0 && { problem: failed.map(({ name, why }) => `${name}: ${why}`).join(" ") }) }),
+    };
   }
 
   /** Purchases to remove can be from any month, and removing works on what the page has. */
@@ -855,6 +1064,10 @@ export function createDriver(host: Host) {
         }
       case "organize_purchases":
         return carryOut(await organize(input as ToolInput<"organize_purchases">));
+      case "read_file":
+        return readFile(input as ToolInput<"read_file">);
+      case "add_purchases":
+        return carryOut(await addPurchases(input as ToolInput<"add_purchases">));
       case "query_purchases":
         return ask(input as ToolInput<"query_purchases">);
       case "calculate": {
@@ -868,30 +1081,14 @@ export function createDriver(host: Host) {
         }
         return { did: "Did the maths", results: Object.fromEntries([...known].map(([key, value]) => [key, Math.round(value * 1e4) / 1e4])) };
       }
-      case "show": {
-        const { page, month, kind = [], look } = input as ToolInput<"show">;
-        if (page !== "explore") {
-          await visit(page === "transactions" ? () => openTransactions(month) : goTo(page));
-          return { did: `Opened ${VIEW_NAMES[page]}` };
-        }
-        if (log().transactions.length === 0) throw new Problem("There are no purchases to explore yet. They come from a bank file or Lunch Money.");
-        await visit(() => openFlow("actual"));
-        await showInExplore({ kind, look: look === "streams" ? "flow" : look });
-        return { did: `Opened ${kind.at(-1) ?? "everything"} in Explore` };
-      }
+      case "show":
+        return show(input as ToolInput<"show">);
+      case "change_past":
+        return changePast(input as ToolInput<"change_past">);
       case "try_in_lab":
         return tryInLab(input as ToolInput<"try_in_lab">);
-      case "look_ahead": {
-        const { years } = input as ToolInput<"look_ahead">;
-        await visit(goTo("future"));
-        const months = Math.round(Math.max(...years) * 12);
-        const values = projectNetWorth({ ...getNetWorthOutlook(plan(), months).netWorth, months });
-        return {
-          did: `Looked ${plural(Math.round(Math.max(...years)), "year")} ahead`,
-          netWorthNow: cents(getNetWorth(plan())),
-          points: years.map((year) => ({ years: year, netWorth: cents(values[Math.round(year * 12)]) })),
-        };
-      }
+      case "look_ahead":
+        return lookAhead(input as ToolInput<"look_ahead">);
       case "undo": {
         const { canUndo, undo } = host.budget();
         if (!canUndo) return { did: "Nothing to undo", problem: "There’s nothing to undo." };
@@ -910,7 +1107,7 @@ export function createDriver(host: Host) {
       try {
         return await carryOutTool(name, input);
       } catch (error) {
-        if (error instanceof Problem || error instanceof BooksProblem) return { did: "That didn’t work", problem: error.message };
+        if (error instanceof Problem || error instanceof BooksProblem || error instanceof PastProblem) return { did: "That didn’t work", problem: error.message };
         console.error("Assistant:", error);
         return { did: "That didn’t work", problem: "Something went wrong on the page." };
       }

@@ -19,7 +19,7 @@ const yearlyChange = z.number().min(-100).max(30).describe("Percent a year. Leav
 const assetKind = z.enum(["cash", "invested", "retirement", "home", "vehicle", "other"]);
 const list = <Item extends z.ZodType>(item: Item, most = 40) => z.array(item).min(1).max(most);
 
-export const PAGES = ["plan", "flow", "future", "lab", "transactions", "explore"] as const;
+export const PAGES = ["plan", "flow", "future", "lab", "overview"] as const;
 
 /** Which purchases a question is about. */
 const purchaseFilter = {
@@ -34,6 +34,35 @@ const purchaseFilter = {
   undescribed: z.boolean().optional().describe("Only shops without a kind yet"),
 };
 
+
+const pastDay = z.string().regex(/^(19|20)\d{2}-\d{2}-\d{2}$/).describe("YYYY-MM-DD");
+/** Something bought, borrowed or traded before today. Flat, like a change to the plan. */
+const pastEntry = z.object({
+  ref: ref.optional().describe("What to add to, such as p2. What is there stays, and what you give is added or replaces it. Leave out only for something that isn't there yet"),
+  what: z.enum(["home", "car", "thing", "loan", "line of credit", "stock", "coin"]).optional().describe("For something new. A loan for a home or car goes in the loan of that home or car"),
+  name: name.optional().describe("Not for stocks and coins"),
+  on: pastDay.optional().describe("When it was bought, or the loan began"),
+  price: money.optional().describe("What a home, car or thing cost"),
+  worthNow: money.optional(),
+  sold: z.object({ on: pastDay, price: money }).optional(),
+  loan: z.object({
+    borrowed: money.optional().describe("At the start. Leave out when it's the price less what was put down"),
+    down: money.optional(),
+    interest: rate.optional().describe("Percent a year, when it's known. Left out, it's worked out from borrowed, months and payment"),
+    months: z.number().int().min(1).max(600).optional().describe("The whole term"),
+    payment: money.optional().describe("Each regular payment, when it's known"),
+    every: z.enum(["month", "half month", "two weeks", "week"]).optional(),
+    events: z.array(z.object({
+      what: z.enum(["lump sum", "paid off", "borrowed more", "balance", "new interest", "new payment"]),
+      on: pastDay,
+      amount: money.optional().describe("Not for paid off. balance: what was owed that day"),
+    })).max(200).optional(),
+  }).optional(),
+  ticker: z.string().max(15).optional(),
+  account: z.string().max(80).optional().describe("Where shares or coins are held"),
+  currency: z.enum(["USD", "CAD"]).optional().describe("Of the prices of shares or coins"),
+  trades: z.array(z.object({ do: z.enum(["buy", "sell"]), on: pastDay, units: z.number().positive().max(1e12), price: money.optional().describe("Of one") })).max(150).optional(),
+});
 
 const loan = z.object({
   down: money.describe("Paid up front"),
@@ -86,12 +115,14 @@ export const purchaseQuery = z.object({
 export const assistantTools = {
   show: tool({
     description:
-      "Take the person to a page. Explore is for digging deeper into purchases: give a kind to zoom in on it. The other tools open the right page by themselves, so never call this before them.",
+      "Take the person to a page. Overview lists real purchases and shows net worth over time. Flow draws the plan, or with side actual what was really spent: give a kind to zoom in on it. The other tools open the right page by themselves, so never call this before them.",
     inputSchema: z.object({
       page: z.enum(PAGES),
-      month: month.optional().describe("For transactions"),
-      kind: z.array(z.string().max(80)).max(5).optional().describe('For explore: where to zoom, from broad to narrow, such as ["Food", "Coffee"]'),
-      look: z.enum(["bubbles", "streams", "categories"]).optional().describe("For explore"),
+      range: z.string().max(24).optional().describe("Overview and actual flow, which days: 2026-11, 2026, 3m for the last three months, 2026-10-05..2026-11-20, or all. Leave out to keep what's there"),
+      list: z.enum(["recent", "category"]).optional().describe("Overview: newest first, or by category"),
+      side: z.enum(["planned", "actual"]).optional().describe("Flow"),
+      kind: z.array(z.string().max(80)).max(5).optional().describe('Actual flow: where to zoom, from broad to narrow, such as ["Food", "Coffee"]'),
+      look: z.enum(["bubbles", "streams", "categories"]).optional().describe("Actual flow"),
     }),
   }),
 
@@ -135,6 +166,40 @@ export const assistantTools = {
     }),
   }),
 
+  read_file: tool({
+    description:
+      "Read a file the person attached (f1). Gives numbered lines, or what a picture shows, a part at a time: go on from next. A bank export that the screen calls purchases needs no reading: add_purchases takes it as it is.",
+    inputSchema: z.object({
+      file: ref,
+      from: z.number().int().min(1).max(1_000_000).optional().describe("First line, or page of a scan. Leave out for the start"),
+      find: z.string().max(80).optional().describe("Only lines with all of these words, for one fact in a long file"),
+    }),
+    toModelOutput: ({ output }) => {
+      const { pictures = [], ...rest } = output as ToolResult & { pictures?: { data: string }[] };
+      const value = JSON.parse(JSON.stringify(rest));
+      if (pictures.length === 0) return { type: "json", value };
+      return {
+        type: "content",
+        value: [{ type: "text", text: JSON.stringify(value) }, ...pictures.map(({ data }) => ({ type: "file" as const, mediaType: "image/jpeg", data: { type: "data" as const, data } }))],
+      };
+    },
+  }),
+
+  add_purchases: tool({
+    description:
+      "Add real purchases to Overview: a whole bank export by its reference, or lines you read in a statement, a receipt or the person's message. Leaves out what is there already, and sorts shops it knows. Returns totals to compare with the statement.",
+    inputSchema: z.object({
+      file: ref.optional().describe("Where they come from, also with lines. Without lines, the whole bank export is added"),
+      swap: z.boolean().optional().describe("Only for a bank export whose money in and out on the screen are plainly the wrong way round"),
+      lines: z.array(z.object({
+        on: day,
+        shop: z.string().min(1).max(120).describe("As printed, without reference numbers"),
+        amount: z.number().positive().max(1e9),
+        in: z.boolean().optional().describe("Money that came in: pay, a refund, a payment to the card"),
+      })).max(150).optional().describe("More than 150: the rest in a next call"),
+    }),
+  }),
+
   calculate: tool({
     description:
       "Exact maths. Use it for any sum you can't read straight from a result, several in one call. A step can use the names of earlier steps.",
@@ -170,9 +235,23 @@ export const assistantTools = {
     }),
   }),
 
+  change_past: tool({
+    description:
+      "What happened before today, for Rewind (net worth on any past day): homes, cars, loans with lump sums and balances, lines of credit, shares and coins bought and sold. look lists what is there, sold and paid off included; do that first. read gives all that is known about some. The site shows what you read and asks before it saves or removes, so don't ask as well. undo doesn't cover this.",
+    inputSchema: z.object({
+      look: z.boolean().optional(),
+      read: z.array(ref).max(20).optional(),
+      save: z.array(pastEntry).max(40).optional().describe("Everything from one report or statement in one call. More than 150 trades of one share: the rest in a next call, with its ref"),
+      remove: z.array(ref).max(40).optional(),
+    }),
+  }),
+
   look_ahead: tool({
-    description: "Projected net worth at some points in time, in today's dollars, from the plan, assets and debts. Shows Future.",
-    inputSchema: z.object({ years: list(z.number().min(1).max(50), 8) }),
+    description: "Projected net worth at some points in time, in today's dollars, from the plan, assets and debts. Shows Future, zoomed to the longest. Give months for anything under two years, years for the rest.",
+    inputSchema: z.object({
+      months: list(z.number().int().min(1).max(600), 8).optional(),
+      years: list(z.number().min(1).max(50), 8).optional(),
+    }),
   }),
 
   undo: tool({
@@ -199,6 +278,8 @@ export interface MessageDetails {
   /** Who was asked. */
   model?: string;
   effort?: string;
+  /** Attached to it. For the person: the model hears about files in `screen`. */
+  files?: { name: string; isPicture: boolean }[];
 }
 
 export type AssistantMessage = UIMessage<MessageDetails, never, {

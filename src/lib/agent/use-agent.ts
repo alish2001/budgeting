@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useOwner } from "@/lib/account";
 import { accountBooks } from "@/lib/account-books";
-import { ensureHistory, hasHistory } from "@/lib/account-read";
+import { ensureHistory } from "@/lib/account-read";
 import type { AgentAccess } from "@/lib/agent/access";
 import { findMistake, savesInLab, toolsFor, toReply, type AgentTool } from "@/lib/agent/tools";
 import { offerTools } from "@/lib/agent/web-mcp";
@@ -56,7 +56,6 @@ export function useAgent(access: AgentAccess) {
     const makeDriver = (isInAccount: boolean) => createDriver({
       budget: () => latest.current.budget,
       books: isInAccount ? accountBooks : undefined,
-      hasHistory,
       page: () => latest.current.view,
       apply: (change) => flushSync(change),
       // Whatever our own assistant may do by itself, somebody else's always asks
@@ -67,7 +66,7 @@ export function useAgent(access: AgentAccess) {
     });
 
     // The account only answers questions about purchases for people who have our assistant.
-    // For everyone else they're read into the page first, as Explore does
+    // For everyone else they're read into the page first
     const started = (async () => {
       const response = ownerId ? await callApi("/api/assistant").catch(() => null) : null;
       const isInAccount = Boolean(response?.ok && ((await response.json()) as { isOn?: boolean }).isOn);
@@ -90,9 +89,7 @@ export function useAgent(access: AgentAccess) {
           return { did: "Left it as it was", cancelled: true };
         }
       }
-      // Explore draws every purchase
-      const needsHistory = runs === "show" ? (input as ToolInput<"show">).page === "explore"
-        : !isInAccount && (runs === "query_purchases" || runs === "organize_purchases");
+      const needsHistory = !isInAccount && (runs === "query_purchases" || runs === "organize_purchases");
       if (needsHistory && !await ensureHistory().catch(() => false)) return { did: "That didn’t work", problem: "Couldn’t load the purchase history. Please try again." };
       return driver.run(runs, input);
     }

@@ -38,7 +38,7 @@ export function useTaggedFile({ canPaste, onRead }: { canPaste: boolean; onRead:
       const say = (count: number, what: string) => `${count.toLocaleString("en-US")} ${count === 1 ? "purchase" : "purchases"} ${what}`;
       setMessage(
         [
-          added > 0 && say(added, "from the file went into Transactions."),
+          added > 0 && say(added, "from the file went into Overview."),
           leftOut > 0 && say(leftOut, "in the file didn’t match any of yours."),
           result.skipped > 0 && say(result.skipped, "couldn’t be read."),
         ]

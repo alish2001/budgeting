@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, AudioLines, Check, ChevronDown, Mic, Square } from "lucide-react";
+import { ArrowUp, AudioLines, Check, ChevronDown, Mic, Paperclip, Square } from "lucide-react";
+import { WaitingFiles, type Attachments } from "@/components/assistant/attachments";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -11,10 +12,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { changeSettings, useAssistantSettings } from "@/lib/assistant/settings";
 import { useDictation } from "@/lib/assistant/use-dictation";
+import { ACCEPTED } from "@/lib/assistant/files";
 import type { AssistantState } from "@/lib/assistant/use-assistant";
 import { cn } from "@/lib/utils";
 
 const TALL = 140;
+/** Nobody types this much: it's a statement or a report. */
+const LONG = 1_500;
 const PILL =
   "flex h-8 items-center gap-1 rounded-full px-2.5 text-xs text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11";
 
@@ -110,6 +114,7 @@ export interface ModelOption {
 
 interface ComposerProps {
   assistant: AssistantState;
+  attachments: Attachments;
   models: ModelOption[];
   isFocused: boolean;
   isBrief: boolean;
@@ -120,10 +125,13 @@ interface ComposerProps {
   onTalk?: () => void;
 }
 
-export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, isBrief, onListening, canHear, onTalk }: ComposerProps) {
+export function Composer({ assistant: { say, stop, isBusy }, attachments, models, isFocused, isBrief, onListening, canHear, onTalk }: ComposerProps) {
   const [text, setText] = useState("");
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const pickerRef = useRef<HTMLInputElement>(null);
   const { isManual } = useAssistantSettings();
+  const { ready, isReading } = attachments;
+  const canSend = (text.trim() !== "" || ready.length > 0) && !isReading;
 
   const write = useCallback((said: string) => {
     setText((typed) => (typed.trim() ? `${typed.trimEnd()} ${said}` : said));
@@ -145,9 +153,10 @@ export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, 
   }, [text]);
 
   const submit = () => {
-    if (!text.trim() || isBusy) return;
-    say(text);
+    if (!canSend || isBusy) return;
+    say(text, undefined, ready);
     setText("");
+    attachments.clear();
     onListening(false);
   };
 
@@ -160,6 +169,12 @@ export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, 
       }}
     >
       {dictation.problem && <p role="alert" className="px-1 pb-2 text-xs text-negative">{dictation.problem}</p>}
+      <WaitingFiles attachments={attachments} />
+      {text.length > LONG && (
+        <p role="status" className="px-1 pb-2 text-xs text-muted-foreground">
+          This goes to the AI model you picked, and again with each question until you start a new conversation. ID, card and account numbers are hidden first where they can be recognized. Names and addresses aren’t.
+        </p>
+      )}
       <div className={cn(isBrief && "flex items-end", "rounded-2xl border border-input bg-background transition-shadow focus-within:ring-2 focus-within:ring-ring/60")}>
         <textarea
           ref={fieldRef}
@@ -168,11 +183,17 @@ export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, 
           aria-label="Ask the assistant"
           placeholder={isHearing ? "Listening… press Enter when you’re done" : dictation.state === "writing" ? "Writing it down…" : isBrief ? "What next?" : "Ask, or tell me what to change…"}
           value={text}
-          maxLength={8_000}
+          maxLength={60_000}
           enterKeyHint="send"
           onChange={(event) => {
             setText(event.target.value);
             onListening(event.target.value !== "");
+          }}
+          onPaste={(event) => {
+            // Copied from a spreadsheet or a page, there is a picture of the text as well
+            if (event.clipboardData.files.length === 0 || event.clipboardData.types.includes("text/plain")) return;
+            event.preventDefault();
+            attachments.add([...event.clipboardData.files]);
           }}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -183,6 +204,28 @@ export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, 
           className="block w-full resize-none bg-transparent px-3.5 py-3 text-base leading-snug outline-none placeholder:text-muted-foreground md:text-sm"
         />
         <div className="flex items-center gap-0.5 p-1.5">
+          <button
+            type="button"
+            aria-label="Attach files"
+            title="Attach a CSV, PDF or photo"
+            onClick={() => pickerRef.current?.click()}
+            className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11"
+          >
+            <Paperclip className="size-4" />
+          </button>
+          <input
+            ref={pickerRef}
+            type="file"
+            multiple
+            accept={ACCEPTED}
+            className="hidden"
+            aria-label="Files for the assistant"
+            onChange={({ currentTarget: input }) => {
+              attachments.add([...(input.files ?? [])]);
+              input.value = "";
+              fieldRef.current?.focus({ preventScroll: true });
+            }}
+          />
           {!isBrief && <Choice
             label="Changes"
             value={isManual ? "manual" : "auto"}
@@ -206,7 +249,7 @@ export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, 
               {isHearing ? <Check className="size-4" /> : <Mic className="size-4" />}
             </button>
           )}
-          {!isBusy && onTalk && !text.trim() && !isHearing ? (
+          {!isBusy && onTalk && !text.trim() && attachments.items.length === 0 && !isHearing ? (
             <button type="button" onClick={onTalk} aria-label="Talk out loud" title="Talk out loud" className="flex size-8 items-center justify-center rounded-full bg-(--assistant) text-white outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 pointer-coarse:size-11">
               <AudioLines className="size-4" />
             </button>
@@ -215,7 +258,7 @@ export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, 
               <Square className="size-3 fill-current" />
             </button>
           ) : (
-            <button type="submit" disabled={!text.trim()} aria-label="Send" className="flex size-8 items-center justify-center rounded-full bg-(--assistant) text-white outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-35 pointer-coarse:size-11">
+            <button type="submit" disabled={!canSend} aria-label="Send" className="flex size-8 items-center justify-center rounded-full bg-(--assistant) text-white outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-35 pointer-coarse:size-11">
               <ArrowUp className="size-4" />
             </button>
           )}

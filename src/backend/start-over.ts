@@ -9,7 +9,7 @@ import { createDefaultPlan } from "@/lib/budget-plan";
  */
 const EMPTIED = [
   "source_records", "imports", "purchase_change_rows", "purchase_changes", "transactions", "plans", "saved_plans", "merchants", "tags", "tag_angles",
-  "accounts", "categories", "app_ids",
+  "accounts", "categories", "app_ids", "own_prices",
 ];
 
 /**

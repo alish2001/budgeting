@@ -111,6 +111,27 @@ describe("a conversation", () => {
     expect(await response.text()).toContain('"toolName":"calculate"');
   });
 
+  test("goes on when it began before pages got other names", async () => {
+    const me = await person();
+    await setAccess(database, me, { isOn: true });
+    const shown = { type: "tool-show", toolCallId: "a", state: "output-available", input: { page: "explore", kind: ["Food"] }, output: { did: "Opened Food" } };
+    const response = await say(me, [said("user", "Show my food"), { id: "2", role: "assistant", parts: [shown] }, said("user", "What's 2 + 2?")]);
+    expect(response.status).toBe(200);
+  });
+
+  test("takes the pictures a page makes from files, and nothing else in their place", async () => {
+    const me = await person();
+    await setAccess(database, me, { isOn: true });
+    const withPictures = (...pictures: unknown[]) => say(me, [said("user", "What's 2 + 2?"), { id: "2", role: "assistant", parts: [
+      { type: "tool-read_file", toolCallId: "a", state: "output-available", input: { file: "f1" }, output: { did: "Read it", pictures } },
+    ] }]);
+    const picture = { data: `/9j/${"A".repeat(300_000)}` };
+    expect((await withPictures(picture)).status).toBe(200);
+    expect((await withPictures(picture, picture, picture, picture, picture)).status).toBe(413);
+    expect((await withPictures({ data: "https://example.com/a.jpg" })).status).toBe(413);
+    expect((await withPictures({ data: `/9j/${"A".repeat(950_000)}` })).status).toBe(413);
+  });
+
   test("not when it's off, made up, or pretending to be us", async () => {
     const me = await person();
     expect((await say(me, [said("user", "Hello")])).status).toBe(403);

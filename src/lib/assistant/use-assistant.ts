@@ -5,11 +5,13 @@ import { DefaultChatTransport, lastAssistantMessageIsCompleteWithToolCalls } fro
 import { createDriver, type Driver, type Question } from "@/lib/assistant/drive";
 import { describePurchases } from "@/lib/assistant/look";
 import { readSettings } from "@/lib/assistant/settings";
+import { describeFiles, forgetFiles, type AttachedFile, type ReadFile } from "@/lib/assistant/files";
+import { hideNumbers } from "@/lib/assistant/hide-numbers";
 import { flyHome, pointAt, setBoard } from "@/lib/assistant/stage";
 import type { AssistantMessage, ToolName } from "@/lib/assistant/tools";
 import { forgetToken, getToken } from "@/lib/api";
 import { accountBooks } from "@/lib/account-books";
-import { ensureHistory, hasHistory } from "@/lib/account-read";
+import { accountPast } from "@/lib/account-past";
 import { useBudget } from "@/lib/budget-context";
 import { useDashboardView } from "@/lib/url-state";
 
@@ -63,6 +65,9 @@ function startSummary(run: string) {
 }
 const readSummary = async (run?: string) => (summary?.run === run ? summary?.text : undefined);
 
+/** Nothing on the page to watch. */
+const QUIET: string[] = ["query_purchases", "calculate", "read_file"] satisfies ToolName[];
+
 /** The conversation, and the driver that carries out what comes back. */
 export function useAssistant() {
   const budget = useBudget();
@@ -78,12 +83,15 @@ export function useAssistant() {
   const [isStopped, setIsStopped] = useState(false);
   const stopped = useRef(false);
 
+  /** Only here, until a new conversation or the page is closed. */
+  const files = useRef<AttachedFile[]>([]);
   const driver = useRef<Driver | null>(null);
   const getDriver = useCallback((): Driver => {
     driver.current ??= createDriver({
       budget: () => latest.current.budget,
       books: accountBooks,
-      hasHistory,
+      past: accountPast,
+      files: () => files.current,
       page: () => latest.current.view,
       apply: (change) => flushSync(change),
       isManual: () => readSettings().isManual,
@@ -111,7 +119,7 @@ export function useAssistant() {
           // The same all through a request, whatever is picked meanwhile
           const { model, effort, run, screen } = messages.findLast(({ role }) => role === "user")?.metadata ?? {};
           const purchases = await readSummary(run);
-          return { body: { messages: trimConversation(messages, purchases ? `${screen}\n${purchases}` : screen), model, effort } };
+          return { body: { messages: forgetFiles(trimConversation(messages, purchases ? `${screen}\n${purchases}` : screen)), model, effort } };
         },
       }),
     [],
@@ -126,13 +134,9 @@ export function useAssistant() {
       if (toolCall.dynamic) return;
       const { toolName, toolCallId, input } = toolCall;
       setWorking((count) => count + 1);
-      if (toolName !== "query_purchases" && toolName !== "calculate" || JSON.stringify(input).includes('"present"')) setIsFolded(true);
+      if (!QUIET.includes(toolName) || JSON.stringify(input).includes('"present"')) setIsFolded(true);
       queue.current = queue.current.then(async () => {
-        // Explore draws every purchase. Everything else is asked where the purchases are.
-        const needsHistory = toolName === "show" && (input as { page?: string })?.page === "explore";
-        const output = needsHistory && !await ensureHistory().catch(() => false)
-          ? { did: "Couldn’t load purchase history", problem: "Please try again." }
-          : await getDriver().run(toolName as ToolName, input);
+        const output = await getDriver().run(toolName as ToolName, input);
         setWorking((count) => count - 1);
         void chat.addToolOutput({ tool: toolName, toolCallId, output });
       });
@@ -157,18 +161,20 @@ export function useAssistant() {
   }, [isBusy, endRun]);
 
   /** `aloud` when it's talked over instead of typed, with what the voice said meanwhile. */
-  const say = (text: string, aloud?: { spoken: string }) => {
-    const said = text.trim();
+  const say = (text: string, aloud?: { spoken: string }, attached: ReadFile[] = []) => {
+    const said = hideNumbers(text.trim()) || (attached.length > 0 ? `Have a look at ${attached.length === 1 ? "this" : "these"}.` : "");
     if (!said || isBusy) return;
+    for (const file of attached) files.current.push({ ...file, ref: `f${files.current.length + 1}` });
     stopped.current = false;
     setIsStopped(false);
     clearError();
     const { model, effort } = readSettings();
     const run = crypto.randomUUID();
     beginRun(run, said.length > 40 ? `${said.slice(0, 39).trimEnd()}…` : said);
-    const screen = getDriver().describeScreen();
+    const screen = getDriver().describeScreen() + describeFiles(files.current);
     startSummary(run);
-    void sendMessage({ text: said, metadata: { screen: screen + (aloud ? describeTalk(aloud.spoken) : ""), run, model, effort } });
+    void sendMessage({ text: said, metadata: { screen: screen + (aloud ? describeTalk(aloud.spoken) : ""), run, model, effort,
+      ...(attached.length > 0 && { files: attached.map(({ name, content }) => ({ name, isPicture: content.kind === "pictures" })) }) } });
   };
 
   const halt = () => {
@@ -183,6 +189,7 @@ export function useAssistant() {
     setIsStopped(false);
     setIsFolded(false);
     setMessages([]);
+    files.current = [];
     setBoard(null);
     clearError();
   };

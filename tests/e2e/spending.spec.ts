@@ -34,23 +34,27 @@ async function importBank(page: Page) {
   await expect(page.getByRole("dialog")).toHaveCount(0);
 }
 
+const byCategory = (page: Page) => page.getByRole("radio", { name: "By category" }).click();
+
 test.beforeEach(async ({ page }) => openSample(page));
 
 test("import a bank file, sort a shop once, and see it against the plan", async ({ page }) => {
   // Plan says nothing about transactions until there are some.
   await expect(page.getByText(/actually spent/i)).toHaveCount(0);
-  await page.getByRole("button", { name: "Transactions" }).click();
-  await expect(page).toHaveURL(/view=transactions&month=2026-12/);
+  await page.getByRole("radio", { name: "Overview" }).first().click();
+  await expect(page).toHaveURL(/view=overview/);
   await importBank(page);
 
   const main = page.getByRole("main");
   await expect(main).toContainText("$2,429");
   const unsorted = page.getByRole("region", { name: "To sort" });
+  await unsorted.getByRole("button", { name: /^2 to sort/ }).click();
   await expect(unsorted.getByRole("listitem")).toHaveCount(2);
   await unsorted.getByLabel("Where ACME WIDGETS 14 belongs").selectOption({ label: "Hobbies" });
   await expect(unsorted.getByRole("listitem")).toHaveCount(1);
 
-  const plan = page.getByRole("region", { name: "Planned and actual" });
+  await byCategory(page);
+  const plan = page.getByRole("region", { name: "Transactions" });
   await plan.getByRole("button", { name: /^Wants/ }).click();
   await expect(plan.getByText("$100 of $120")).toBeVisible();
   // Pay and the card payment are set aside, not spent.
@@ -111,22 +115,27 @@ async function shareLink(page: Page, note?: string): Promise<string> {
 
 test("type a purchase, then correct and remove it", async ({ page }) => {
   await page.goto("/?view=transactions&month=2026-12");
+  await expect(page.getByLabel("Add a purchase")).toBeVisible();
   await page.keyboard.press("n");
   await expect(page.getByLabel("Add a purchase")).toBeFocused();
   await page.keyboard.type("Groceries 40");
   await page.keyboard.press("Enter");
-  const needs = page.getByRole("region", { name: "Planned and actual" }).getByRole("button", { name: /^Needs/ });
-  await expect(needs).toContainText("$40 of");
-  await needs.click();
-  await page.getByRole("button", { name: /Dec 22 Groceries/ }).click();
+  await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
+  await byCategory(page);
+  const list = page.getByRole("region", { name: "Transactions" });
+  await expect(list.getByRole("button", { name: /^Needs/ })).toContainText("$40 of");
+  // Every level opens the same way, down to the purchase.
+  await list.getByRole("button", { name: /^Needs/ }).click();
+  await list.getByRole("button", { name: /^Groceries.*of/ }).click();
+  await list.getByRole("button", { name: /Groceries\s*Dec 22/ }).click();
   await page.getByRole("button", { name: "Remove Groceries" }).click();
   await expect(page.getByText(/Nothing for December yet/)).toBeVisible();
 });
 
 test("months, going back, and a file that isn’t one", async ({ page }) => {
   await page.goto("/?view=transactions&month=2026-12");
-  await expect(page.getByRole("button", { name: "Next month" })).toBeDisabled();
-  await page.getByRole("button", { name: "Previous month" }).click();
+  await expect(page.getByRole("button", { name: "Later" })).toBeDisabled();
+  await page.getByRole("button", { name: "Earlier" }).click();
   await expect(page.getByRole("main")).toContainText("November 2026");
 
   await page.getByRole("button", { name: "Import", exact: true }).click();
@@ -136,7 +145,7 @@ test("months, going back, and a file that isn’t one", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
-  await page.keyboard.press("1");
+  await page.keyboard.press("2");
   await expect(page).not.toHaveURL(/month=/);
   await expect(page.getByRole("button", { name: /^Edit Rent/ })).toBeVisible();
 });
@@ -144,7 +153,10 @@ test("months, going back, and a file that isn’t one", async ({ page }) => {
 test("fits a narrow phone", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await importBank(page);
-  await page.getByRole("region", { name: "Planned and actual" }).getByRole("button", { name: /^Needs/ }).click();
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await byCategory(page);
+  await page.getByRole("region", { name: "Transactions" }).getByRole("button", { name: /^Needs/ }).click();
   await page.waitForTimeout(400);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
 });
@@ -161,10 +173,12 @@ test("mark a transfer, link its other side, and take them apart", async ({ page 
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const main = page.getByRole("main");
   await expect(main).toContainText("$540");
+  await page.getByRole("button", { name: /^2 to sort|^1 to sort/ }).click();
   await page.getByLabel("Where QUESTBANK belongs").selectOption({ label: "Transfer between my accounts" });
   await expect(page.getByText("Marked QUESTBANK as a transfer")).toBeVisible();
   await expect(main).not.toContainText("$540");
 
+  await byCategory(page);
   const transfers = page.getByRole("region", { name: "Transfers" });
   const rest = page.getByRole("button", { name: /^Not counted/ });
   await transfers.getByRole("button", { name: "Transfers 1 · $500" }).click();
@@ -207,14 +221,58 @@ test("a transfer to a planned debt counts as its payment", async ({ page }) => {
   });
   await page.getByRole("button", { name: "Import 2" }).click();
   await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: /to sort/ }).click();
   const picker = page.getByLabel("Where LOAN 4411 belongs");
   // Its own option, under “Transfer to”: Rent is also a place to sort purchases.
   const toRent = picker.locator("optgroup[label='Transfer to'] option", { hasText: "Rent" });
   await picker.selectOption((await toRent.getAttribute("value"))!);
 
   await expect(page.getByRole("region", { name: "Transfers" })).toHaveCount(0);
-  const plan = page.getByRole("region", { name: "Planned and actual" });
+  await byCategory(page);
+  const plan = page.getByRole("region", { name: "Transactions" });
   await plan.getByRole("button", { name: /^Needs/ }).click();
+  await plan.getByRole("button", { name: /^Housing/ }).click();
   await expect(plan.getByText("$1,800 of $1,850")).toBeVisible();
   await expect(page.getByRole("main")).toContainText("$1,840");
+});
+
+test("the newest come first, and the icon says where each one went and changes it", async ({ page }) => {
+  await importBank(page);
+  const list = page.getByRole("region", { name: "Transactions" });
+  const lines = list.locator("[data-transaction]");
+  await expect(lines.first()).toContainText("TTC PRESTO");
+  await expect(lines.last()).toContainText("RENT DECEMBER");
+
+  const netflix = lines.filter({ hasText: "NETFLIX" });
+  await netflix.getByRole("button", { expanded: false }).click();
+  const pill = netflix.getByLabel("Where NETFLIX.COM belongs");
+  await expect(pill.locator("option:checked")).toHaveText("Subscriptions");
+  await pill.selectOption({ label: "Hobbies" });
+  await expect(page.getByText("Sorted NETFLIX.COM")).toBeVisible();
+  await expect(netflix).toContainText("Hobbies");
+});
+
+test("longer stretches, and the plan for as long", async ({ page }) => {
+  await importBank(page);
+  const main = page.getByRole("main");
+  const planned = async () => Number((await main.innerText()).match(/the \$([\d,]+) you planned/)![1].replaceAll(",", ""));
+  const month = await planned();
+  await page.getByRole("button", { name: /^Dates/ }).click();
+  await page.getByRole("button", { name: "Last 3 months" }).click();
+  await expect(main).toContainText("Spent in the last 3 months so far");
+  expect(Math.abs((await planned()) - month * 3)).toBeLessThanOrEqual(3);
+  await expect(main).toContainText("$2,429");
+});
+
+test("net worth is a tap away, with what it’s made of", async ({ page }) => {
+  await page.keyboard.press("1");
+  await page.getByRole("radio", { name: /^Net worth/ }).click();
+  await page.getByRole("button", { name: "Something you own" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("Savings account");
+  await dialog.getByLabel(/worth/i).first().fill("12000");
+  await dialog.getByRole("button", { name: "Add asset" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: /^Net worth/ })).toContainText("$12,000");
+  await expect(page.getByRole("region", { name: "Spending and net worth" }).getByRole("listitem")).toContainText("Cash $12,000");
 });

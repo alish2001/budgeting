@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Minus, Undo2, X } from "lucide-react";
+import { SentFiles } from "@/components/assistant/attachments";
 import { AnswerPicture } from "@/components/assistant/answer";
 import { toBlocks, type Step } from "@/components/assistant/steps";
 import { Words } from "@/components/assistant/words";
@@ -37,7 +38,7 @@ export function AskCard({ asked }: { asked: NonNullable<AssistantState["asked"]>
   return (
     <motion.div {...RISE} role="group" aria-label={asked.title} className="rounded-xl border border-border bg-background p-3">
       <p className="font-medium">{asked.title}</p>
-      <ul className="mt-1.5 max-h-40 space-y-0.5 overflow-y-auto text-[0.8125rem] text-muted-foreground">
+      <ul className="mt-1.5 max-h-60 space-y-0.5 overflow-y-auto text-[0.8125rem] text-muted-foreground">
         {asked.lines.map((line, index) => <li key={index} className="break-words">{line}</li>)}
       </ul>
       <div className="mt-3 flex gap-2">
@@ -103,9 +104,12 @@ export function Conversation({ assistant, ideas, isBrief }: ConversationProps) {
           const isLast = index === shown.length - 1;
           if (message.role === "user") {
             return (
-              <motion.p key={message.id} {...RISE} className="ml-auto max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-muted px-3.5 py-2">
-                {message.parts.map((part) => (part.type === "text" ? part.text : "")).join("")}
-              </motion.p>
+              <motion.div key={message.id} {...RISE} className="flex flex-col gap-1.5">
+                {message.metadata?.files && <SentFiles files={message.metadata.files} />}
+                <p className="ml-auto max-h-72 max-w-[85%] overflow-y-auto whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-muted px-3.5 py-2">
+                  {message.parts.map((part) => (part.type === "text" ? part.text : "")).join("")}
+                </p>
+              </motion.div>
             );
           }
           const blocks = toBlocks(message, isLast && isBusy);
