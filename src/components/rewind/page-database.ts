@@ -35,7 +35,7 @@ export function openPageDatabase(onProgress: (step: number) => void): { source: 
   return {
     source: {
       history: ask("history"), holdings: ask("holdings"), moments: ask("moments"), priceGaps: ask("priceGaps"), facts: ask("facts"),
-      spending: ask("spending"), rewind: ask("rewind"), past: ask("past"), savePast: ask("savePast"), removePast: ask("removePast"), sql: ask("sql"),
+      spending: ask("spending"), rewind: ask("rewind"), pastList: ask("pastList"), past: ask("past"), savePast: ask("savePast"), removePast: ask("removePast"), sql: ask("sql"),
     },
     close: () => worker.terminate(),
   };

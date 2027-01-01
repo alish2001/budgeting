@@ -5,11 +5,12 @@ import { DefaultChatTransport, lastAssistantMessageIsCompleteWithToolCalls } fro
 import { createDriver, type Driver, type Question } from "@/lib/assistant/drive";
 import { describePurchases } from "@/lib/assistant/look";
 import { readSettings } from "@/lib/assistant/settings";
+import { hideNumbers } from "@/lib/assistant/hide-numbers";
 import { flyHome, pointAt, setBoard } from "@/lib/assistant/stage";
 import type { AssistantMessage, ToolName } from "@/lib/assistant/tools";
 import { forgetToken, getToken } from "@/lib/api";
 import { accountBooks } from "@/lib/account-books";
-import { ensureHistory, hasHistory } from "@/lib/account-read";
+import { accountPast } from "@/lib/account-past";
 import { useBudget } from "@/lib/budget-context";
 import { useDashboardView } from "@/lib/url-state";
 
@@ -83,7 +84,7 @@ export function useAssistant() {
     driver.current ??= createDriver({
       budget: () => latest.current.budget,
       books: accountBooks,
-      hasHistory,
+      past: accountPast,
       page: () => latest.current.view,
       apply: (change) => flushSync(change),
       isManual: () => readSettings().isManual,
@@ -128,11 +129,7 @@ export function useAssistant() {
       setWorking((count) => count + 1);
       if (toolName !== "query_purchases" && toolName !== "calculate" || JSON.stringify(input).includes('"present"')) setIsFolded(true);
       queue.current = queue.current.then(async () => {
-        // Explore draws every purchase. Everything else is asked where the purchases are.
-        const needsHistory = toolName === "show" && (input as { page?: string })?.page === "explore";
-        const output = needsHistory && !await ensureHistory().catch(() => false)
-          ? { did: "Couldn’t load purchase history", problem: "Please try again." }
-          : await getDriver().run(toolName as ToolName, input);
+        const output = await getDriver().run(toolName as ToolName, input);
         setWorking((count) => count - 1);
         void chat.addToolOutput({ tool: toolName, toolCallId, output });
       });
@@ -158,7 +155,7 @@ export function useAssistant() {
 
   /** `aloud` when it's talked over instead of typed, with what the voice said meanwhile. */
   const say = (text: string, aloud?: { spoken: string }) => {
-    const said = text.trim();
+    const said = hideNumbers(text.trim());
     if (!said || isBusy) return;
     stopped.current = false;
     setIsStopped(false);

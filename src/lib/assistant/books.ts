@@ -22,6 +22,8 @@ export interface Books {
   openMonth(month: string): Promise<void>;
   /** Everything here has reached wherever it's kept. */
   finish(): Promise<void>;
+  /** Reads again what the account changed by itself. */
+  reread?(): Promise<void>;
 }
 
 /** Something to tell the person, or the model. */

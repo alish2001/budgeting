@@ -181,6 +181,39 @@ test.describe("purchases, in the account instead of on the page", () => {
     await expect(page.getByText("Coffee fund").first()).toBeVisible();
   });
 
+  test("a pasted loan is shown, saved and then there, in net worth and in the plan", async ({ page }) => {
+    await start(page);
+    const loan = { borrowed: 48_000, interest: 6.99, months: 48, events: [{ what: "lump sum", on: "2024-01-20", amount: 20_000 }] };
+    const bought = new Date(Date.now() - 400 * 86_400_000).toISOString().slice(0, 10);
+    await play(page, [
+      ["change_past", { look: true }],
+      ["change_past", { save: [{ what: "car", name: "Camper van", on: bought, price: 60_000, loan: { ...loan, events: [] } }, { what: "loan", name: "Boat loan", on: "2023-01-10", loan: { ...loan, events: [...loan.events, { what: "paid off", on: "2024-06-01" }] } }] }],
+    ]);
+    await eye(page).click();
+    await say(page, "Here is my credit report. SIN 046 454 286");
+    await expect(page.getByText("SIN [hidden]")).toBeVisible();
+    await expect(page.getByText(/Boat loan.*paid off Jun 1, 2024/)).toBeVisible();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("All finished")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Rewind" })).toBeVisible();
+    await page.goto("/");
+    await expect(page.getByText("Camper van loan").first()).toBeVisible();
+    await expect(page.getByText("Boat loan")).toBeHidden();
+    await page.goto("/rewind");
+    await expect(page.getByText("Camper van").first()).toBeVisible();
+  });
+
+  test("shows a kind in Flow for the days that were asked for, reading only those", async ({ page }) => {
+    const sent = await start(page);
+    await play(page, [["show", { page: "flow", range: month(2), kind: ["Coffee"] }]]);
+    await eye(page).click();
+    await say(page, "Show my coffee two months ago");
+    await expect(page.getByText("All finished")).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`range=${month(2)}`));
+    await expect(page.getByText(/^2 purchases/)).toBeVisible();
+    expect(sent.filter((request) => request.includes("all"))).toEqual([]);
+  });
+
   test("undoing keeps what another device changed since", async ({ page, context }) => {
     await start(page);
     await play(page, [...FUND]);

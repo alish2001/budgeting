@@ -157,6 +157,7 @@ function Figure({ isChosen, onChoose, label, shortLabel, value, children }: {
       type="button"
       role="radio"
       aria-checked={isChosen}
+      data-figure={shortLabel}
       onClick={onChoose}
       className={cn(
         "group rounded-lg text-left outline-none transition-opacity duration-200 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-8 focus-visible:ring-offset-background",

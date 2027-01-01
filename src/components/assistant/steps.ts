@@ -9,6 +9,7 @@ const DOING: Record<ToolName, string> = {
   calculate: "Doing the maths",
   try_in_lab: "Playing it through in Lab",
   look_ahead: "Looking ahead",
+  change_past: "Looking back",
   undo: "Undoing",
 };
 

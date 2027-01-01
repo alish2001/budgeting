@@ -458,7 +458,7 @@ export function BackendSync() {
   }, [catchUp]);
 
   useEffect(() => {
-    setHistoryLoader({ load: () => load("all"), isLoaded: () => loaded.current.has("all") });
+    setHistoryLoader({ load: () => load("all") });
     return () => setHistoryLoader(null);
   }, [load]);
 
@@ -529,6 +529,7 @@ export function BackendSync() {
         if (!await load(month)) throw new BooksProblem(UNREACHABLE);
       },
       finish: () => inStep(async () => undefined),
+      reread: catchUp,
     });
     return () => setAccountBooks(null);
   }, [alone, getInStep, catchUp, agree, openStored, getLoaded, followAccount, pull, load]);

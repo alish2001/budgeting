@@ -1,5 +1,5 @@
 import type { Database } from "@/backend/db";
-import { readPast, removePast, savePast, type Past, type PastRef } from "@/backend/past";
+import { listPast, readPast, removePast, savePast, type Past, type PastRef } from "@/backend/past";
 import {
   getAccountFacts, getHoldings, getMoments, getPriceGaps, getSpendingByTag, getWorthHistory, getWorthSeries,
 } from "@/backend/queries";
@@ -27,6 +27,7 @@ export function createMoneySource(database: Database, userId: string, today: str
     rewind: () => ask(async (db) => ({
       ...(await getWorthSeries(db, today, REWIND_POINTS)), moments: await getMoments(db), gaps: await getPriceGaps(db), facts: await getAccountFacts(db),
     })),
+    pastList: () => ask((db) => listPast(db, today)),
     past: (ref: PastRef) => ask((db) => readPast(db, ref)),
     savePast: (past: Past) => savePast(database, userId, past, today),
     removePast: (ref: PastRef) => removePast(database, userId, ref, today),
@@ -46,6 +47,6 @@ export function createRemoteSource(): MoneySource {
   };
   return {
     history: send("history"), holdings: send("holdings"), moments: send("moments"), priceGaps: send("priceGaps"), facts: send("facts"),
-    spending: send("spending"), rewind: send("rewind"), past: send("past"), savePast: send("savePast"), removePast: send("removePast"),
+    spending: send("spending"), rewind: send("rewind"), pastList: send("pastList"), past: send("past"), savePast: send("savePast"), removePast: send("removePast"),
   };
 }
