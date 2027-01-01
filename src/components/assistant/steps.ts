@@ -6,6 +6,8 @@ const DOING: Record<ToolName, string> = {
   change_plan: "Changing your plan",
   query_purchases: "Looking through your purchases",
   organize_purchases: "Organizing purchases",
+  read_file: "Reading the file",
+  add_purchases: "Adding purchases",
   calculate: "Doing the maths",
   try_in_lab: "Playing it through in Lab",
   look_ahead: "Looking ahead",

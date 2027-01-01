@@ -1,5 +1,6 @@
 import type { AssetKind, BudgetLineItem, BudgetPlan, IncomeItem, StockGrant, Vesting } from "@/types/budget";
 import { calculate } from "@/lib/assistant/calculate";
+import { readPart, sumBank, type AttachedFile } from "@/lib/assistant/files";
 import { describeListing, readEntry, toDetails, type PastBooks } from "@/lib/assistant/past";
 import { flyTo, playInLab, pointAt, setBoard, showAhead, showInExplore } from "@/lib/assistant/stage";
 import { BooksProblem, type Books, type Change as PurchaseChange } from "@/lib/assistant/books";
@@ -7,11 +8,11 @@ import { createLocalBooks } from "@/lib/assistant/local-books";
 import { describePlan, describeScreen, Refs, toBookQuery, toBriefMoves, withRefs, type Answer } from "@/lib/assistant/look";
 import type { ToolInput, ToolName, ToolResult } from "@/lib/assistant/tools";
 import { getNetWorth, getNetWorthOutlook, guessAssetKind } from "@/lib/assets";
-import { localToday } from "@/lib/bank-csv";
+import { localToday, type BankRow } from "@/lib/bank-csv";
 import type { BudgetContextType } from "@/lib/budget-context";
 import { createId, getCategoryPath, getSubtreeCategoryIds, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
 import { getOwnAccounts } from "@/lib/transfers";
-import { describeRange, getScope, isInRange, readRange } from "@/lib/date-range";
+import { describeRange, getScope, isInRange, rangeBetween, readRange } from "@/lib/date-range";
 import { setCollapsed } from "@/lib/collapsed-sections";
 import { getInterestPlusExtra, suggestDebtCategory } from "@/lib/debt";
 import {
@@ -30,7 +31,7 @@ import { toScenario } from "@/lib/lab-request";
 import { getLabBasis, getProjection } from "@/lib/lab-share";
 import { PastProblem } from "@/lib/past-problem";
 import { getMonthlyContribution, projectNetWorth } from "@/lib/projection";
-import { CATEGORY_SEPARATOR, isTransferTarget, NOT_SPENDING, removeTransactions, TRANSFER, transferWith } from "@/lib/spending";
+import { addRows, CATEGORY_SEPARATOR, findTwins, isTransferTarget, NOT_SPENDING, removeTransactions, TRANSFER, transferWith } from "@/lib/spending";
 import { describeGrant, describeNext, toVesting, type StockAsk } from "@/lib/stock";
 import { cleanTicker, findStockPrice } from "@/lib/stock-price";
 import { openFlow, openOverview, readRangeFor, setDashboardView, setListShape, type DashboardView } from "@/lib/url-state";
@@ -50,6 +51,8 @@ export interface Host {
   books?: Books;
   /** What happened before, which only an account keeps. */
   past?: PastBooks;
+  /** What the person attached to this conversation. */
+  files?: () => AttachedFile[];
   /** Runs a change and has the page show it before going on. */
   apply: (change: () => void) => void;
   ask: (question: Question) => Promise<boolean>;
@@ -732,6 +735,88 @@ export function createDriver(host: Host) {
     };
   }
 
+  // -------------------------------------------------------------------------
+  // Files
+  // -------------------------------------------------------------------------
+
+  function findFile(said: string): AttachedFile {
+    const files = host.files?.() ?? [];
+    const file = files.find(({ ref }) => ref === said.trim().toLowerCase());
+    if (!file) throw new Problem(files.length === 0 ? "No file is attached. The person can add one with the paperclip." : `There’s no file ${said}. There is ${files.map(({ ref }) => ref).join(", ")}.`);
+    return file;
+  }
+
+  function readFile({ file: said, from, find }: ToolInput<"read_file">): ToolResult {
+    const file = findFile(said);
+    const part = readPart(file, { from, find });
+    if (!part) throw new Problem(find ? `Nothing in ${said} has all of those words${from ? ` from line ${from} on` : ""}. Try fewer words.` : `${said} ends before that.`);
+    return { did: `Read ${file.name.slice(0, 40)}`, ...part };
+  }
+
+  /** Which file each was added from, so that the next part of a statement isn't taken for the last. */
+  const addedFrom = new Map<string, string>();
+
+  async function addPurchases({ file: said, swap = false, lines = [] }: ToolInput<"add_purchases">): Promise<Job> {
+    const file = said ? findFile(said) : null;
+    const bank = file && "bank" in file.content ? file.content.bank : undefined;
+    const source = file?.ref ?? "";
+    const isWhole = lines.length === 0;
+    if (isWhole && !bank) throw new Problem(file ? `${said} isn’t a bank export the page can take as it is. Use read_file, then give its purchases as lines.` : "Give a file or lines.");
+    const rows: BankRow[] = isWhole
+      ? bank!.rows.map((row) => (swap ? { ...row, amount: -row.amount } : row))
+      : lines.map(({ on, shop, amount, in: isIn }) => ({ date: on, label: shop.replace(/\s+/g, " ").trim(), amount: isIn ? -amount : amount }));
+    const today = localToday();
+    const { first, last } = sumBank({ rows });
+    const late = isWhole ? undefined : rows.find(({ date }) => date > today);
+    if (late) throw new Problem(`${late.date} hasn’t happened yet. Check the year on the statement.`);
+
+    // A few days around it, as banks post the same purchase on different days
+    const around = (day: string, by: number) => new Date(Date.parse(`${day}T00:00:00Z`) + by * 86_400_000).toISOString().slice(0, 10);
+    const range = rangeBetween(around(first, -3), around(last, 3));
+    await books.openMonth(range ? getScope(range) : "all");
+    const work = () => {
+      // A statement and an export name shops differently, so lines that were read are compared more loosely
+      const twins = isWhole ? null : findTwins(rows, log().transactions.filter(({ id }) => addedFrom.get(id) !== source));
+      const result = addRows(log(), plan(), twins ? rows.filter((row) => !twins.has(row)) : rows);
+      return { ...result, duplicates: result.duplicates + (twins?.size ?? 0) };
+    };
+    const { added, duplicates } = work();
+    if (added.length === 0) throw new Problem(`All ${rows.length} of them are there already, so nothing was added.`);
+    const newest = added.reduce((latest, row) => (row.date > latest.date ? row : latest));
+    const { spent, moneyIn } = sumBank({ rows: added });
+    const did = `Added ${plural(added.length, "purchase")}`;
+    let done = { added, duplicates };
+    return {
+      page: () => openOverview(newest.date.slice(0, 7)),
+      question: `Add ${plural(added.length, "purchase")}?`,
+      lines: [
+        `${formatMoney(spent)} out${moneyIn > 0 ? ` and ${formatMoney(moneyIn)} in` : ""}, ${first} to ${last}`,
+        ...[...added].sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)).slice(0, 8).map(({ date, label, amount }) => `${date} ${label}: ${formatMoney(Math.abs(amount))}${amount < 0 ? " in" : ""}`),
+        ...(added.length > 8 ? [`and ${added.length - 8} more`] : []),
+        ...(duplicates > 0 ? [`${duplicates} already here, so left out`] : []),
+      ],
+      yes: "Add",
+      commit: async () => {
+        // Again, in case something changed while the person was asked
+        const result = work();
+        done = result;
+        host.apply(() => host.budget().updateSpending(result.log, did));
+        for (const { id } of result.added) addedFrom.set(id, source);
+        if (file) file.isImported = true;
+      },
+      steps: [() => {
+        const shown = done.added.find(({ date }) => date === newest.date);
+        return shown ? `[data-transaction="${shown.id}"]` : null;
+      }],
+      did,
+      details: () => ({
+        added: done.added.length, alreadyThere: done.duplicates, givenInAll: sumBank({ rows }), addedOnly: { spent, moneyIn },
+        notSortedYet: done.added.filter(({ target }) => target === undefined).length,
+        ...(isWhole && bank!.unreadable > 0 && { linesThatCouldNotBeRead: bank!.unreadable }),
+      }),
+    };
+  }
+
   async function carryOut(job: Job): Promise<ToolResult> {
     const { steps, did, details } = job;
     if (host.isManual() || job.alwaysAsks) {
@@ -979,6 +1064,10 @@ export function createDriver(host: Host) {
         }
       case "organize_purchases":
         return carryOut(await organize(input as ToolInput<"organize_purchases">));
+      case "read_file":
+        return readFile(input as ToolInput<"read_file">);
+      case "add_purchases":
+        return carryOut(await addPurchases(input as ToolInput<"add_purchases">));
       case "query_purchases":
         return ask(input as ToolInput<"query_purchases">);
       case "calculate": {
