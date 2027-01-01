@@ -53,13 +53,16 @@ export function setDashboardView(view: DashboardView): void {
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
-/** Going from month to month doesn't fill up the back button. */
-export function openOverview(month = localToday().slice(0, 7)): void {
+/**
+ * For a month, or any other days an address can hold. Going from month to month doesn't
+ * fill up the back button.
+ */
+export function openOverview(range = localToday().slice(0, 7)): void {
   const url = new URL(window.location.href);
   const isOpen = readView() === "overview";
   url.searchParams.delete("month");
   url.searchParams.set("view", "overview");
-  url.searchParams.set("range", month);
+  url.searchParams.set("range", range);
   window.history[isOpen ? "replaceState" : "pushState"](null, "", url.pathname + url.search);
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
@@ -92,6 +95,12 @@ function readRangeCode(): string {
   return [query.get("range"), query.get("month")].find((code) => readRange(code)) ?? getUsualRange(readView());
 }
 
+/** The days a page would open with. */
+export const readRangeFor = (view: DashboardView): DateRange => {
+  const query = new URLSearchParams(window.location.search);
+  return readRange(query.get("range")) ?? readRange(query.get("month")) ?? readRange(getUsualRange(view))!;
+};
+
 /** The days to look at purchases for. Every page shares them, so moving between pages keeps them. */
 export function useRange(): DateRange {
   const code = useSyncExternalStore(subscribe, readRangeCode, () => "");
@@ -123,11 +132,16 @@ export function useAskedFlowSide(): FlowSide | null {
   return useSyncExternalStore(subscribe, readFlowSide, () => null);
 }
 
-export function openFlow(side: FlowSide): void {
+/** With a range, both go in one change: the router loses the second of two right after each other. */
+export function openFlow(side: FlowSide, range?: DateRange): void {
   const url = new URL(window.location.href);
   const isOpen = readView() === "flow";
   url.searchParams.set("view", "flow");
   url.searchParams.set("show", side);
+  if (range) {
+    url.searchParams.delete("month");
+    url.searchParams.set("range", range.code);
+  }
   window.history[isOpen ? "replaceState" : "pushState"](isOpen ? window.history.state : null, "", url.pathname + url.search);
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }

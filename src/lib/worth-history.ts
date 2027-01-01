@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createRemoteSource } from "@/backend/money-source";
 import type { Group, WorthPoint } from "@/backend/queries";
 import { useOwner } from "@/lib/account";
@@ -27,6 +27,20 @@ export function getWorthNow(plan: BudgetPlan): WorthPoint {
   return { on: localToday(), total: getNetWorth(plan), groups };
 }
 
+let version = 0;
+const listeners = new Set<() => void>();
+const subscribe = (onChange: () => void) => {
+  listeners.add(onChange);
+  return () => {
+    listeners.delete(onChange);
+  };
+};
+/** Somebody said what happened before, so the line looks different now. */
+export function forgetWorthHistory(): void {
+  version += 1;
+  listeners.forEach((listener) => listener());
+}
+
 /** Net worth through a span, oldest first. Only an account remembers it, so without one it’s null. */
 export function useWorthHistory(span: DaySpan, now: WorthPoint): WorthPoint[] | null {
   const owner = useOwner();
@@ -34,7 +48,8 @@ export function useWorthHistory(span: DaySpan, now: WorthPoint): WorthPoint[] | 
   const { since, until } = span;
   const today = localToday();
   const [history, setHistory] = useState<{ key: string; points: WorthPoint[] } | null>(null);
-  const key = `${ownerId}|${since}|${until}`;
+  const changes = useSyncExternalStore(subscribe, () => version, () => 0);
+  const key = `${ownerId}|${since}|${until}|${changes}`;
 
   useEffect(() => {
     if (!ownerId || since > today) return;

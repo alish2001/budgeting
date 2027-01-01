@@ -43,12 +43,8 @@ export function useAccountCount() {
   return useSyncExternalStore(subscribe, () => count, () => 0);
 }
 
-let loadHistory: { load: () => Promise<boolean>; isLoaded: () => boolean } | null = null;
+let loadHistory: { load: () => Promise<boolean> } | null = null;
 export function setHistoryLoader(loader: typeof loadHistory) { loadHistory = loader; }
-/** Up to this many purchases are quick to read. */
-const FEW = 1_000;
-/** Whether everything is here, or could be in a moment. */
-export const hasHistory = () => !loadHistory || loadHistory.isLoaded() || count <= FEW;
 /** Every purchase there is. Only for what can't be answered from some months. */
 export async function ensureHistory() { return loadHistory ? loadHistory.load() : true; }
 

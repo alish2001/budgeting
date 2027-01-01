@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import NumberFlow from "@number-flow/react";
 import { AnimatePresence, useReducedMotion } from "framer-motion";
 import { ChevronDown } from "lucide-react";
@@ -27,6 +27,7 @@ import {
   monthsToReach,
   projectNetWorth,
 } from "@/lib/projection";
+import { useStage, type AheadRequest } from "@/lib/assistant/stage";
 import { useElementWidth } from "@/lib/use-element-width";
 import { useTimeline } from "@/lib/use-timeline";
 import { cn, formatCompactMoney, formatMoney, formatMonth, formatWholeMoney } from "@/lib/utils";
@@ -65,6 +66,16 @@ function Path({ heroRef }: { heroRef: React.Ref<HTMLDivElement> }) {
   const { openAsset, openDebt } = useDetailDialogs();
   const [areaRef, contentWidth] = useElementWidth<HTMLDivElement>();
   const { view, month: index, goTo, show, handlers } = useTimeline(areaRef, HORIZON, FIRST_LOOK);
+  // The assistant was asked about a time
+  const request = useStage("ahead");
+  const follow = useEffectEvent(({ months, onShown }: AheadRequest) => {
+    show(Number((SPANS.find(({ value }) => Number(value) >= months) ?? SPANS[SPANS.length - 1]).value));
+    goTo(Math.round(months));
+    onShown();
+  });
+  useEffect(() => {
+    if (request) follow(request);
+  }, [request]);
   const [headlineRef, headline] = useElementSize<HTMLDivElement>();
   const reduceMotion = useReducedMotion();
   const [extra, setExtra] = useState(0);

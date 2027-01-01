@@ -21,7 +21,7 @@ const HELP = `I’m a stand-in, not an AI yet, so I only know sentences like the
 - Is this a normal month?
 - Put all my Tim Hortons under Dining out
 - Where will I be in 10 years?
-- Show my food in Explore
+- Show my food in Flow
 - Remove the kayak`;
 
 const toAmount = (text: string): number => {
@@ -123,13 +123,13 @@ export function planStep(said: string, results: Result[], screen: string): Step 
     return { say: `About **${money(point.netWorth)}** in today’s dollars, if things carry on as planned.` };
   }
 
-  const show = text.match(/^(?:show|open)(?: me)?(?: my)? (.+?)(?: in explore)?$/i);
+  const show = text.match(/^(?:show|open)(?: me)?(?: my)? (.+?)(?: in flow)?$/i);
   if (show) {
     if (last) return { say: "Here you go." };
-    const page = show[1].toLowerCase().match(/plan|flow|future|lab|transactions/)?.[0];
-    if (page && !/explore/i.test(text)) return { calls: [{ tool: "show", input: { page } }] };
-    const kind = /explore|everything|spending/i.test(show[1]) ? [] : [capital(show[1])];
-    return { calls: [{ tool: "show", input: { page: "explore", kind } }] };
+    const page = show[1].toLowerCase().match(/plan|^flow|future|lab|overview/)?.[0];
+    if (page) return { calls: [{ tool: "show", input: { page } }] };
+    const kind = /everything|spending/i.test(show[1]) ? [] : [capital(show[1])];
+    return { calls: [{ tool: "show", input: { page: "flow", side: "actual", kind } }] };
   }
 
   const remove = text.match(/^(?:remove|delete) (.+)$/i);

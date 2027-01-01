@@ -15,6 +15,8 @@ import type { AssistantState } from "@/lib/assistant/use-assistant";
 import { cn } from "@/lib/utils";
 
 const TALL = 140;
+/** Nobody types this much: it's a statement or a report. */
+const LONG = 1_500;
 const PILL =
   "flex h-8 items-center gap-1 rounded-full px-2.5 text-xs text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11";
 
@@ -160,6 +162,11 @@ export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, 
       }}
     >
       {dictation.problem && <p role="alert" className="px-1 pb-2 text-xs text-negative">{dictation.problem}</p>}
+      {text.length > LONG && (
+        <p role="status" className="px-1 pb-2 text-xs text-muted-foreground">
+          This goes to the AI model you picked, and again with each question until you start a new conversation. ID, card and long account numbers are hidden first. Names and addresses aren’t.
+        </p>
+      )}
       <div className={cn(isBrief && "flex items-end", "rounded-2xl border border-input bg-background transition-shadow focus-within:ring-2 focus-within:ring-ring/60")}>
         <textarea
           ref={fieldRef}
@@ -168,7 +175,7 @@ export function Composer({ assistant: { say, stop, isBusy }, models, isFocused, 
           aria-label="Ask the assistant"
           placeholder={isHearing ? "Listening… press Enter when you’re done" : dictation.state === "writing" ? "Writing it down…" : isBrief ? "What next?" : "Ask, or tell me what to change…"}
           value={text}
-          maxLength={8_000}
+          maxLength={60_000}
           enterKeyHint="send"
           onChange={(event) => {
             setText(event.target.value);

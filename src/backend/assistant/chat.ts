@@ -19,7 +19,7 @@ const MOST_INPUT = 240_000;
 /** Steps for one request, so a model going round in circles stops. */
 export const MOST_STEPS = 40;
 /** Tools and prompt, which every request carries. */
-const FIXED_BYTES = 24_000;
+const FIXED_BYTES = 30_000;
 
 export const REFUSALS: Record<Refusal, string> = {
   off: "The assistant isn’t switched on for your account.",
@@ -44,6 +44,20 @@ const withoutExtras = (messages: AssistantMessage[]): AssistantMessage[] =>
     }),
   }));
 
+/** Pages had other names in conversations from a tab that was opened before a release. */
+function withNewNames(messages: unknown): unknown {
+  if (!Array.isArray(messages)) return messages;
+  return messages.map((message) => (!Array.isArray(message?.parts) ? message : {
+    ...message,
+    parts: message.parts.map((part: { type?: unknown; input?: { page?: unknown } } | null) => {
+      if (part?.type !== "tool-show") return part;
+      const { page } = part.input ?? {};
+      return page === "transactions" ? { ...part, input: { ...part.input, page: "overview" } }
+        : page === "explore" ? { ...part, input: { ...part.input, page: "flow", side: "actual" } } : part;
+    }),
+  }));
+}
+
 /** The screen goes in with the latest message only: older ones show a site that has changed since. */
 function withScreen(messages: AssistantMessage[]): AssistantMessage[] {
   const last = messages.findLastIndex(({ role }) => role === "user");
@@ -61,7 +75,7 @@ export async function answer(
   const raw = body && typeof body === "object" && "messages" in body ? body.messages : null;
   const bytes = Buffer.byteLength(JSON.stringify(raw ?? null));
   if (bytes > MOST_INPUT) return refuse("This conversation has become too long. Start a new one.", 413);
-  const checked = await safeValidateUIMessages<AssistantMessage>({ messages: raw, tools: assistantTools });
+  const checked = await safeValidateUIMessages<AssistantMessage>({ messages: withNewNames(raw), tools: assistantTools });
   // Only the server says what the assistant is told to be
   if (!checked.success || checked.data.some(({ role }) => role === "system")) return refuse("That isn’t a conversation.", 400);
   const messages = checked.data;

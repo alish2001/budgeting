@@ -111,6 +111,14 @@ describe("a conversation", () => {
     expect(await response.text()).toContain('"toolName":"calculate"');
   });
 
+  test("goes on when it began before pages got other names", async () => {
+    const me = await person();
+    await setAccess(database, me, { isOn: true });
+    const shown = { type: "tool-show", toolCallId: "a", state: "output-available", input: { page: "explore", kind: ["Food"] }, output: { did: "Opened Food" } };
+    const response = await say(me, [said("user", "Show my food"), { id: "2", role: "assistant", parts: [shown] }, said("user", "What's 2 + 2?")]);
+    expect(response.status).toBe(200);
+  });
+
   test("not when it's off, made up, or pretending to be us", async () => {
     const me = await person();
     expect((await say(me, [said("user", "Hello")])).status).toBe(403);

@@ -129,7 +129,7 @@ export function Rewind({ source, today, isSample }: RewindProps) {
     return (
       <div className="mx-auto flex min-h-[70svh] max-w-md flex-col items-center justify-center gap-4 px-5 text-center">
         <h1 className="font-serif text-3xl">Nothing to look back on yet</h1>
-        <p className="text-muted-foreground">Add something you bought or borrowed, or bring in your accounts with <code className="font-mono text-sm">bun run db lunch-money</code>.</p>
+        <p className="text-muted-foreground">Add something you bought or borrowed, or connect Lunch Money in <Link href="/?view=settings" className="underline underline-offset-4 hover:text-foreground">Settings</Link> to bring in your accounts.</p>
         <Button size="lg" onClick={() => openForm()}>Add to the past</Button>
         {dialog}
       </div>

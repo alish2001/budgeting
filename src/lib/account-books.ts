@@ -9,6 +9,7 @@ import type { Transaction } from "@/lib/spending";
 export interface AccountBooks extends Books {
   /** What there is, for the start of a question. */
   summarize(): Promise<PurchaseSummary>;
+  reread(): Promise<void>;
 }
 
 const TRIES = 3;
@@ -62,6 +63,7 @@ export const accountBooks: AccountBooks = {
   bring: async (ids) => current().bring(ids),
   openMonth: async (month) => current().openMonth(month),
   finish: async () => current().finish(),
+  reread: async () => current().reread(),
   summarize: async () => current().summarize(),
 };
 

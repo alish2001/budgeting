@@ -5,7 +5,7 @@ import { currency } from "@/backend/imports/batch";
 import { findAssets, writeBatch } from "@/backend/imports/write";
 import { migrate } from "@/backend/migrations";
 import { createMoneySource } from "@/backend/money-source";
-import { readPast, removePast, savePast, type Past, type PastLoan, type PastShares, type PastThing } from "@/backend/past";
+import { listPast, readPast, removePast, savePast, type Past, type PastLoan, type PastShares, type PastThing } from "@/backend/past";
 import { addPerson } from "@/backend/people";
 import { loadState, saveState } from "@/backend/plan-store";
 import type { StockMarket } from "@/backend/prices/stocks";
@@ -271,3 +271,18 @@ test("everything Rewind shows comes at once, and agrees with asking day by day",
   }
   expect(addMonthsTo("2024-01-31", 1)).toBe("2024-02-29");
 }, 30_000);
+
+describe("everything there is a past for", () => {
+  test("names what was sold or paid off too, a car's loan with the car, and nobody else's", async () => {
+    const me = await person();
+    const loan = (events: PastLoan["events"]): PastLoan => ({ isLine: false, principal: 10_000, down: null, annualRate: 0, months: 100, payment: null, perYear: 12, events });
+    await save(me, { type: "thing", kind: "vehicle", name: "Van", boughtOn: "2026-06-10", price: 20_000, worthNow: 18_000, sold: null, loan: loan([]) });
+    await save(me, { type: "loan", name: "Old loan", startedOn: "2020-01-10", loan: loan([{ kind: "payoff", on: "2021-01-10" }]) });
+    await save(me, { type: "shares", kind: "stock", symbol: "LISTED", name: "", account: "TFSA", currency: "USD", priceNow: null, trades: [{ on: "2024-01-02", units: 3, price: 10 }] });
+    const list = await database.asUser(me, (db) => listPast(db, TODAY));
+    expect(list.map(({ name, hasPast, isFed }) => [name, hasPast, isFed]).sort()).toEqual([["Old loan", true, false], ["TFSA", true, false], ["Van", true, false]]);
+    expect(list.find(({ name }) => name === "Van")).toMatchObject({ value: 18_000, owedOnIt: 9_400 });
+    expect(list.find(({ name }) => name === "Old loan")).toMatchObject({ closedOn: "2021-01-10", value: 0 });
+    expect(await database.asUser(await person(), (db) => listPast(db, TODAY))).toEqual([]);
+  });
+});

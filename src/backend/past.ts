@@ -452,6 +452,57 @@ async function writeTradePrices(db: Db, assetId: string) {
 // Reading one back
 // ---------------------------------------------------------------------------
 
+/** Something a past can be told about, or that one is there for already. */
+export interface PastListing extends PastRef {
+  /** What the person calls it: the thing, the loan, or the account that shares are in. */
+  name: string;
+  accountKind: string;
+  assetKind: string;
+  symbol: string | null;
+  asset: string;
+  quote: string;
+  openedOn: string | null;
+  closedOn: string | null;
+  /** In the base currency, below zero for what's owed. Null without a price. */
+  value: number | null;
+  units: number;
+  /** A bank or Lunch Money keeps it up to date. */
+  isFed: boolean;
+  /** Somebody said what happened to it. */
+  hasPast: boolean;
+  /** Left to pay on the loan it was bought with. Null without one. */
+  owedOnIt: number | null;
+}
+
+/** All of them, sold and paid off ones too. Purchases and cash aren't looked at. */
+export function listPast(db: Db, today: string): Promise<PastListing[]> {
+  return db.query<PastListing>(`
+    with held as (select * from holdings_on($1)), pairs as (
+      select b.account_id, b.asset_id from balances b join accounts ac on ac.id = b.account_id
+      where ac.kind not in ('chequing', 'savings', 'credit_card', 'untracked') group by 1, 2
+      union
+      select t.account_id, t.asset_id from transactions t join accounts ac on ac.id = t.account_id
+      where ac.kind not in ('chequing', 'savings', 'credit_card', 'untracked') group by 1, 2
+      union
+      select l.account_id, a.id from loan_terms l join spaces s on s.id = l.space_id join assets a on a.kind = 'currency' and a.symbol = s.base_currency
+    )
+    select ac.id as "accountId", a.id as "assetId", ac.name, ac.kind as "accountKind", a.kind as "assetKind", a.symbol, a.name as asset, a.quote,
+           coalesce(ac.opened_on, l.started_on) as "openedOn", ac.closed_on as "closedOn",
+           case when h.account_id is null then 0 else h.value end::float8 as value, coalesce(h.units, 0)::float8 as units,
+           exists (select 1 from source_records r where r.account_id = ac.id) as "isFed",
+           l.account_id is not null or exists (select 1 from transactions t where t.account_id = ac.id and t.asset_id = a.id
+             and t.kind in ('opening', 'trade') and t.unit_price is not null) as "hasPast",
+           (select coalesce(-sum(owed.value), 0)::float8 from loan_terms on_it left join held owed on owed.account_id = on_it.account_id
+             where on_it.secured_by = a.id having count(*) > 0) as "owedOnIt"
+    from pairs p
+    join accounts ac on ac.id = p.account_id join assets a on a.id = p.asset_id
+    left join loan_terms l on l.account_id = ac.id
+    left join held h on h.account_id = ac.id and h.asset_id = a.id
+    -- A car's loan is part of the car.
+    where l.secured_by is null and (a.kind <> 'currency' or ac.kind in ('loan', 'mortgage', 'line_of_credit', 'property', 'vehicle', 'other', 'brokerage', 'retirement'))
+    order by ac.closed_on desc nulls first, ac.name, a.name`, [today]);
+}
+
 /** What was typed about something held, or for a loan or shares from elsewhere, what's known to start from. Null when there's nothing to say. */
 export async function readPast(db: Db, input: unknown): Promise<Past | null> {
   const { accountId, assetId } = z.object({ accountId: z.uuid(), assetId: z.uuid() }).parse(input);
