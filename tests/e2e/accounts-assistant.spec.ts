@@ -195,12 +195,51 @@ test.describe("purchases, in the account instead of on the page", () => {
     await expect(page.getByText(/Boat loan.*paid off Jun 1, 2024/)).toBeVisible();
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("All finished")).toBeVisible();
-    await expect(page.getByRole("link", { name: "Rewind" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Rewind" })).toBeVisible();
     await page.goto("/");
     await expect(page.getByText("Camper van loan").first()).toBeVisible();
     await expect(page.getByText("Boat loan")).toBeHidden();
     await page.goto("/rewind");
     await expect(page.getByText("Camper van").first()).toBeVisible();
+  });
+
+  test("goes to a day in Rewind, stays there with the conversation and shows what it adds", async ({ page }) => {
+    await start(page);
+    await page.goto("/rewind");
+    await page.getByRole("button", { name: "Add to the past" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("What is it?").last().fill("Cabin");
+    await dialog.getByLabel("What it cost").fill("50000");
+    await dialog.getByLabel("When", { exact: true }).fill("2024-03-15");
+    await dialog.getByRole("button", { name: "Add it" }).click();
+    await expect(dialog).toBeHidden();
+
+    await page.goto("/");
+    const asked: string[] = [];
+    page.on("request", (request) => { if (request.url().endsWith("/api/money/rewind")) asked.push(request.url()); });
+    await eye(page).click();
+    // The stand-in on the server picks the tool, so its rules let the day through as well
+    await say(page, "What was I worth on 2024-06-20?");
+    await expect(page.getByText(/It was \$[\d,]+ then/)).toBeVisible();
+    await expect(page).toHaveURL(/view=rewind/);
+    const date = page.getByRole("slider", { name: "Date" });
+    await expect(date).toHaveAttribute("aria-valuetext", /^2024-06-2/);
+    await expect(page.getByRole("button", { name: /^Cabin/ })).toBeVisible();
+    await say(page, "What was I worth on 2024-09-01?");
+    await expect(date).toHaveAttribute("aria-valuetext", /^2024-09-0/);
+    // The chat keeps only the latest answer open
+    await expect(page.getByText("Went to Sep")).toBeVisible();
+    await expect(page.getByText(/It was \$[\d,]+ then.* today\./)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop" })).toBeHidden();
+    expect(asked).toHaveLength(1);
+
+    await play(page, [["change_past", { look: true }], ["change_past", { save: [{ what: "car", name: "Old van", on: "2024-05-01", price: 9_000 }] }]]);
+    await say(page, "I also bought a van for 9,000 in May 2024");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("All finished")).toBeVisible();
+    await expect(page).toHaveURL(/view=rewind/);
+    await expect(page.getByRole("button", { name: /^Old van/ })).toBeVisible();
+    await expect(date).toHaveAttribute("aria-valuetext", /^2024-09-0/);
   });
 
   test("shows a kind in Flow for the days that were asked for, reading only those", async ({ page }) => {

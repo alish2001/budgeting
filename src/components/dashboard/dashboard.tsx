@@ -14,6 +14,7 @@ import { Toaster } from "@/components/dashboard/toaster";
 import { OverviewView } from "@/components/dashboard/overview-view";
 import { TopBar, type DashboardDialog } from "@/components/dashboard/top-bar";
 import { Reveal } from "@/components/dashboard/reveal";
+import { RewindView } from "@/components/rewind/rewind-view";
 import { Button } from "@/components/ui/button";
 import { readStoredPlanHasData, useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
@@ -209,7 +210,7 @@ export function Dashboard() {
       </a>
       <TopBar
         // Lab keeps its own result in view, and the plan’s figures don’t describe real purchases
-        showSummary={!isHeroVisible && !["lab", "overview", "settings"].includes(view) && !(view === "flow" && flowSide !== "planned")}
+        showSummary={!isHeroVisible && !["lab", "overview", "settings", "rewind"].includes(view) && !(view === "flow" && flowSide !== "planned")}
         onOpen={setDialog}
         onOpenPalette={openPalette}
         onOpenMenu={setMenuOrigin}
@@ -221,7 +222,7 @@ export function Dashboard() {
         <h1 className="sr-only">{planTitle}</h1>
         <AnimatePresence initial={false}>
           {/* Lab names the sample plan itself */}
-          {isSamplePlan(state) && hasData && !["lab", "settings"].includes(view) && !(view === "flow" && flowSide !== "planned") && (
+          {isSamplePlan(state) && hasData && !["lab", "settings", "rewind"].includes(view) && !(view === "flow" && flowSide !== "planned") && (
             <Reveal key="sample">
               <div className="mb-8 flex items-center gap-4 rounded-xl bg-muted py-2 pl-4 pr-2 text-sm">
                 <p className="min-w-0 flex-1 text-muted-foreground">
@@ -244,6 +245,7 @@ export function Dashboard() {
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           >
             {view === "overview" && <OverviewView />}
+            {view === "rewind" && <RewindView />}
             {view === "settings" && (
               <SettingsView onOpen={setDialog} onDownloadBackup={downloadBackup} onSignOut={leave} />
             )}

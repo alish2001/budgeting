@@ -22,6 +22,7 @@ const HELP = `I’m a stand-in, not an AI yet, so I only know sentences like the
 - Put all my Tim Hortons under Dining out
 - Where will I be in 10 years?
 - Show my food in Flow
+- What was I worth on 2024-03-15?
 - Import this file
 - What’s in this file?
 - Remove the kayak`;
@@ -136,10 +137,16 @@ export function planStep(said: string, results: Result[], screen: string): Step 
     return { say: `About **${money(point.netWorth)}** in today’s dollars, if things carry on as planned.` };
   }
 
+  const then = text.match(/(?:worth|rewind)\b.*?(20\d{2}-\d{2}-\d{2})/i);
+  if (then) {
+    if (!last) return { say: "Let me go back to that.", calls: [{ tool: "show", input: { page: "rewind", day: then[1] } }] };
+    return { say: `It was **${money(last.output.netWorth)}** then, and it’s **${money(last.output.netWorthToday)}** today.` };
+  }
+
   const show = text.match(/^(?:show|open)(?: me)?(?: my)? (.+?)(?: in flow)?$/i);
   if (show) {
     if (last) return { say: "Here you go." };
-    const page = show[1].toLowerCase().match(/plan|^flow|future|lab|overview/)?.[0];
+    const page = show[1].toLowerCase().match(/plan|^flow|future|lab|overview|rewind/)?.[0];
     if (page) return { calls: [{ tool: "show", input: { page } }] };
     const kind = /everything|spending/i.test(show[1]) ? [] : [capital(show[1])];
     return { calls: [{ tool: "show", input: { page: "flow", side: "actual", kind } }] };

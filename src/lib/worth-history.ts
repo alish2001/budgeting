@@ -41,6 +41,9 @@ export function forgetWorthHistory(): void {
   listeners.forEach((listener) => listener());
 }
 
+/** Goes up each time the past was changed from outside the page that shows it. */
+export const useWorthVersion = () => useSyncExternalStore(subscribe, () => version, () => 0);
+
 /** Net worth through a span, oldest first. Only an account remembers it, so without one it’s null. */
 export function useWorthHistory(span: DaySpan, now: WorthPoint): WorthPoint[] | null {
   const owner = useOwner();
@@ -48,7 +51,7 @@ export function useWorthHistory(span: DaySpan, now: WorthPoint): WorthPoint[] | 
   const { since, until } = span;
   const today = localToday();
   const [history, setHistory] = useState<{ key: string; points: WorthPoint[] } | null>(null);
-  const changes = useSyncExternalStore(subscribe, () => version, () => 0);
+  const changes = useWorthVersion();
   const key = `${ownerId}|${since}|${until}|${changes}`;
 
   useEffect(() => {

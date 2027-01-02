@@ -19,7 +19,7 @@ const yearlyChange = z.number().min(-100).max(30).describe("Percent a year. Leav
 const assetKind = z.enum(["cash", "invested", "retirement", "home", "vehicle", "other"]);
 const list = <Item extends z.ZodType>(item: Item, most = 40) => z.array(item).min(1).max(most);
 
-export const PAGES = ["plan", "flow", "future", "lab", "overview"] as const;
+export const PAGES = ["plan", "flow", "future", "lab", "overview", "rewind"] as const;
 
 /** Which purchases a question is about. */
 const purchaseFilter = {
@@ -115,7 +115,7 @@ export const purchaseQuery = z.object({
 export const assistantTools = {
   show: tool({
     description:
-      "Take the person to a page. Overview lists real purchases and shows net worth over time. Flow draws the plan, or with side actual what was really spent: give a kind to zoom in on it. The other tools open the right page by themselves, so never call this before them.",
+      "Take the person to a page. Overview lists real purchases and shows net worth over time. Flow draws the plan, or with side actual what was really spent: give a kind to zoom in on it. Rewind shows net worth on any past day: give the day, and it goes there and returns what there was, and what made the difference since another day. The other tools open the right page by themselves, so never call this before them.",
     inputSchema: z.object({
       page: z.enum(PAGES),
       range: z.string().max(24).optional().describe("Overview and actual flow, which days: 2026-11, 2026, 3m for the last three months, 2026-10-05..2026-11-20, or all. Leave out to keep what's there"),
@@ -123,6 +123,8 @@ export const assistantTools = {
       side: z.enum(["planned", "actual"]).optional().describe("Flow"),
       kind: z.array(z.string().max(80)).max(5).optional().describe('Actual flow: where to zoom, from broad to narrow, such as ["Food", "Coffee"]'),
       look: z.enum(["bubbles", "streams", "categories"]).optional().describe("Actual flow"),
+      day: day.optional().describe("Rewind: the day to go to. Leave out for the day it shows, which is today at first"),
+      since: day.optional().describe("Rewind: the earlier day to compare with. Leave out for a year before"),
     }),
   }),
 

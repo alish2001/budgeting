@@ -52,10 +52,8 @@ export function AccountMenu({ onSignOut }: { onSignOut: () => void }) {
         <DropdownMenuItem onSelect={() => setDashboardView("settings")}>
           <Settings className="size-4" /> Settings
         </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link href="/rewind">
-            <History className="size-4" /> Rewind net worth
-          </Link>
+        <DropdownMenuItem onSelect={() => setDashboardView("rewind")}>
+          <History className="size-4" /> Rewind net worth
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={onSignOut}>

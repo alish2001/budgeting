@@ -494,6 +494,7 @@ html[data-boot="plan"] .boot-shell [data-boot-in]:not([data-boot-in~="plan"]),
 html[data-boot="empty"] .boot-shell [data-boot-in]:not([data-boot-in~="empty"]),
 html[data-boot="future"] .boot-shell [data-boot-in]:not([data-boot-in~="future"]),
 html[data-boot="lab"] .boot-shell [data-boot-in]:not([data-boot-in~="lab"]),
+html[data-boot="rewind"] .boot-shell [data-boot-in]:not([data-boot-in~="rewind"]),
 html[data-boot="bare"] .boot-shell [data-boot-in]:not([data-boot-in~="bare"]),
 html[data-boot="shared"] .boot-shell [data-boot-in]:not([data-boot-in~="shared"]),
 html[data-boot="shared-lab"] .boot-shell [data-boot-in]:not([data-boot-in~="shared-lab"]) {

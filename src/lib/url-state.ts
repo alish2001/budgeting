@@ -5,10 +5,11 @@ import {
   getBudgetCodeFromUrl,
   getLabCodeFromUrl,
 } from "@/lib/budget-serialization";
+import { HAS_BACKEND } from "@/lib/has-backend";
 import { readRange, RECENT, thisMonth, type DateRange } from "@/lib/date-range";
 
-/** Settings have a view of their own but no tab. */
-export type DashboardView = "overview" | "plan" | "flow" | "future" | "lab" | "settings";
+/** Settings and Rewind have a view of their own but no tab. */
+export type DashboardView = "overview" | "plan" | "flow" | "future" | "lab" | "settings" | "rewind";
 export const DASHBOARD_VIEWS: DashboardView[] = ["overview", "plan", "flow", "future", "lab"];
 
 const CHANGE_EVENT = "oversight:urlchange";
@@ -22,6 +23,8 @@ function subscribe(onChange: () => void) {
 function readView(): DashboardView {
   const view = new URLSearchParams(window.location.search).get("view");
   if (view === "settings") return view;
+  // Only an account remembers the past. Without one, /rewind shows it on made-up money
+  if (view === "rewind" && HAS_BACKEND) return view;
   // What Overview was called before
   if (view === "transactions") return "overview";
   // Exploring had a page of its own before Flow showed purchases.

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { MoneySource } from "@/backend/money-source";
 import type { ScenarioTemplate } from "@/lib/lab";
 import type { Scenario } from "@/types/budget";
 import type { Answer } from "@/lib/assistant/look";
@@ -30,6 +31,16 @@ export interface AheadRequest {
   onShown: () => void;
 }
 
+/** Everything Rewind holds. */
+export type RewoundPast = Awaited<ReturnType<MoneySource["rewind"]>>;
+
+/** A day for Rewind to go to. Without one it stays where it is. */
+export interface RewindRequest {
+  day?: string;
+  /** What it has and which step it's at, or nothing when it couldn't be read. */
+  onShown: (past: RewoundPast | null, step: number) => void;
+}
+
 /** An answer worth looking at, on top of the Plan page until it's closed. */
 export interface Board {
   id: string;
@@ -47,11 +58,12 @@ interface Stage {
   lab: LabRequest | null;
   explore: ExploreRequest | null;
   ahead: AheadRequest | null;
+  rewind: RewindRequest | null;
   /** How much of the window's bottom the chat covers. */
   covered: number;
 }
 
-const EMPTY: Stage = { flight: null, board: null, target: null, lab: null, explore: null, ahead: null, covered: 0 };
+const EMPTY: Stage = { flight: null, board: null, target: null, lab: null, explore: null, ahead: null, rewind: null, covered: 0 };
 let stage = EMPTY;
 let count = 0;
 const listeners = new Set<() => void>();
@@ -115,3 +127,22 @@ export async function showAhead(months: number): Promise<void> {
   await perform(1_500, (onShown) => change({ ahead: { months, onShown } }));
   change({ ahead: null });
 }
+
+/** Takes Rewind to a day and comes back with what it shows. Null when it couldn't be read. */
+export async function rewindTo(day?: string): Promise<{ past: RewoundPast; step: number } | null> {
+  let found: { past: RewoundPast; step: number } | null = null;
+  // The server can be asleep, and the first look at a coin fetches its history
+  await perform(20_000, (onShown) => change({ rewind: { day, onShown: (past, step) => {
+    found = past && { past, step };
+    onShown();
+  } } }));
+  change({ rewind: null });
+  return found;
+}
+
+/** The day Rewind is at. Nobody draws it, so nobody has to hear while it's playing. */
+let rewound: { day: string; total: number } | null = null;
+export const noteRewound = (next: typeof rewound): void => {
+  rewound = next;
+};
+export const readRewound = () => rewound;
