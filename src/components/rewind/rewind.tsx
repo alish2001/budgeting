@@ -12,6 +12,7 @@ import { HoldingsList, type Angle } from "@/components/rewind/holdings-list";
 import { LookInside } from "@/components/rewind/look-inside";
 import type { PageSource } from "@/components/rewind/page-database";
 import { PastDialog } from "@/components/rewind/past-dialog";
+import { RewindLoading } from "@/components/rewind/rewind-loading";
 import { holdingsAt, toPoints } from "@/components/rewind/series";
 import { GROUPS, WorthChart } from "@/components/rewind/worth-chart";
 import { Button } from "@/components/ui/button";
@@ -125,7 +126,9 @@ export function Rewind({ source, today, isSample }: RewindProps) {
 
   if (problem) return <p role="alert" className="grid min-h-[70svh] place-items-center px-5 text-center">{problem}</p>;
 
-  if (past && !point) {
+  if (!past) return <RewindLoading />;
+
+  if (!point) {
     return (
       <div className="mx-auto flex min-h-[70svh] max-w-md flex-col items-center justify-center gap-4 px-5 text-center">
         <h1 className="font-serif text-3xl">Nothing to look back on yet</h1>

@@ -73,43 +73,50 @@ export function OverviewHero({ span, when, summary, hasPurchases, now, history }
 
   return (
     <section aria-label="Spending and net worth" className="mt-6">
-      <div role="radiogroup" aria-label="What the graph shows" className="flex flex-wrap items-end justify-between gap-x-8 gap-y-5 sm:justify-start sm:gap-x-14">
-        <Figure
-          isChosen={subject === "spent"}
-          onChoose={() => choose("spent")}
-          label={subject === "spent" && held ? `Spent by ${formatDay(held)}` : `Spent ${when}${isCurrent ? " so far" : ""}`}
-          shortLabel="Spent"
-          value={shownSpent}
-        >
-          {planned > 0 ? (
-            <>
-              <span className={cn("font-medium", left < 0 ? "text-foreground" : "text-positive")}>
-                {formatWholeMoney(Math.abs(left))} {left < 0 ? "more than" : "left of"}
-              </span>{" "}
-              the {formatWholeMoney(planned)} you planned
-            </>
-          ) : (
-            "Nothing planned to compare it with yet."
-          )}
-        </Figure>
-        <Figure
-          isChosen={subject === "worth"}
-          onChoose={() => choose("worth")}
-          label={`Net worth${subject === "worth" && held ? ` on ${formatDay(held)}` : isCurrent || !history ? " today" : ` on ${formatDay(span.until)}`}`}
-          shortLabel="Net worth"
-          value={hasWorth ? shownWorth : null}
-        >
-          {change === null ? (
-            hasWorth ? "What you own, less what you owe" : "Add what you own and owe to see it"
-          ) : (
-            <>
-              <span className={cn("font-medium", change >= 0 ? "text-positive" : "text-foreground")}>
-                {change >= 0 ? "Up" : "Down"} {formatWholeMoney(Math.abs(change))}
-              </span>{" "}
-              since {formatDay(history![0].on)}
-            </>
-          )}
-        </Figure>
+      <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-5 sm:justify-start sm:gap-x-14">
+        <div role="radiogroup" aria-label="What the graph shows" className="contents">
+          <Figure
+            isChosen={subject === "spent"}
+            onChoose={() => choose("spent")}
+            label={subject === "spent" && held ? `Spent by ${formatDay(held)}` : `Spent ${when}${isCurrent ? " so far" : ""}`}
+            shortLabel="Spent"
+            value={shownSpent}
+          >
+            {planned > 0 ? (
+              <>
+                <span className={cn("font-medium", left < 0 ? "text-foreground" : "text-positive")}>
+                  {formatWholeMoney(Math.abs(left))} {left < 0 ? "more than" : "left of"}
+                </span>{" "}
+                the {formatWholeMoney(planned)} you planned
+              </>
+            ) : (
+              "Nothing planned to compare it with yet."
+            )}
+          </Figure>
+          <Figure
+            isChosen={subject === "worth"}
+            onChoose={() => choose("worth")}
+            label={`Net worth${subject === "worth" && held ? ` on ${formatDay(held)}` : isCurrent || !history ? " today" : ` on ${formatDay(span.until)}`}`}
+            shortLabel="Net worth"
+            value={hasWorth ? shownWorth : null}
+          >
+            {change === null ? (
+              hasWorth ? "What you own, less what you owe" : "Add what you own and owe to see it"
+            ) : (
+              <>
+                <span className={cn("font-medium", change >= 0 ? "text-positive" : "text-foreground")}>
+                  {change >= 0 ? "Up" : "Down"} {formatWholeMoney(Math.abs(change))}
+                </span>{" "}
+                since {formatDay(history![0].on)}
+              </>
+            )}
+          </Figure>
+        </div>
+        {HAS_BACKEND && (hasWorth || history) && (
+          <Button asChild variant="outline" size="sm" className="order-3 rounded-full pointer-coarse:h-11 pointer-coarse:px-5 sm:order-none sm:ml-auto">
+            <Link href="/rewind"><History /> Rewind</Link>
+          </Button>
+        )}
       </div>
 
       <AnimatePresence initial={false}>
@@ -322,7 +329,7 @@ function LineChart({ points, span, ceiling, fromZero, color, label, held, onHold
   );
 }
 
-/** What net worth is made of, and the way to the whole story. */
+/** What net worth is made of, and adding to it. */
 function WorthParts({ point, hasWorth }: { point: WorthPoint; hasWorth: boolean }) {
   const { openAsset, openDebt } = useDetailDialogs();
   const parts = GROUPS.flatMap((group) => {
@@ -355,11 +362,6 @@ function WorthParts({ point, hasWorth }: { point: WorthPoint; hasWorth: boolean 
         </>
       )}
       <div className="mt-4 flex flex-wrap gap-2">
-        {HAS_BACKEND && hasWorth && (
-          <Button asChild variant="outline" size="sm" className="rounded-full pointer-coarse:h-11 pointer-coarse:px-5">
-            <Link href="/rewind"><History /> Rewind</Link>
-          </Button>
-        )}
         <Button variant="outline" size="sm" className="rounded-full pointer-coarse:h-11 pointer-coarse:px-5" onClick={() => openAsset()}>
           <Plus /> Something you own
         </Button>
