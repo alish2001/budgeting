@@ -19,6 +19,7 @@ import { readStoredPlanHasData, useBudget } from "@/lib/budget-context";
 import { hasPlanData } from "@/lib/budget-plan";
 import { usePlanTitle } from "@/lib/plan-title";
 import { isSamplePlan } from "@/lib/sample-plan";
+import { useAgentAccess } from "@/lib/agent/access";
 import { signOut, useOwner } from "@/lib/account";
 import { readAccount } from "@/lib/account-read";
 import { readOwner } from "@/lib/device";
@@ -55,6 +56,10 @@ const AssistantGate = loadLater(() =>
   import("@/components/assistant/assistant-gate").then((module) => module.AssistantGate),
 );
 
+const AgentGate = loadLater(() =>
+  import("@/components/agent/agent-gate").then((module) => module.AgentGate),
+);
+
 function isTyping(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
@@ -69,6 +74,7 @@ export function Dashboard() {
   const period = usePeriod();
   const flowSide = useFlowSide();
   const owner = useOwner();
+  const agentAccess = useAgentAccess();
   const planTitle = usePlanTitle();
   const [dialog, setDialog] = useState<DashboardDialog | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -281,6 +287,7 @@ export function Dashboard() {
         onEndTour={endTour}
       />
       {HAS_BACKEND && owner && <AssistantGate key={owner.id} />}
+      {agentAccess !== "off" && <AgentGate access={agentAccess} />}
       {HAS_BACKEND && <LunchMoneyNotice onOpen={detailDialogs.openLunchMoney} />}
       <Toaster onDownloadBackup={downloadBackup} />
     </div>
