@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 import { SelectField, SHEET_CLASS, TextField } from "@/components/dashboard/form-fields";
+import { HistoryButton, HistoryDialog } from "@/components/dashboard/history-dialog";
 import { MonthField } from "@/components/dashboard/lab-fields";
+import type { PastStart } from "@/components/rewind/past-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -39,6 +41,18 @@ interface DebtDialogProps {
 
 /** What you owe, what it costs, and when it's gone. */
 export function DebtDialog({ open, onOpenChange, itemId }: DebtDialogProps) {
+  const [history, setHistory] = useState<PastStart | null>(null);
+  if (history) {
+    return (
+      <HistoryDialog
+        start={history}
+        onClose={() => {
+          setHistory(null);
+          onOpenChange(false);
+        }}
+      />
+    );
+  }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className={SHEET_CLASS}>
@@ -48,7 +62,7 @@ export function DebtDialog({ open, onOpenChange, itemId }: DebtDialogProps) {
             A loan, card or line of credit. Your forecast follows how you pay it.
           </DialogDescription>
         </DialogHeader>
-        <DebtForm itemId={itemId} onClose={() => onOpenChange(false)} />
+        <DebtForm itemId={itemId} onClose={() => onOpenChange(false)} onHistory={setHistory} />
       </DialogContent>
     </Dialog>
   );
@@ -79,7 +93,11 @@ function parseOptional(text: string): number | null {
   return text.trim() ? parseAmount(text) : 0;
 }
 
-function DebtForm({ itemId, onClose }: { itemId: string | null; onClose: () => void }) {
+function DebtForm({ itemId, onClose, onHistory }: {
+  itemId: string | null;
+  onClose: () => void;
+  onHistory: (start: PastStart) => void;
+}) {
   const { state, setDebt, removeDebt } = useBudget();
   const editing = state.budgetItems.find((item) => item.id === itemId);
   const categories = getCategoriesInTreeOrder(state).map(({ category }) => category);
@@ -152,8 +170,7 @@ function DebtForm({ itemId, onClose }: { itemId: string | null; onClose: () => v
     setAmountText(String(payment.amount));
   };
 
-  const submit = (event: React.FormEvent) => {
-    event.preventDefault();
+  const save = () => {
     if (!isReady) return;
     setDebt(editing?.id ?? (paymentId === ADD_NEW ? null : paymentId), {
       label: label.trim(),
@@ -162,7 +179,25 @@ function DebtForm({ itemId, onClose }: { itemId: string | null; onClose: () => v
       // One picked from the plan stays where it is
       categoryId: paymentId === ADD_NEW ? categoryId || null : undefined,
     });
+  };
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!isReady) return;
+    save();
     onClose();
+  };
+
+  const openHistory = () => {
+    if (!editing?.debt) {
+      return onHistory({
+        draft: { kind: "loan", name: label.trim(), rate: rateText, payment: kind === "monthly" ? amountText : "", owed: balanceText, isLine: kind === "interest" },
+      });
+    }
+    const { debt } = editing;
+    const isChanged = label.trim() !== editing.label || balance !== debt.balance || annualRate !== debt.annualRate || amount !== editing.amount
+      || JSON.stringify(repayment) !== JSON.stringify(debt.repayment) || (amount > 0 && (categoryId || null) !== editing.categoryId);
+    if (isChanged) save();
+    onHistory({ appId: editing.id });
   };
 
   return (
@@ -293,6 +328,10 @@ function DebtForm({ itemId, onClose }: { itemId: string | null; onClose: () => v
         (kind !== "monthly" || amount > 0) && (
           <PayoffSummary amount={amount} debt={{ balance, annualRate, repayment }} />
         )}
+
+      {(kind === "monthly" || kind === "interest") && paymentId === ADD_NEW && (
+        <HistoryButton onClick={openHistory}>When it began, and what you’ve paid</HistoryButton>
+      )}
 
       <div className="flex items-center justify-end gap-2">
         {editing?.debt && (

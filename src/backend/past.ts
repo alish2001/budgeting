@@ -2,9 +2,11 @@ import { z } from "zod";
 import { insertRows, type Database, type Db } from "@/backend/db";
 import type { AssetRef } from "@/backend/imports/batch";
 import { findAssets } from "@/backend/imports/write";
+import { loadState, readIds, recordPlanHistory } from "@/backend/plan-store";
 import { refreshEstimates } from "@/backend/prices/estimates";
 import { regularPayment, toDay, toTime } from "@/lib/loan-history";
 import { PastProblem } from "@/lib/past-problem";
+import type { BudgetPlan } from "@/types/budget";
 
 /**
  * What a person says happened, as opposed to what a bank feed knows: something bought and
@@ -40,6 +42,12 @@ const loan = z.object({
   events: z.array(loanEvent).max(400),
 }).refine(({ isLine, months, payment }) => isLine || months !== null || payment !== null);
 
+/** How the plan pays for a loan: with a line it has already, or a new one in a category. */
+const planChoice = z.union([
+  z.object({ itemId: z.string().min(1).max(200) }),
+  z.object({ categoryId: z.string().min(1).max(200).nullable() }),
+]);
+
 const thing = z.object({
   type: z.literal("thing"),
   /** The one to change. Left out for something new. */
@@ -51,8 +59,11 @@ const thing = z.object({
   worthNow: money.nullable(),
   sold: z.object({ on: day, price: money }).nullable(),
   loan: loan.nullable(),
+  /** A loan that's listed by itself already, and turns out to be for this. */
+  loanAccountId: z.uuid().optional(),
+  plan: planChoice.optional(),
 });
-const borrowing = z.object({ type: z.literal("loan"), accountId: z.uuid().optional(), name, startedOn: day, loan });
+const borrowing = z.object({ type: z.literal("loan"), accountId: z.uuid().optional(), name, startedOn: day, loan, plan: planChoice.optional() });
 const shares = z.object({
   type: z.literal("shares"),
   accountId: z.uuid().optional(),
@@ -105,22 +116,28 @@ export async function savePast(database: Database, userId: string, input: unknow
   let assetId = "";
   if (past.type === "shares") assetId = await findShares(database, userId, past);
   await database.asUser(userId, async (db, spaceId) => {
-    if (past.type === "thing") await saveThing(db, spaceId, past, today);
-    else if (past.type === "loan") await saveLoan(db, spaceId, past.loan, { accountId: past.accountId, name: past.name, startedOn: past.startedOn, compounds: 12 }, today);
-    else await saveShares(db, spaceId, past, assetId, today);
+    if (past.type === "shares") {
+      await saveShares(db, spaceId, past, assetId, today);
+      return finish(db, today);
+    }
+    const loanId = past.type === "thing"
+      ? await saveThing(db, spaceId, past, today)
+      : await saveLoan(db, spaceId, past.loan, { accountId: past.accountId, name: past.name, startedOn: past.startedOn, compounds: 12 }, today);
     await finish(db, today);
+    if (loanId && past.plan) await payFromPlan(db, spaceId, loanId, past.plan, today);
   });
 }
 
 /** Takes one out again. An account that a source keeps feeding stays, without what was added to it. */
 export async function removePast(database: Database, userId: string, input: unknown, today: string): Promise<void> {
   const { accountId, assetId } = z.object({ accountId: z.uuid(), assetId: z.uuid() }).parse(input);
-  await database.asUser(userId, async (db) => {
+  await database.asUser(userId, async (db, spaceId) => {
     const past = await readPast(db, { accountId, assetId });
     if (!past) return;
     if (past.type === "thing") {
       for (const { account_id } of await db.query<{ account_id: string }>("select account_id from loan_terms where secured_by = $1", [assetId])) await removeLoan(db, account_id);
-      await db.query("delete from accounts where id = $1", [accountId]);
+      if (await isFed(db, accountId)) await turnIntoAmount(db, spaceId, accountId, assetId, past.sold !== null);
+      else await db.query("delete from accounts where id = $1", [accountId]);
       await db.query("delete from assets where id = $1", [assetId]);
     } else if (past.type === "loan") {
       await removeLoan(db, accountId);
@@ -171,7 +188,8 @@ const currencyOf = async (db: Db, spaceId: string) =>
 // Homes, cars and other things
 // ---------------------------------------------------------------------------
 
-async function saveThing(db: Db, spaceId: string, past: PastThing, today: string) {
+/** Returns the account of its loan, if it has one. */
+async function saveThing(db: Db, spaceId: string, past: PastThing, today: string): Promise<string | null> {
   const { kind, name, boughtOn, price, worthNow, sold } = past;
   if (isAhead(boughtOn, today) || (sold && (isAhead(sold.on, today) || sold.on < boughtOn))) throw new PastProblem("Check the dates: it has to be bought before it’s sold, and neither can be in the future.");
   let accountId = past.accountId;
@@ -179,14 +197,15 @@ async function saveThing(db: Db, spaceId: string, past: PastThing, today: string
   let before = name;
   if (accountId) {
     await findAccount(db, accountId);
-    const known = await findThing(db, accountId);
+    const known = (await findThing(db, accountId)) ?? (await turnIntoThing(db, spaceId, accountId));
     if (!known) throw new PastProblem("That isn’t here any more. Reload to see what is.");
     assetId = known.assetId;
     before = known.name;
     await db.query("update accounts set name = $2, kind = $3, opened_on = $4, closed_on = $5 where id = $1", [accountId, name, kind, boughtOn, sold?.on ?? null]);
     await db.query("update assets set name = $2, kind = $3 where id = $1", [assetId, name, kind]);
     await db.query("delete from transactions where account_id = $1 and kind in ('opening', 'trade')", [accountId]);
-    // The app writes down that there's one of it. Outside of when they had it, that's wrong now.
+    // That there's one of it follows from buying it. The app or an import may have said so, or that it's gone.
+    await db.query("delete from balances where account_id = $1 and asset_id = $2", [accountId, assetId]);
     await db.query("delete from balances where account_id = $1 and (on_date < $2 or on_date >= $3)", [accountId, boughtOn, sold?.on ?? "9999-12-31"]);
     await db.query("delete from prices where asset_id = $1 and (source in ('What it cost', 'Sold for') or on_date < $2 or ($3 and source = 'person'))",
       [assetId, boughtOn, worthNow === null]);
@@ -210,15 +229,179 @@ async function saveThing(db: Db, spaceId: string, past: PastThing, today: string
   }
 
   const [secured] = await db.query<{ account_id: string }>("select account_id from loan_terms where secured_by = $1 limit 1", [assetId]);
+  const loanId = past.loan ? (past.loanAccountId ?? secured?.account_id) : undefined;
+  if (loanId && loanId !== secured?.account_id) {
+    const { kind: loanKind } = await findAccount(db, loanId);
+    const [taken] = await db.query("select 1 from loan_terms where account_id = $1 and secured_by is not null", [loanId]);
+    if (taken || !LOAN_KINDS.includes(loanKind)) throw new PastProblem("That loan already belongs to something else.");
+    if (secured) await movePayment(db, secured.account_id, loanId);
+  }
+  if (secured && secured.account_id !== loanId) await removeLoan(db, secured.account_id);
   if (past.loan) {
-    const [called] = secured ? await db.query<{ name: string }>("select name from accounts where id = $1", [secured.account_id]) : [];
-    await saveLoan(db, spaceId, past.loan, {
+    const [called] = loanId ? await db.query<{ name: string }>("select name from accounts where id = $1", [loanId]) : [];
+    return saveLoan(db, spaceId, past.loan, {
       // It follows what the thing is called, unless somebody named it.
-      accountId: secured?.account_id, name: called && called.name !== `${before} loan` ? called.name : `${name} loan`, startedOn: boughtOn, securedBy: assetId,
+      accountId: loanId, name: called && called.name !== `${before} loan` ? called.name : `${name} loan`, startedOn: boughtOn, securedBy: assetId,
       kind: kind === "property" ? "mortgage" : "loan", compounds: GROWTH_KIND[kind],
     }, today);
-  } else if (secured) await removeLoan(db, secured.account_id);
+  }
+  return null;
 }
+
+/**
+ * A source that only knows what a home or car is worth keeps it as an amount of money. Once
+ * somebody says when it was bought it becomes a thing with a price, and `refreshEstimates`
+ * turns whatever the source says into prices from then on.
+ */
+async function turnIntoThing(db: Db, spaceId: string, accountId: string) {
+  const [account] = await db.query<{ name: string; kind: string; hasOther: boolean }>(
+    `select ac.name, ac.kind, exists (select 1 from balances b join assets a on a.id = b.asset_id
+       where b.account_id = ac.id and (a.kind <> 'currency' or a.symbol <> me.base_currency)) as "hasOther"
+     from accounts ac join spaces me on me.id = ac.space_id where ac.id = $1`, [accountId]);
+  if (!account || !isThingKind(account.kind)) return null;
+  if (account.hasOther) throw new PastProblem(`${account.name} is in another currency, so its past can’t be added yet.`);
+  const base = await currencyOf(db, spaceId);
+  const [{ id }] = await db.query<{ id: string }>(
+    "insert into assets (owner_id, kind, name, quote) values ($1, $2, $3, $4) returning id", [spaceId, account.kind, account.name, base.symbol]);
+  return { assetId: id, name: account.name, kind: account.kind, worthNow: null, bought: null };
+}
+
+/** Back to the amounts that its source gave. */
+async function turnIntoAmount(db: Db, spaceId: string, accountId: string, assetId: string, wasSold: boolean) {
+  await db.query("delete from transactions where account_id = $1 and kind in ('opening', 'trade')", [accountId]);
+  await db.query("delete from balances where account_id = $1 and asset_id = $2", [accountId, assetId]);
+  await db.query(
+    `insert into balances (space_id, account_id, asset_id, on_date, units, source)
+     select $1, $2, $3, on_date, price, source from prices where asset_id = $4 and not is_estimate and source not in ('What it cost', 'Sold for')
+     on conflict do nothing`, [spaceId, accountId, (await currencyOf(db, spaceId)).id, assetId]);
+  await db.query("update accounts set opened_on = null, closed_on = case when $2 then null else closed_on end where id = $1", [accountId, wasSold]);
+}
+
+/**
+ * Two entries that are the same thing become one. The one a source feeds stays, or else
+ * `into`, and it ends up with the past, the loan and the payment of both.
+ */
+export async function joinPast(database: Database, userId: string, input: unknown, today: string): Promise<void> {
+  const ref = z.object({ accountId: z.uuid(), assetId: z.uuid() });
+  const { from, into } = z.object({ from: ref, into: ref }).parse(input);
+  await database.asUser(userId, async (db, spaceId) => {
+    const [past, other] = [await readPast(db, from), await readPast(db, into)];
+    if (!past || !other || past.type === "shares" || past.type !== other.type || from.accountId === into.accountId) throw new PastProblem("Those two can’t be joined.");
+    const hasPast = async ({ accountId }: PastRef) => (past.type === "loan"
+      ? await readLoan(db, accountId) !== null : Boolean((await findThing(db, accountId))?.bought));
+    if (await hasPast(into)) throw new PastProblem("Both of them have a past already. Remove one of them instead.");
+    const isFromFed = await isFed(db, from.accountId);
+    if (isFromFed && await isFed(db, into.accountId)) throw new PastProblem("Both of them are kept up to date from elsewhere. Remove one of them there.");
+
+    // Nobody said what happened to either, or the one with a past is the one to keep: then the other just goes.
+    if (!isFromFed && !await hasPast(from)) {
+      await movePayment(db, from.accountId, into.accountId);
+      await dropEntry(db, from.accountId);
+    } else if (isFromFed) {
+      await movePayment(db, into.accountId, from.accountId);
+      await dropEntry(db, into.accountId);
+    } else if (past.type === "loan") {
+      await movePayment(db, from.accountId, into.accountId);
+      await dropEntry(db, from.accountId);
+      // A balance that was typed is what was really owed that day.
+      const owed = other.type === "loan" ? other.loan.events.filter(({ on }) => on >= past.startedOn) : [];
+      await saveLoan(db, spaceId, { ...past.loan, events: [...past.loan.events, ...owed] },
+        { accountId: into.accountId, name: other.name, startedOn: past.startedOn, compounds: 12 }, today);
+    } else if (other.type === "thing") {
+      const before = (await findThing(db, from.accountId))!;
+      const target = (await findThing(db, into.accountId)) ?? (await turnIntoThing(db, spaceId, into.accountId))!;
+      // Bound to it right away, or it would be made a second time below.
+      await db.query("insert into transactions (space_id, account_id, asset_id, on_date, units, kind, label, unit_price) values ($1, $2, $3, $4, 1, 'opening', $5, $6)",
+        [spaceId, into.accountId, target.assetId, past.boughtOn, `Bought ${other.name}`, past.price]);
+      await db.query("update loan_terms set secured_by = $2 where secured_by = $1", [before.assetId, target.assetId]);
+      await dropEntry(db, from.accountId);
+      const isIntoFed = await isFed(db, into.accountId);
+      await saveThing(db, spaceId, { ...past, accountId: into.accountId, name: other.name, kind: other.kind, worthNow: past.sold ? null : other.worthNow ?? (isIntoFed ? null : past.worthNow) }, today);
+    }
+    await finish(db, today);
+  });
+}
+
+/** One of two that were the same. Transfers to it went to the other all along, which `movePayment` saw to. */
+async function dropEntry(db: Db, accountId: string) {
+  const known = await findThing(db, accountId);
+  await db.query("delete from accounts where id = $1", [accountId]);
+  if (known) await db.query("delete from assets where id = $1", [known.assetId]);
+}
+
+// ---------------------------------------------------------------------------
+// What the plan pays
+// ---------------------------------------------------------------------------
+
+/** What a loan's regular payment comes to in a month. Null for one without. */
+async function monthlyPayment(db: Db, accountId: string, today: string): Promise<number | null> {
+  const [row] = await db.query<{ amount: number }>(
+    `select round(payment * payments_per_year / 12, 2)::float8 as amount from loan_payments
+     where account_id = $1 and starts_on <= $2 and payment > 0 order by starts_on desc limit 1`, [accountId, today]);
+  return row?.amount ?? null;
+}
+
+const noteInPlan = async (db: Db, today: string) => {
+  const [plan] = await db.query<{ id: string }>("select id from plans where is_current");
+  if (plan) await recordPlanHistory(db, plan.id, `${today.slice(0, 7)}-01`);
+};
+
+/** A plan that set aside just the old payment sets aside the new one. Any other amount was somebody's choice. */
+async function followPayment(db: Db, accountId: string, before: number | null, today: string) {
+  const now = await monthlyPayment(db, accountId, today);
+  if (before === null || now === null || before === now) return;
+  const changed = await db.query(
+    "update plan_items set monthly_amount = $2 where account_id = $1 and repayment is null and abs(monthly_amount - $3) < 0.01 returning id", [accountId, now, before]);
+  if (changed.length > 0) await noteInPlan(db, today);
+}
+
+/** Gives one debt the plan line, purchases and transfers of another line or debt, and takes that line out. */
+async function movePayment(db: Db, from: string, to: string) {
+  await db.query(
+    `insert into plan_items (id, space_id, plan_id, category_id, direction, label, monthly_amount, sort_order, account_id, repayment)
+     select ac.id, i.space_id, i.plan_id, i.category_id, 'out', ac.name, i.monthly_amount, i.sort_order, ac.id, i.repayment
+     from plan_items i, accounts ac where i.id = $1 and ac.id = $2 and not i.is_archived and (i.monthly_amount > 0 or i.repayment is not null)
+     on conflict (id) do update set category_id = excluded.category_id, monthly_amount = excluded.monthly_amount, sort_order = excluded.sort_order,
+       account_id = excluded.account_id, repayment = excluded.repayment, is_archived = false
+     where plan_items.is_archived or (plan_items.monthly_amount = 0 and (plan_items.repayment is null or plan_items.repayment ? 'isAssumed'))`, [from, to]);
+  await db.query("update transactions set other_account_id = $2 where other_account_id = $1", [from, to]);
+  await db.query("update merchants set other_account_id = $2 where other_account_id = $1", [from, to]);
+  const [kept] = await db.query("select 1 from plan_items where id = $1", [to]);
+  if (!kept) return;
+  await db.query("update transactions set plan_item_id = $2 where plan_item_id = $1", [from, to]);
+  await db.query("update merchants set plan_item_id = $2 where plan_item_id = $1", [from, to]);
+  await db.query(
+    `insert into plan_item_history (space_id, plan_item_id, starts_on, monthly_amount, category_id)
+     select space_id, $2, starts_on, monthly_amount, category_id from plan_item_history where plan_item_id = $1 on conflict do nothing`, [from, to]);
+  await db.query("delete from plan_items where id = $1", [from]);
+}
+
+async function payFromPlan(db: Db, spaceId: string, loanId: string, choice: z.infer<typeof planChoice>, today: string) {
+  const [plan] = await db.query<{ id: string }>("select id from plans where is_current");
+  const amount = await monthlyPayment(db, loanId, today);
+  const [open] = await db.query("select 1 from accounts where id = $1 and closed_on is null", [loanId]);
+  if (!plan || !open || amount === null) return;
+  const ids = await readIds(db, spaceId, false);
+  if ("itemId" in choice) {
+    const id = ids.toRow(choice.itemId);
+    const [line] = await db.query("select 1 from plan_items where id = $1 and plan_id = $2 and direction = 'out' and account_id is null and not is_archived", [id, plan.id]);
+    if (!line) throw new PastProblem("That line isn’t in your plan any more. Choose another.");
+    await movePayment(db, id, loanId);
+  } else {
+    const categoryId = choice.categoryId && ids.toRow(choice.categoryId);
+    await db.query(
+      `insert into plan_items (id, space_id, plan_id, category_id, direction, label, monthly_amount, sort_order, account_id)
+       select ac.id, ac.space_id, $2, (select id from categories where id = $3), 'out', ac.name, $4,
+              (select coalesce(max(sort_order), -1) + 1 from plan_items where plan_id = $2), ac.id
+       from accounts ac where ac.id = $1
+       on conflict (id) do update set category_id = excluded.category_id, monthly_amount = excluded.monthly_amount,
+         account_id = excluded.account_id, repayment = null, is_archived = false`, [loanId, plan.id, categoryId, amount]);
+  }
+  await noteInPlan(db, today);
+}
+
+/** The plan, for the lines and categories a loan's payment could go in. */
+export const getPlan = async (db: Db, spaceId: string): Promise<BudgetPlan | null> => (await loadState(db, spaceId, false))?.currentPlan ?? null;
 
 const writePrice = (db: Db, assetId: string, on: string, price: number, source: string) =>
   db.query(
@@ -232,7 +415,9 @@ async function findThing(db: Db, accountId: string) {
     bought: { on: string; price: number } | null; sold: { on: string; price: number } | null; first: { on: string; price: number } | null;
   }>(`
     select a.id as "assetId", ac.name, a.kind, ac.opened_on,
-           (select p.price::float8 from prices p where p.asset_id = a.id and p.source = 'person' order by p.on_date desc limit 1) as "worthNow",
+           -- Once a source has said something newer, that stands.
+           (select case when p.source = 'person' then p.price::float8 end from prices p where p.asset_id = a.id and not p.is_estimate
+             and p.source not in ('What it cost', 'Sold for') order by p.on_date desc limit 1) as "worthNow",
            (select jsonb_build_object('on', t.on_date, 'price', t.unit_price) from transactions t where t.account_id = ac.id and t.asset_id = a.id and t.kind = 'opening' limit 1) as bought,
            (select jsonb_build_object('on', t.on_date, 'price', t.unit_price) from transactions t where t.account_id = ac.id and t.asset_id = a.id and t.kind = 'trade' and t.units < 0 limit 1) as sold,
            (select jsonb_build_object('on', p.on_date, 'price', p.price) from prices p where p.asset_id = a.id and not p.is_estimate order by p.on_date limit 1) as first
@@ -247,6 +432,9 @@ async function findThing(db: Db, accountId: string) {
 // Loans and lines of credit
 // ---------------------------------------------------------------------------
 
+const LOAN_KINDS = ["loan", "mortgage", "line_of_credit"];
+const isThingKind = (kind: string): kind is PastThing["kind"] => kind === "property" || kind === "vehicle" || kind === "other";
+
 interface LoanPlace {
   accountId?: string;
   name: string;
@@ -256,7 +444,8 @@ interface LoanPlace {
   securedBy?: string;
 }
 
-async function saveLoan(db: Db, spaceId: string, past: PastLoan, place: LoanPlace, today: string) {
+/** Returns its account. */
+async function saveLoan(db: Db, spaceId: string, past: PastLoan, place: LoanPlace, today: string): Promise<string> {
   const { startedOn, securedBy = null } = place;
   if (isAhead(startedOn, today)) throw new PastProblem("A loan here has to have started already.");
   if (past.events.some(({ on }) => on < startedOn || isAhead(on, today))) throw new PastProblem("Everything that happened to a loan has to be after it started, and not in the future.");
@@ -264,6 +453,7 @@ async function saveLoan(db: Db, spaceId: string, past: PastLoan, place: LoanPlac
   const kind = past.isLine ? "line_of_credit" : (place.kind ?? (known && known.kind !== "line_of_credit" ? known.kind : "loan"));
   const [terms] = known ? await db.query<{ compounds: number }>("select compounds_per_year as compounds from loan_terms where account_id = $1", [known.id]) : [];
   const compounds = place.kind ? place.compounds : (terms?.compounds ?? (kind === "mortgage" ? 2 : place.compounds));
+  const paidBefore = known ? await monthlyPayment(db, known.id, today) : null;
   let accountId = known?.id;
   if (!accountId) {
     [{ id: accountId }] = await db.query<{ id: string }>(
@@ -304,6 +494,8 @@ async function saveLoan(db: Db, spaceId: string, past: PastLoan, place: LoanPlac
     byDay(of("owed")).map(({ on, amount }) => ({ ...row, asset_id: base.id, on_date: on, units: -amount, source: "person" })),
     // A source's own figure for that day stays.
     "on conflict (account_id, asset_id, on_date) do update set units = excluded.units, source = excluded.source, is_estimate = false where balances.is_estimate");
+  await followPayment(db, accountId, paidBefore, today);
+  return accountId;
 }
 
 async function removeLoan(db: Db, accountId: string) {
@@ -472,11 +664,16 @@ export interface PastListing extends PastRef {
   hasPast: boolean;
   /** Left to pay on the loan it was bought with. Null without one. */
   owedOnIt: number | null;
+  /** What the app calls the account, and the loan it was bought with. */
+  appId: string;
+  loanAppId: string | null;
 }
 
 /** All of them, sold and paid off ones too. Purchases and cash aren't looked at. */
-export function listPast(db: Db, today: string): Promise<PastListing[]> {
-  return db.query<PastListing>(`
+export async function listPast(db: Db, today: string): Promise<PastListing[]> {
+  // Only to name them the way the app does, so whose they are doesn't matter.
+  const ids = await readIds(db, "", false);
+  const rows = await db.query<Omit<PastListing, "appId" | "loanAppId"> & { loanId: string | null }>(`
     with held as (select * from holdings_on($1)), pairs as (
       select b.account_id, b.asset_id from balances b join accounts ac on ac.id = b.account_id
       where ac.kind not in ('chequing', 'savings', 'credit_card', 'untracked') group by 1, 2
@@ -493,14 +690,19 @@ export function listPast(db: Db, today: string): Promise<PastListing[]> {
            l.account_id is not null or exists (select 1 from transactions t where t.account_id = ac.id and t.asset_id = a.id
              and t.kind in ('opening', 'trade') and t.unit_price is not null) as "hasPast",
            (select coalesce(-sum(owed.value), 0)::float8 from loan_terms on_it left join held owed on owed.account_id = on_it.account_id
-             where on_it.secured_by = a.id having count(*) > 0) as "owedOnIt"
+             where on_it.secured_by = a.id having count(*) > 0) as "owedOnIt",
+           (select on_it.account_id from loan_terms on_it where on_it.secured_by = a.id limit 1) as "loanId"
     from pairs p
     join accounts ac on ac.id = p.account_id join assets a on a.id = p.asset_id
     left join loan_terms l on l.account_id = ac.id
     left join held h on h.account_id = ac.id and h.asset_id = a.id
     -- A car's loan is part of the car.
-    where l.secured_by is null and (a.kind <> 'currency' or ac.kind in ('loan', 'mortgage', 'line_of_credit', 'property', 'vehicle', 'other', 'brokerage', 'retirement'))
+    where l.secured_by is null
+      -- An import turned it into an amount, which is listed too.
+      and not (a.owner_id is not null and ac.closed_on is null and h.account_id is null)
+      and (a.kind <> 'currency' or ac.kind in ('loan', 'mortgage', 'line_of_credit', 'property', 'vehicle', 'other', 'brokerage', 'retirement'))
     order by ac.closed_on desc nulls first, ac.name, a.name`, [today]);
+  return rows.map(({ loanId, ...row }) => ({ ...row, appId: ids.toApp(row.accountId), loanAppId: loanId && ids.toApp(loanId) }));
 }
 
 /** What was typed about something held, or for a loan or shares from elsewhere, what's known to start from. Null when there's nothing to say. */
@@ -510,20 +712,30 @@ export async function readPast(db: Db, input: unknown): Promise<Past | null> {
     `select ac.name, ac.kind, a.kind as "assetKind", a.symbol, a.name as asset, a.quote, a.owner_id is null as "isShared"
      from accounts ac, assets a where ac.id = $1 and a.id = $2`, [accountId, assetId]);
   if (!row) return null;
-  if (["loan", "mortgage", "line_of_credit"].includes(row.kind)) {
+  if (LOAN_KINDS.includes(row.kind)) {
     const [secured] = await db.query<{ accountId: string }>(
       `select t.account_id as "accountId" from loan_terms l join transactions t on t.asset_id = l.secured_by and t.kind = 'opening' where l.account_id = $1`, [accountId]);
     // A car's loan is part of the car.
     if (secured) return readThing(db, secured.accountId);
     const known = await readLoan(db, accountId);
     if (known) return { type: "loan", accountId, name: row.name, startedOn: known.startedOn, loan: known.loan };
-    const [now] = await db.query<{ rate: number }>("select annual_rate::float8 as rate from account_rates where account_id = $1 order by starts_on desc limit 1", [accountId]);
+    const [now] = await db.query<{ rate: number | null; payment: number | null; owed: { on: string; amount: number }[] }>(`
+      select (select annual_rate::float8 from account_rates where account_id = $1 order by starts_on desc limit 1) as rate,
+             (select monthly_amount::float8 from plan_items where account_id = $1 and repayment is null and monthly_amount > 0 limit 1) as payment,
+             -- What somebody typed as owed is a fact like a statement's.
+             coalesce((select jsonb_agg(jsonb_build_object('on', on_date, 'amount', greatest(0, -units)) order by on_date) from balances
+               where account_id = $1 and source = 'person' and not is_estimate), '[]') as owed`, [accountId]);
     return {
       type: "loan", accountId, name: row.name, startedOn: "",
-      loan: { isLine: row.kind === "line_of_credit", principal: 0, down: null, annualRate: now?.rate ?? 0, months: null, payment: null, perYear: 12, events: [] },
+      loan: { isLine: row.kind === "line_of_credit", principal: 0, down: null, annualRate: now.rate ?? 0, months: null, payment: now.payment, perYear: 12,
+        events: now.owed.map((each) => ({ kind: "owed", ...each })) },
     };
   }
-  if (["property", "vehicle", "other"].includes(row.assetKind)) return readThing(db, accountId);
+  if (isThingKind(row.assetKind)) return readThing(db, accountId);
+  // Only an amount so far. Saying when it was bought makes it a thing.
+  if (row.assetKind === "currency" && isThingKind(row.kind)) {
+    return { type: "thing", accountId, kind: row.kind, name: row.name, boughtOn: "", price: 0, worthNow: null, sold: null, loan: null };
+  }
   if (!["stock", "fund", "crypto"].includes(row.assetKind) || !row.isShared) return null;
   const trades = await db.query<PastShares["trades"][number]>(
     `select on_date as "on", units::float8, unit_price::float8 as price from transactions

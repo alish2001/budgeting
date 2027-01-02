@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useReducedMotion } from "framer-motion";
 import { Pause, Play, Plus } from "lucide-react";
 import type { MoneySource } from "@/backend/money-source";
-import type { Past, PastRef } from "@/backend/past";
+import type { PastRef } from "@/backend/past";
 import type { HoldingRow } from "@/backend/queries";
 import { Segmented } from "@/components/dashboard/segmented";
 import { HoldingsList, type Angle } from "@/components/rewind/holdings-list";
@@ -39,7 +39,7 @@ export function Rewind({ source, today, isSample }: RewindProps) {
   const [index, setIndex] = useState(0);
   const [angle, setAngle] = useState<Angle>("asset");
   const [isPlaying, setIsPlaying] = useState(false);
-  const [form, setForm] = useState<{ isOpen: boolean; editing: Past | null; ref: PastRef | null; count: number }>({ isOpen: false, editing: null, ref: null, count: 0 });
+  const [form, setForm] = useState<{ isOpen: boolean; ref?: PastRef; count: number }>({ isOpen: false, count: 0 });
   const [problem, setProblem] = useState("");
   const reducesMotion = useReducedMotion();
   const points = useMemo(() => (past ? toPoints(past.days, past.holdings) : []), [past]);
@@ -63,7 +63,6 @@ export function Rewind({ source, today, isSample }: RewindProps) {
   // The chart keeps up with the finger; the list follows when there's time.
   const listed = useDeferredValue(index);
   const rows = useMemo(() => holdingsAt(past?.holdings ?? [], listed), [past, listed]);
-  const current = useMemo(() => holdingsAt(past?.holdings ?? [], (past?.days.length ?? 0) - 1), [past]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -93,11 +92,10 @@ export function Rewind({ source, today, isSample }: RewindProps) {
     return all > 0 ? Math.round((size(rows.filter(({ isEstimate }) => isEstimate)) / all) * 100) : 0;
   }, [rows]);
 
-  const openForm = (editing: Past | null = null, ref: PastRef | null = null) => setForm(({ count }) => ({ isOpen: true, editing, ref, count: count + 1 }));
-  const openPast = async ({ accountId, assetId }: PastRef) => {
+  const openForm = (ref?: PastRef) => setForm(({ count }) => ({ isOpen: true, ref, count: count + 1 }));
+  const openPast = ({ accountId, assetId }: PastRef) => {
     setIsPlaying(false);
-    const found = await source.past({ accountId, assetId }).catch(() => null);
-    if (found) openForm(found, { accountId, assetId });
+    openForm({ accountId, assetId });
   };
 
   /** Stays on the day that was being looked at, which can be another step by now. */
@@ -143,26 +141,17 @@ export function Rewind({ source, today, isSample }: RewindProps) {
     if (problem) return wanted.onShown(null, 0);
     if (isLoaded) return goTo(wanted.day, wanted.onShown);
   }, [wanted, isLoaded, problem]);
-  const save = async (changed: Past) => {
-    await source.savePast(changed);
+  const showChange = async (isNew: boolean) => {
     await reload();
-    if (!form.editing && !reducesMotion) {
+    if (isNew && !reducesMotion) {
       setIndex(0);
       setIsPlaying(true);
     }
   };
-  const remove = async () => {
-    if (form.ref) await source.removePast(form.ref);
-    await reload();
-  };
   const dialog = (
     <PastDialog
-      key={form.count} isOpen={form.isOpen} onOpenChange={(isOpen) => setForm((before) => ({ ...before, isOpen }))} today={today} editing={form.editing}
-      bareLoans={current.filter(({ accountKind, accountId }) => (accountKind === "loan" || accountKind === "mortgage")
-        && !facts.find((about) => about.accountId === accountId)?.principal).map(({ account }) => account)}
-      wholeAccounts={current.filter(({ accountKind, assetKind }) => (accountKind === "brokerage" || accountKind === "retirement") && assetKind === "currency").map(({ account }) => account)}
-      fedThings={current.filter(({ accountKind, assetKind }) => (accountKind === "property" || accountKind === "vehicle") && assetKind === "currency").map(({ account }) => account)}
-      onSave={save} onRemove={remove}
+      key={form.count} isOpen={form.isOpen} onOpenChange={(isOpen) => setForm((before) => ({ ...before, isOpen }))} today={today}
+      source={source} start={{ ref: form.ref }} onSaved={showChange}
     />
   );
 

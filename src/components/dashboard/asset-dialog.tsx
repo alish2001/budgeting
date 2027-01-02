@@ -4,6 +4,8 @@ import { useState } from "react";
 import type { AssetKind } from "@/types/budget";
 import { UNLISTED } from "@/components/dashboard/detail-dialogs";
 import { SelectField, SHEET_CLASS, TextField } from "@/components/dashboard/form-fields";
+import { HistoryButton, HistoryDialog } from "@/components/dashboard/history-dialog";
+import type { PastStart } from "@/components/rewind/past-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -37,6 +39,20 @@ interface AssetDialogProps {
 export function AssetDialog({ open, onOpenChange, assetId }: AssetDialogProps) {
   const title =
     assetId === null ? "Add an asset" : assetId === UNLISTED ? "What is this money in?" : "Asset";
+  const { state, updateSettings } = useBudget();
+  const [history, setHistory] = useState<AssetHistory | null>(null);
+  if (history) {
+    return (
+      <HistoryDialog
+        start={history.start}
+        onClose={() => {
+          setHistory(null);
+          onOpenChange(false);
+        }}
+        onSaved={() => history.counted > 0 && updateSettings({ currentNetWorth: getUnlisted(state) - history.counted })}
+      />
+    );
+  }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className={SHEET_CLASS}>
@@ -48,11 +64,20 @@ export function AssetDialog({ open, onOpenChange, assetId }: AssetDialogProps) {
               : "An account, a home, a car: anything you own that’s worth something."}
           </DialogDescription>
         </DialogHeader>
-        <AssetForm assetId={assetId} onClose={() => onOpenChange(false)} />
+        <AssetForm assetId={assetId} onClose={() => onOpenChange(false)} onHistory={setHistory} />
       </DialogContent>
     </Dialog>
   );
 }
+
+interface AssetHistory {
+  start: PastStart;
+  /** How much of it was in the net worth typed in earlier, and now has a name. */
+  counted: number;
+}
+
+/** What Rewind's form calls them. Accounts and cash have no day they were bought. */
+const HISTORY_KINDS = { home: "property", vehicle: "vehicle", other: "other", invested: "stock" } as const;
 
 const PREVIEW_YEARS = 10;
 
@@ -63,7 +88,11 @@ function parseRate(text: string): number | null {
   return parsed === null ? null : isNegative ? -parsed : parsed;
 }
 
-function AssetForm({ assetId, onClose }: { assetId: string | null; onClose: () => void }) {
+function AssetForm({ assetId, onClose, onHistory }: {
+  assetId: string | null;
+  onClose: () => void;
+  onHistory: (history: AssetHistory) => void;
+}) {
   const { state, setAsset, removeAsset, updateSettings } = useBudget();
   const { settings } = state;
   const editing = settings.assets?.find((asset) => asset.id === assetId);
@@ -90,15 +119,33 @@ function AssetForm({ assetId, onClose }: { assetId: string | null; onClose: () =
   // More than the figure typed in earlier can't have been part of it.
   const canBeCounted = !editing && value !== null && value > 0 && value <= unlisted;
 
-  const submit = (event: React.FormEvent) => {
-    event.preventDefault();
+  const save = () => {
     if (!isReady) return;
     setAsset(
       editing?.id ?? null,
       { label: label.trim(), kind, value, ...(rate === usualRate ? {} : { annualRate: rate }) },
       canBeCounted && isCounted,
     );
+  };
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!isReady) return;
+    save();
     onClose();
+  };
+
+  const historyKind = kind in HISTORY_KINDS ? HISTORY_KINDS[kind as keyof typeof HISTORY_KINDS] : null;
+  const isShares = historyKind === "stock";
+  const openHistory = () => {
+    if (editing) {
+      const isChanged = label.trim() !== editing.label || value !== editing.value || kind !== editing.kind || (rate === usualRate ? undefined : rate) !== editing.annualRate;
+      if (isChanged) save();
+      return onHistory({ start: { appId: editing.id }, counted: 0 });
+    }
+    onHistory({
+      start: { draft: { kind: historyKind!, name: label.trim(), worthNow: value ? String(value) : "" } },
+      counted: !isShares && canBeCounted && isCounted ? value : 0,
+    });
   };
 
   const remove = () => {
@@ -165,6 +212,10 @@ function AssetForm({ assetId, onClose }: { assetId: string | null; onClose: () =
 
       {value !== null && value > 0 && isRateValid && (
         <GrowthPreview value={value} rate={rate} kind={kind} />
+      )}
+
+      {historyKind && !(editing && isShares) && (
+        <HistoryButton onClick={openHistory}>{isShares ? "Add shares by ticker instead" : "When you bought it, and its loan"}</HistoryButton>
       )}
 
       <div className="flex items-center justify-end gap-2">

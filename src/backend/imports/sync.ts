@@ -230,6 +230,8 @@ async function emptyOtherHoldings(db: Db, spaceId: string, connectionId: string,
      insert into balances (space_id, account_id, asset_id, on_date, units, source)
      select $3, h.account_id, h.asset_id, $4, 0, $5 from holdings_on($4) h
      where h.account_id in (select account_id from listed) and (h.account_id, h.asset_id) not in (select account_id, asset_id from listed)
+       -- A home or car with a past: its amount becomes its price.
+       and not exists (select 1 from transactions t where t.account_id = h.account_id and t.asset_id = h.asset_id and t.kind = 'opening')
      on conflict (account_id, asset_id, on_date) do update set units = 0, source = excluded.source, is_estimate = false
      returning account_id`,
     [JSON.stringify(listed), connectionId, spaceId, today, LUNCH_MONEY]);

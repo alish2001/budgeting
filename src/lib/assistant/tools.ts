@@ -58,6 +58,8 @@ const pastEntry = z.object({
       amount: money.optional().describe("Not for paid off. balance: what was owed that day"),
     })).max(200).optional(),
   }).optional(),
+  loanRef: ref.optional().describe("For a home or car whose loan is listed by itself: that loan's reference, such as p3. Give loan as well, with what is known about it"),
+  paidBy: ref.optional().describe("What pays the loan each month: the plan item that is its payment already (i3), or the category to add it to (c2). Leave out when it's a debt with a payment in the plan"),
   ticker: z.string().max(15).optional(),
   account: z.string().max(80).optional().describe("Where shares or coins are held"),
   currency: z.enum(["USD", "CAD"]).optional().describe("Of the prices of shares or coins"),
@@ -239,11 +241,12 @@ export const assistantTools = {
 
   change_past: tool({
     description:
-      "What happened before today, for Rewind (net worth on any past day): homes, cars, loans with lump sums and balances, lines of credit, shares and coins bought and sold. look lists what is there, sold and paid off included; do that first. read gives all that is known about some. The site shows what you read and asks before it saves or removes, so don't ask as well. undo doesn't cover this.",
+      "What happened before today to what is owned and owed, for Rewind (net worth on any past day). The same homes, cars and loans as in Plan and Future: homes, cars, loans with lump sums and balances, lines of credit, shares and coins bought and sold. look lists what is there, sold and paid off included; do that first. read gives all that is known about some. The site shows what you read and asks before it saves or removes, so don't ask as well. undo doesn't cover this.",
     inputSchema: z.object({
       look: z.boolean().optional(),
       read: z.array(ref).max(20).optional(),
       save: z.array(pastEntry).max(40).optional().describe("Everything from one report or statement in one call. More than 150 trades of one share: the rest in a next call, with its ref"),
+      join: z.array(z.object({ one: ref, other: ref })).max(20).optional().describe("Two entries that are the same home, car, thing or loan. They become one. By itself, without save or remove"),
       remove: z.array(ref).max(40).optional(),
     }),
   }),
