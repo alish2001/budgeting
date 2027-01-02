@@ -3,13 +3,14 @@ import { assetKey, type ImportBatch } from "@/backend/imports/batch";
 import {
   isClosed, LUNCH_MONEY, NO_ACCOUNT, readCategories, readLunchMoneyData, type LunchMoneyData,
 } from "@/backend/imports/lunch-money";
-import { findBatchAssets, saveRecords, storeBatch, type ImportCounts, type Stored } from "@/backend/imports/write";
+import { coverLines, findElsewhere, findWholeAgain, uncoverLines } from "@/backend/imports/same";
+import { findBatchAssets, forgetTransactions, saveRecords, storeBatch, type ImportCounts, type Stored } from "@/backend/imports/write";
 import { loadState, readIds, saveState } from "@/backend/plan-store";
 import { refreshEstimates } from "@/backend/prices/estimates";
 import { followCategories } from "@/lib/follow-categories";
 import { accountLabel } from "@/lib/lunch-money";
 import { pairTransfers, type Side } from "@/lib/transfers";
-import { CATEGORY_SEPARATOR, categoryKey, chooseImportedTarget, findTwins, getTransferAccount, isTransferTarget, merchantKey, NOT_SPENDING } from "@/lib/spending";
+import { CATEGORY_SEPARATOR, categoryKey, chooseImportedTarget, getTransferAccount, isTransferTarget, merchantKey, NOT_SPENDING } from "@/lib/spending";
 
 type Json = Record<string, unknown>;
 
@@ -48,8 +49,12 @@ export async function syncLunchMoney(database: Database, userId: string, data: L
       : batch.accounts;
 
     await followCategoryChanges(db, spaceId, connection.id, data.categories, today);
-    await linkTwins(db, spaceId, connection.id, transactions);
+    await forgetReplaced(db, connection.id, batch);
+    const whole = await findWholeAgain(db, connection.id, transactions.map(({ id }) => id));
+    await linkTwins(db, spaceId, connection.id, transactions.filter(({ id }) => !whole.has(id)));
     const stored = await storeBatch(db, spaceId, assets, { ...batch, accounts, transactions });
+    await uncoverLines(db, connection.id, [...whole]);
+    if (await coverLines(db, spaceId, connection.id)) await moveOn(db);
     await emptyOtherHoldings(db, spaceId, connection.id, assets, batch, today);
     await sortIntoPlan(db, spaceId, batch, stored);
     await linkSides(db);
@@ -193,6 +198,17 @@ async function followCategoryChanges(db: Db, spaceId: string, connectionId: stri
   await saveState(db, spaceId, { currentPlan: next.plan, spending: next.log }, { revision: state.revision, today });
 }
 
+/** One that was split or grouped since goes at once, however long ago it was. Its parts or its group are here instead. */
+async function forgetReplaced(db: Db, connectionId: string, { transactions }: ImportBatch) {
+  const ids = transactions.flatMap(({ replaces = [] }) => replaces);
+  if (ids.length === 0) return;
+  const gone = await db.query<{ external_id: string; transaction_id: string }>(
+    `select external_id, transaction_id from source_records
+     where connection_id = $1 and kind = 'transaction' and transaction_id is not null and external_id = any($2::text[])`, [connectionId, ids]);
+  await forgetTransactions(db, connectionId, gone);
+  if (gone.length > 0) await moveOn(db);
+}
+
 /** A purchase that was typed in or came from a bank file is the same one, not a second. */
 async function linkTwins(db: Db, spaceId: string, connectionId: string, transactions: ImportBatch["transactions"]) {
   const known = new Set((await db.query<{ external_id: string }>(
@@ -200,57 +216,6 @@ async function linkTwins(db: Db, spaceId: string, connectionId: string, transact
   // Nobody was asked which account is which. Only one that a bank feeds too says where its purchases are.
   const twins = await findElsewhere(db, connectionId, transactions.filter(({ id }) => !known.has(id)), ({ isShared }) => isShared);
   await saveRecords(db, spaceId, connectionId, "transaction", twins.map(({ row, other }) => ({ external_id: row.id, transaction_id: other.id })));
-}
-
-export interface Elsewhere {
-  id: string;
-  date: string;
-  label: string;
-  amount: number;
-  account: string;
-  /** A source looks after the account it's in. */
-  is_fed: boolean;
-  /** A source brought it, rather than a person or a bank file. */
-  is_sourced: boolean;
-}
-
-/**
- * Purchases that are here already from somewhere else. Where `isKnownPlace` says an account
- * is surely the right one, the same amount in another account that has a source of its own
- * is another purchase.
- */
-export async function findElsewhere(
-  db: Db, connectionId: string, fresh: ImportBatch["transactions"], isKnownPlace: (place: { isShared: boolean }) => boolean,
-): Promise<{ row: ImportBatch["transactions"][number]; other: Elsewhere }[]> {
-  if (fresh.length === 0) return [];
-  const others = await db.query<Elsewhere>(
-    `with fed as (select distinct account_id from source_records where kind = 'account' and account_id is not null)
-     select t.id, t.on_date as date, t.label, -coalesce(t.base_units, t.units)::float8 as amount, t.account_id as account,
-            ac.kind <> 'untracked' and t.account_id in (select account_id from fed) as is_fed,
-            exists (select 1 from source_records r where r.space_id = t.space_id and r.transaction_id = t.id) as is_sourced
-     from transactions t join assets a on a.id = t.asset_id join accounts ac on ac.id = t.account_id
-     where a.kind = 'currency' and t.kind not in ('trade', 'opening')
-       and not exists (select 1 from source_records r where r.connection_id = $1 and r.transaction_id = t.id)`, [connectionId]);
-  if (others.length === 0) return [];
-  const places = new Map((await db.query<{ external_id: string; account_id: string; is_shared: boolean }>(
-    `select r.external_id, r.account_id, exists (select 1 from source_records o where o.space_id = r.space_id and o.account_id = r.account_id and o.connection_id <> r.connection_id) as is_shared
-     from source_records r where r.connection_id = $1 and r.kind = 'account' and r.account_id is not null`, [connectionId])).map((row) => [row.external_id, row]));
-  const used = new Set<string>();
-  const found: { row: ImportBatch["transactions"][number]; other: Elsewhere }[] = [];
-  const surePlace = (account: string) => {
-    const place = places.get(account);
-    return isKnownPlace({ isShared: place?.is_shared ?? false }) ? (place?.account_id ?? "new") : null;
-  };
-  for (const [place, rows] of Map.groupBy(fresh, (row) => surePlace(row.account))) {
-    const candidates = others.filter((other) => !used.has(other.id) && (place === null || other.account === place || !other.is_fed));
-    const lines = new Map(rows.map((row) => [row.id, row]));
-    const twins = findTwins(rows.map((row) => ({ id: row.id, date: row.on, label: row.label, amount: -(row.baseUnits ?? row.units) || 0 })), candidates);
-    for (const [line, twin] of twins as Map<unknown, unknown> as Map<{ id: string }, Elsewhere>) {
-      used.add(twin.id);
-      found.push({ row: lines.get(line.id)!, other: twin });
-    }
-  }
-  return found;
 }
 
 /**

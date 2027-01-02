@@ -64,7 +64,7 @@ const run = (me: string, isLazy = false) => syncBanks(desk, me, TODAY, { prices:
 async function connect(me: string, choose: Record<string, Place> = {}, picked = PICKED) {
   const id = await connectBank(desk, me, picked);
   const review = await reviewBank(desk, me, id);
-  await placeAccounts(desk, me, id, { ...Object.fromEntries(review.accounts.map((one) => [one.id, one.place])), ...choose });
+  await placeAccounts(desk, me, id, { ...Object.fromEntries(review.accounts.map((one) => [one.id, one.place])), ...choose }, TODAY);
   return { id, review };
 }
 const worthOf = async (me: string) => {
@@ -135,6 +135,170 @@ test("the past arrives later, and the page knows to ask again", async () => {
   bank.status = "HISTORICAL_UPDATE_COMPLETE";
   expect(await run(me, true)).toBe(true);
   expect((await getBanks(desk, me)).banks[0].isCatchingUp).toBe(false);
+});
+
+describe("beside Lunch Money", () => {
+  const lunchMoney = (me: string) => sync(database, me, desk.vault, TODAY, []);
+  const show = async (me: string) => (await read(me)).spending.transactions.map(({ label, amount }) => `${label} ${amount}`).sort();
+  const visa = (id: string, ago: number, name: string, amount: number) => line(id, "visa", ago, name, amount, "GENERAL_MERCHANDISE_SUPERSTORES");
+  async function setUp(transactions: typeof money.transactions, added: ReturnType<typeof line>[]) {
+    const me = await person();
+    money.plaid = [
+      { id: 1, type: "depository", name: "Chequing", institution_name: "TD Bank", display_name: "TD Chequing", mask: "1234", balance: "4210.55", to_base: 4210.55, currency: "cad", status: "active" },
+      { id: 2, type: "credit", name: "Visa", institution_name: "TD Bank", display_name: "TD Visa", mask: "9876", balance: "1312.40", to_base: 1312.4, currency: "cad", status: "active" },
+    ];
+    money.crypto = [];
+    money.manual = [];
+    money.transactions = transactions;
+    bank.news[0].added = added;
+    await saveKey(database, me, desk.vault, { key: FAKE_KEY, since: ago(300), leftOut: [] });
+    await lunchMoney(me);
+    return me;
+  }
+  const parts = () => [purchase(101, 2, "Costco food", 60, 13, { split_parent_id: 100 }), purchase(102, 2, "Costco tires", 40, 13, { split_parent_id: 100 })];
+  const whole = () => purchase(100, 2, "Costco", 100, 13);
+
+  test("a purchase split there stays split, whoever comes first", async () => {
+    const me = await setUp(parts(), [visa("a", 2, "COSTCO", 100), visa("b", 1, "COSTCO", 100)]);
+    await connect(me);
+    await run(me);
+    // The other one for the same amount is another purchase
+    const both = ["COSTCO 100", "Costco food 60", "Costco tires 40"];
+    expect(await show(me)).toEqual(both);
+    await lunchMoney(me);
+    await run(me);
+    expect(await show(me)).toEqual(both);
+
+    // Put back together there, and the bank says it all again
+    money.transactions = [whole()];
+    await lunchMoney(me);
+    await run(me);
+    expect(await show(me)).toEqual(["COSTCO 100", "Costco 100"]);
+  });
+
+  test("split after both had it, and split before Lunch Money was read", async () => {
+    const me = await setUp([whole()], [visa("a", 2, "COSTCO", 100)]);
+    await connect(me);
+    await run(me);
+    expect(await show(me)).toEqual(["Costco 100"]);
+    money.transactions = parts();
+    await lunchMoney(me);
+    await run(me);
+    expect(await show(me)).toEqual(["Costco food 60", "Costco tires 40"]);
+
+    bank.news.push({ added: [visa("late", 0, "COSTCO", 30)], modified: [], removed: [] });
+    await run(me);
+    money.transactions.push(purchase(201, 0, "Costco", 10, 13, { split_parent_id: 200 }), purchase(202, 0, "Costco", 20, 13, { split_parent_id: 200 }));
+    await lunchMoney(me);
+    expect(await show(me)).toEqual(["Costco 10", "Costco 20", "Costco food 60", "Costco tires 40"]);
+  });
+
+  test("purchases grouped there are the group here", async () => {
+    const group = [
+      purchase(300, 4, "Boots, one pair back", 90, 11, { is_group_parent: true, plaid_account_id: null }),
+      purchase(301, 4, "Boots", 180, 11, { group_parent_id: 300 }), purchase(302, 3, "Boots", -90, 11, { group_parent_id: 300 }),
+    ];
+    const lines = [visa("out", 4, "BOOTS", 180), visa("back", 3, "BOOTS", -90)];
+    const me = await setUp(group, lines);
+    await connect(me);
+    await run(me);
+    expect(await show(me)).toEqual(["Boots, one pair back 90"]);
+
+    const later = await setUp([purchase(301, 4, "Boots", 180, 11), purchase(302, 3, "Boots", -90, 11)], lines);
+    await connect(later);
+    await run(later);
+    expect(await show(later)).toEqual(["Boots -90", "Boots 180"]);
+    money.transactions = group;
+    await lunchMoney(later);
+    await run(later);
+    expect(await show(later)).toEqual(["Boots, one pair back 90"]);
+  });
+
+  test("what was sorted here before Lunch Money had it stays where it was put", async () => {
+    const me = await setUp([], [line("l", "visa", 3, "LOBLAWS", 20, "FOOD_AND_DRINK_GROCERIES"), visa("o", 3, "ODD SHOP", 7)]);
+    await connect(me);
+    await run(me);
+    const { spending, currentPlan, revision } = await read(me);
+    const food = currentPlan.categories.find(({ name }) => name === "Food")!.id;
+    await save(me, { spending: { ...spending, transactions: spending.transactions.map((row) => (row.label === "ODD SHOP" ? { ...row, target: food } : row)) } }, revision);
+    money.transactions = [purchase(1, 3, "Loblaws", 20, 13), purchase(2, 3, "Odd shop", 7, 13)];
+    await lunchMoney(me);
+    expect(await labels(me, "Odd shop")).toMatchObject([{ target: food, category: "Pets" }]);
+    // Nobody had sorted this one, so Lunch Money's category decides
+    expect((await labels(me, "Loblaws"))[0]).toMatchObject({ category: "Pets" });
+    expect((await labels(me, "Loblaws"))[0].target).not.toBe(food);
+    // Moved there later, it follows
+    money.transactions[1] = { ...money.transactions[1], category_id: 11 };
+    await lunchMoney(me);
+    expect((await labels(me, "Odd shop"))[0].category).toBe("Food › Groceries");
+  });
+
+  test("an account added as new can be matched later, and taken apart again", async () => {
+    const me = await setUp([...parts(), purchase(3, 3, "Loblaws", 20, 13)], [visa("a", 2, "COSTCO", 100), visa("l", 3, "LOBLAWS", 20), visa("only", 1, "ODD SHOP", 7)]);
+    const before = await worthOf(me);
+    const { id } = await connect(me, { chq: "new", visa: "new" });
+    await run(me);
+    expect(await show(me)).toHaveLength(6);
+    expect(Object.keys(await worthOf(me))).toHaveLength(4);
+    const { spending, currentPlan, revision } = await read(me);
+    const food = currentPlan.categories.find(({ name }) => name === "Food")!.id;
+    await save(me, { spending: { ...spending, transactions: spending.transactions.map((row) => (["ODD SHOP", "LOBLAWS"].includes(row.label) ? { ...row, target: food } : row)) } }, revision);
+
+    const again = async (pick: (name: string) => Place | undefined) => {
+      const review = await reviewBank(desk, me, id);
+      const named = (name: string) => review.here.find((one) => one.name === name)?.id;
+      await placeAccounts(desk, me, id, { chq: named(pick("chq") ?? "") ?? pick("chq") ?? "new", visa: named(pick("visa") ?? "") ?? pick("visa") ?? "new" }, TODAY);
+      return review;
+    };
+    const review = await again((one) => (one === "chq" ? "TD Chequing" : "TD Visa"));
+    expect(review.here.filter(({ isOwn }) => isOwn)).toHaveLength(2);
+    const matched = ["Costco food 60", "Costco tires 40", "Loblaws 20", "ODD SHOP 7"];
+    for (const step of [async () => {}, () => run(me), () => lunchMoney(me), () => run(me)]) {
+      await step();
+      expect(await show(me)).toEqual(matched);
+      expect(await worthOf(me)).toEqual(before);
+    }
+    expect((await labels(me, "ODD SHOP"))[0].target).toBe(food);
+    expect((await labels(me, "Loblaws"))[0].target).toBe(food);
+    // Said again, it changes nothing
+    const { revision: settled } = await read(me);
+    await again((one) => (one === "chq" ? "TD Chequing" : "TD Visa"));
+    expect((await read(me)).revision).toBe(settled);
+
+    // The card was another one after all
+    await again((one) => (one === "chq" ? "TD Chequing" : "new"));
+    await run(me);
+    await lunchMoney(me);
+    expect(await show(me)).toEqual(["COSTCO 100", "Costco food 60", "Costco tires 40", "LOBLAWS 20", "Loblaws 20", "ODD SHOP 7"]);
+    expect(Object.keys(await worthOf(me))).toHaveLength(3);
+
+    // Left out, it stops and what it brought stays
+    await again((one) => (one === "chq" ? "TD Chequing" : "skip"));
+    bank.news.push({ added: [visa("later", 0, "LATER", 5)], modified: [], removed: [] });
+    await run(me);
+    expect(await labels(me, "LATER")).toEqual([]);
+    expect(await show(me)).toHaveLength(6);
+  }, 20_000);
+
+  test("Lunch Money connected after the bank can be matched too", async () => {
+    const me = await person();
+    bank.news[0].added = [visa("a", 2, "COSTCO", 100)];
+    const { id } = await connect(me);
+    await run(me);
+    money.plaid = [{ id: 2, type: "credit", name: "Visa", institution_name: "TD Bank", display_name: "TD Visa", mask: "9876", balance: "1312.40", to_base: 1312.4, currency: "cad", status: "active" }];
+    money.crypto = [];
+    money.manual = [];
+    money.transactions = [whole()];
+    await saveKey(database, me, desk.vault, { key: FAKE_KEY, since: ago(300), leftOut: [] });
+    await lunchMoney(me);
+    expect(Object.keys(await worthOf(me))).toHaveLength(3);
+    const { here, accounts } = await reviewBank(desk, me, id);
+    await placeAccounts(desk, me, id, { chq: accounts.find((one) => one.id === "chq")!.place, visa: here.find(({ name }) => name === "TD Visa")!.id }, TODAY);
+    expect(await show(me)).toEqual(["Costco 100"]);
+    expect(Object.values(await worthOf(me))).toEqual([4210.55, -1312.4]);
+    await run(me);
+    expect(await show(me)).toEqual(["Costco 100"]);
+  });
 });
 
 describe("the same money from two places counts once", () => {

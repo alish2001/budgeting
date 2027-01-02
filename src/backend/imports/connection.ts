@@ -128,8 +128,12 @@ export async function sync(database: Database, userId: string, vault: Vault, tod
   if (!row?.sealed || row.is_paused) return null;
   try {
     const key = open(vault, row.sealed, row.id);
+    // Groups read before their members were kept can't be told from a bank's own lines. Reading it all once fixes that.
+    const [old] = await database.asUser(userId, (db) => db.query(
+      `select 1 from source_records where connection_id = $1 and kind = 'transaction' and payload->>'is_group_parent' = 'true' and payload->'parts' is null
+         and exists (select 1 from connections where source = 'plaid' and not is_paused) limit 1`, [row.id]));
     const [data] = await Promise.all([
-      fetchLunchMoney({ key, lastSync: full ? null : row.last_synced_at, since: row.reads_since ?? `${Number(today.slice(0, 4)) - 1}${today.slice(4, 7)}-01`, until: today, signal: AbortSignal.timeout(TIME_LIMIT_MS), wait }),
+      fetchLunchMoney({ key, lastSync: full || old ? null : row.last_synced_at, since: row.reads_since ?? `${Number(today.slice(0, 4)) - 1}${today.slice(4, 7)}-01`, until: today, signal: AbortSignal.timeout(TIME_LIMIT_MS), wait }),
       // Never a reason to fail: the last rate still stands.
       refreshMarketPrices(database, prices, today, userId).catch(() => null),
     ]);

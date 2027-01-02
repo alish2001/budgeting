@@ -97,6 +97,7 @@ function BankRow({ bank, now, isRunning, isLimited }: { bank: Bank; now: number;
         <div className="flex gap-2">
           <Button variant="ghost" className="text-muted-foreground pointer-coarse:h-11" disabled={isRunning} onClick={() => setRemoval("asking")}>Disconnect</Button>
           {bank.isWaiting && <Button className="pointer-coarse:h-11" onClick={() => openBanks(bank.id)}>Look over</Button>}
+          {!bank.isWaiting && !bank.problem && <Button variant="ghost" className="pointer-coarse:h-11" disabled={isRunning} onClick={() => openBanks(bank.id)}>Accounts</Button>}
           {!bank.isWaiting && bank.problem === "sign-in" && <Button className="pointer-coarse:h-11" onClick={() => openBanks(bank.id)}>Sign in</Button>}
         </div>
       )}

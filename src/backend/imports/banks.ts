@@ -5,7 +5,8 @@ import {
   createLink, endItem, exchange, isOwed, kindOfAccount, nameAccount, PLAID, PlaidError, readAccounts, readNews, readPlaidNews,
   type PlaidAccount, type PlaidNews, type PlaidSettings,
 } from "@/backend/imports/plaid";
-import { findElsewhere, linkSides, moveOn, sortIntoPlan } from "@/backend/imports/sync";
+import { findCovered, findElsewhere, findTwinsIn } from "@/backend/imports/same";
+import { linkSides, moveOn, sortIntoPlan } from "@/backend/imports/sync";
 import { findBatchAssets, forgetTransactions, saveRecords, storeBatch } from "@/backend/imports/write";
 import { refreshEstimates } from "@/backend/prices/estimates";
 import { refreshMarketPrices } from "@/backend/prices/market";
@@ -185,16 +186,20 @@ interface Here {
   side: "own" | "owe";
   institution: string | null;
   masks: string[];
+  /** Made for an account at this bank, and nothing else brings it anything. */
+  isOwn: boolean;
 }
 
 /** What's here that an account at the bank could be. One that another connected bank feeds can't. */
-const listHere = (db: Db, live: string[]) => db.query<Here>(
+const listHere = (db: Db, live: string[], bank: { id: string; label: string | null }) => db.query<Here>(
   `select ac.id, ac.name, case when ac.kind = any($1::text[]) then 'owe' else 'own' end as side, ac.institution,
-          array(select distinct r.payload->>'mask' from source_records r where r.account_id = ac.id and r.payload->>'mask' <> '') as masks
+          array(select distinct r.payload->>'mask' from source_records r where r.account_id = ac.id and r.payload->>'mask' <> '') as masks,
+          exists (select 1 from source_records r where r.account_id = ac.id and r.connection_id = $3) and ac.institution = $4
+            and not exists (select 1 from source_records r where r.account_id = ac.id and r.connection_id <> $3) as "isOwn"
    from accounts ac
    where ac.closed_on is null and ac.kind not in ('untracked', 'property', 'vehicle', 'wallet')
      and not exists (select 1 from source_records r where r.account_id = ac.id and r.connection_id = any($2::uuid[]))
-   order by ac.sort_order, ac.created_at, ac.id`, [DEBTS, live]);
+   order by ac.sort_order, ac.created_at, ac.id`, [DEBTS, live, bank.id, bank.label]);
 
 function isLikely(account: { name: string; mask: string | null; side: string }, bank: string, here: Here): boolean {
   if (here.side !== account.side) return false;
@@ -214,13 +219,13 @@ export async function reviewBank(desk: Desk, userId: string, bankId: string): Pr
   const accounts = await readAccounts(desk.plaid, open(desk, bank));
   const name = bank.label ?? "Your bank";
   return desk.database.asUser(userId, async (db) => {
-    const here = await listHere(db, live.flatMap(({ id }) => (id === bankId ? [] : [id])));
+    const here = await listHere(db, live.flatMap(({ id }) => (id === bankId ? [] : [id])), bank);
     const records = await db.query<{ external_id: string; account_id: string | null }>(
       "select external_id, account_id from source_records where connection_id = $1 and kind = 'account'", [bankId]);
     const known = new Map(records.map((record) => [record.external_id, record.account_id ?? "skip"]));
     const taken = new Set<string>(known.values());
     return {
-      id: bankId, name, here: here.map(({ id, name: label, side }) => ({ id, name: label, side })),
+      id: bankId, name, here: here.map(({ id, name: label, side, isOwn }) => ({ id, name: label, side, isOwn })),
       accounts: accounts.map((raw): BankAccount => {
         const side = isOwed(kindOfAccount(raw)) ? "owe" : "own";
         const account = { name: nameAccount(raw, name), mask: raw.mask, side } as const;
@@ -239,31 +244,112 @@ export async function reviewBank(desk: Desk, userId: string, bankId: string): Pr
 
 export class BadPlaces extends Error {}
 
-/** What the person decided about each account. From here on the bank is read. */
-export async function placeAccounts(desk: Desk, userId: string, bankId: string, places: Record<string, Place>): Promise<void> {
+/**
+ * What the person decided about each account, the first time or after changing their mind.
+ * From here on the bank is read. Nothing happens where it's said again.
+ */
+export async function placeAccounts(desk: Desk, userId: string, bankId: string, places: Record<string, Place>, today: string): Promise<void> {
   const live = await listLive(desk.database, userId);
   const bank = live.find(({ id }) => id === bankId);
   if (!bank) throw new PlaidError("gone", "NOT_CONNECTED");
+  // It's read from the start again after this, which wouldn't say what went away since the last time.
+  if (!bank.is_paused) await syncBanks(desk, userId, today, { prices: [], only: bankId });
   const accounts = await readAccounts(desk.plaid, open(desk, bank));
+  const batch = readPlaidNews({ accounts, transactions: [], removed: [], cursor: "", isCatchingUp: false }, { login: bank.external_id, bank: bank.label ?? "Your bank", today });
+  const assets = await findBatchAssets(desk.database, batch);
   await desk.database.asUser(userId, async (db, spaceId): Promise<void> => {
-    const here = new Map((await listHere(db, live.flatMap(({ id }) => (id === bankId ? [] : [id])))).map((one) => [one.id, one]));
+    const [now] = await db.query<{ is_paused: boolean }>("select is_paused from connections where id = $1 for update", [bankId]);
+    const records = await db.query<{ external_id: string; account_id: string | null }>(
+      "select external_id, account_id from source_records where connection_id = $1 and kind = 'account'", [bankId]);
+    const before = new Map(now.is_paused ? [] : records.map((one) => [one.external_id, one.account_id ?? "skip"]));
+    const here = new Map((await listHere(db, live.flatMap(({ id }) => (id === bankId ? [] : [id])), bank)).map((one) => [one.id, one]));
     const used = new Set<string>();
-    const rows = accounts.flatMap((raw): { external_id: string; payload?: unknown; account_id: string | null }[] => {
+    const changed = accounts.flatMap((raw) => {
       const place = places[raw.account_id];
       if (place === undefined) throw new BadPlaces("An account without a place");
-      if (place === "new") return [];
-      if (place === "skip") return [{ external_id: raw.account_id, payload: raw, account_id: null }];
-      const same = here.get(place);
-      if (!same || used.has(place) || same.side !== (isOwed(kindOfAccount(raw)) ? "owe" : "own")) throw new BadPlaces("Not a place for that account");
-      used.add(place);
-      return [{ external_id: raw.account_id, account_id: place }];
+      const isNamed = place !== "new" && place !== "skip";
+      if (isNamed && used.has(place)) throw new BadPlaces("Two accounts in one place");
+      if (isNamed) used.add(place);
+      if (place === (before.get(raw.account_id) ?? "new") && !now.is_paused) return [];
+      if (isNamed && here.get(place)?.side !== (isOwed(kindOfAccount(raw)) ? "owe" : "own")) throw new BadPlaces("Not a place for that account");
+      return [{ raw, place }];
     });
-    const [waiting] = await db.query("update connections set is_paused = false, cursor = null, problem = null where id = $1 and is_paused returning id", [bankId]);
-    // Said already, in another tab.
-    if (!waiting) return;
-    await db.query("delete from source_records where connection_id = $1 and kind = 'account'", [bankId]);
-    await saveRecords(db, spaceId, bankId, "account", rows);
+    if (changed.length === 0 && !now.is_paused) return;
+
+    const left = [...new Set(changed.flatMap(({ raw }) => before.get(raw.account_id) ?? []))].filter((id) => id !== "skip");
+    const ids = now.is_paused ? records.map(({ external_id }) => external_id) : changed.map(({ raw }) => raw.account_id);
+    await db.query("delete from source_records where connection_id = $1 and kind = 'account' and external_id = any($2::text[])", [bankId, ids]);
+    await saveRecords(db, spaceId, bankId, "account", changed.flatMap(({ raw, place }): { external_id: string; payload?: unknown; account_id: string | null }[] =>
+      place === "new" ? [] : place === "skip" ? [{ external_id: raw.account_id, payload: raw, account_id: null }] : [{ external_id: raw.account_id, account_id: place }]));
+    await db.query("update connections set is_paused = false, cursor = null, problem = null where id = $1", [bankId]);
+    if (now.is_paused) return;
+
+    const moving = changed.filter(({ place }) => place !== "skip").map(({ raw }) => raw.account_id);
+    // What it held was this bank's word, about what turned out to be another account.
+    const leaving = left.filter((id) => changed.some(({ raw, place }) => place !== "skip" && before.get(raw.account_id) === id));
+    await db.query("delete from balances where account_id = any($1::uuid[]) and source = $2", [leaving, PLAID]);
+    await storeBatch(db, spaceId, assets, {
+      ...batch, accounts: batch.accounts.filter(({ id }) => moving.includes(id)), balances: batch.balances.filter(({ account }) => moving.includes(account)),
+    });
+    const placed = new Map((await db.query<{ external_id: string; account_id: string }>(
+      "select external_id, account_id from source_records where connection_id = $1 and kind = 'account' and external_id = any($2::text[])", [bankId, moving])).map((one) => [one.external_id, one.account_id]));
+    await moveLines(db, spaceId, bankId, placed);
+    for (const id of leaving) {
+      const heir = changed.find(({ raw, place }) => before.get(raw.account_id) === id && place !== "new" && place !== "skip")?.place;
+      if (heir && here.get(id)?.isOwn) await replaceAccount(db, id, heir);
+    }
+    await linkSides(db);
+    await refreshEstimates(db, today);
+    await moveOn(db);
   });
+}
+
+/** Takes along what a bank brought for accounts that turned out to be others. What those had already stays one purchase. */
+async function moveLines(db: Db, spaceId: string, bankId: string, placed: Map<string, string>) {
+  const moving = JSON.stringify([...placed].map(([external_id, account_id]) => ({ external_id, account_id })));
+  // Another source's word, or counted in another shape: read again, and looked at afresh in the new place.
+  await db.query(
+    `delete from source_records r using jsonb_to_recordset($2::jsonb) as m(external_id text, account_id uuid)
+     where r.connection_id = $1 and (
+       (r.kind = 'covered' and r.payload->'raw'->>'account_id' = m.external_id)
+       or (r.kind = 'transaction' and r.payload->>'account_id' = m.external_id
+           and exists (select 1 from source_records o where o.space_id = r.space_id and o.transaction_id = r.transaction_id and o.connection_id <> r.connection_id)))`,
+    [bankId, moving]);
+  const lines = await db.query<{ id: string; transaction_id: string; date: string; label: string; amount: number; place: string; raw: unknown }>(
+    `select r.external_id as id, t.id as transaction_id, t.on_date as date, t.label, -coalesce(t.base_units, t.units)::float8 as amount, m.account_id as place, r.payload as raw
+     from source_records r join transactions t on t.id = r.transaction_id
+     join jsonb_to_recordset($2::jsonb) as m(external_id text, account_id uuid) on r.payload->>'account_id' = m.external_id
+     where r.connection_id = $1 and r.kind = 'transaction' and t.account_id <> m.account_id`, [bankId, moving]);
+  const covered = await findCovered(db, spaceId, bankId, lines);
+  const rest = lines.filter(({ id }) => !covered.has(id));
+  const twins = await findTwinsIn(db, bankId, rest);
+  // How the person sorted the one that goes is kept, unless they sorted the other too.
+  await db.query(
+    `update transactions t set plan_item_id = o.plan_item_id, category_id = o.category_id, kind = o.kind, other_account_id = o.other_account_id, sorted_by = o.sorted_by
+     from jsonb_to_recordset($1::jsonb) as p(old uuid, twin uuid) join transactions o on o.id = p.old
+     where t.id = p.twin and coalesce(o.sorted_by, 'source') <> 'source' and coalesce(t.sorted_by, 'source') = 'source'`,
+    [JSON.stringify(twins.map(({ line, twin }) => ({ old: line.transaction_id, twin })))]);
+  const gone = new Set([...covered, ...twins.map(({ line }) => line.id)]);
+  await forgetTransactions(db, bankId, lines.filter(({ id }) => gone.has(id)).map(({ id, transaction_id }) => ({ external_id: id, transaction_id })));
+  await saveRecords(db, spaceId, bankId, "transaction", twins.map(({ line, twin }) => ({ external_id: line.id, transaction_id: twin, payload: line.raw })));
+  await db.query(
+    `update transactions t set account_id = m.place from jsonb_to_recordset($1::jsonb) as m(transaction_id uuid, place uuid) where t.id = m.transaction_id`,
+    [JSON.stringify(rest.filter(({ id }) => !gone.has(id)).map(({ transaction_id, place }) => ({ transaction_id, place })))]);
+}
+
+/** What was only ever this bank's account goes, with what people did to it handed on. */
+async function replaceAccount(db: Db, old: string, heir: string) {
+  const [fed] = await db.query("select 1 from source_records where account_id = $1 and kind = 'account' limit 1", [old]);
+  if (fed) return;
+  await db.query("update transactions set account_id = $2 where account_id = $1", [old, heir]);
+  await db.query("update transactions set other_account_id = $2 where other_account_id = $1", [old, heir]);
+  await db.query("update merchants set other_account_id = $2 where other_account_id = $1", [old, heir]);
+  // A debt's line in the plan: one is enough, unless money was planned for both.
+  await db.query(
+    `update plan_items i set account_id = case when exists (select 1 from plan_items o where o.plan_id = i.plan_id and o.account_id = $2) then null else $2::uuid end,
+       is_archived = i.is_archived or (i.monthly_amount = 0 and exists (select 1 from plan_items o where o.plan_id = i.plan_id and o.account_id = $2))
+     where i.account_id = $1`, [old, heir]);
+  await db.query("delete from accounts where id = $1", [old]);
 }
 
 /**
@@ -288,9 +374,9 @@ export async function disconnectBank(desk: Desk, userId: string, bankId: string)
 // ---------------------------------------------------------------------------
 
 /** Reads every connected bank, or only those not read lately. Says whether anything here changed. */
-export async function syncBanks(desk: Desk, userId: string, today: string, { isLazy = false, prices = marketSources() } = {}): Promise<boolean> {
+export async function syncBanks(desk: Desk, userId: string, today: string, { isLazy = false, prices = marketSources(), only }: { isLazy?: boolean; prices?: ReturnType<typeof marketSources>; only?: string } = {}): Promise<boolean> {
   const live = await listLive(desk.database, userId);
-  const due = live.filter((bank) => (isLazy ? isDue(toBank(bank)) : !bank.is_paused));
+  const due = live.filter((bank) => (only === undefined || bank.id === only) && (isLazy ? isDue(toBank(bank)) : !bank.is_paused));
   if (due.length === 0) return false;
   // Never a reason to fail: the last rate still stands.
   await refreshMarketPrices(desk.database, prices, today, userId).catch(() => null);
@@ -377,6 +463,9 @@ async function convert(db: Db, spaceId: string, assets: Map<string, string>, bat
   }
 }
 
+const toLine = (row: ImportBatch["transactions"][number], place: string) =>
+  ({ id: row.id, date: row.on, label: row.label, amount: -(row.baseUnits ?? row.units) || 0, place, raw: row.raw });
+
 /**
  * A purchase that's here already stays one purchase. One from a bank file or typed in
  * becomes the bank's. One that Lunch Money brought keeps following Lunch Money, where the
@@ -391,8 +480,15 @@ async function leaveToOthers(db: Db, spaceId: string, connectionId: string, tran
      from source_records r where r.connection_id = $1 and r.kind = 'transaction' and r.external_id = any($2::text[])`, [connectionId, ids])).map((row) => [row.external_id, row]));
   const places = new Map((await db.query<{ external_id: string; account_id: string | null }>(
     "select external_id, account_id from source_records where connection_id = $1 and kind = 'account'", [connectionId])).map((row) => [row.external_id, row.account_id]));
-  const left = new Set(ids.filter((id) => !known.get(id)?.is_shared));
-  const fresh = transactions.filter(({ id, account }) => !known.has(id) && places.get(account) !== null);
+  const apart = new Set((await db.query<{ external_id: string }>(
+    "select external_id from source_records where connection_id = $1 and kind = 'covered' and external_id = any($2::text[])", [connectionId, ids])).map(({ external_id }) => external_id));
+  const news = transactions.filter(({ id, account }) => !known.has(id) && !apart.has(id) && places.get(account) !== null);
+  const covered = await findCovered(db, spaceId, connectionId, news.flatMap((row) => {
+    const place = places.get(row.account);
+    return place ? [toLine(row, place)] : [];
+  }));
+  const left = new Set(ids.filter((id) => !known.get(id)?.is_shared && !apart.has(id) && !covered.has(id)));
+  const fresh = news.filter(({ id }) => !covered.has(id));
   const records: { external_id: string; transaction_id: string; payload?: unknown }[] = [];
   for (const { row, other } of await findElsewhere(db, connectionId, fresh, () => true)) {
     records.push({ external_id: row.id, transaction_id: other.id, ...(other.is_sourced && { payload: row.raw }) });

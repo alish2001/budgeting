@@ -84,7 +84,7 @@ function BankConnect({ bankId, onClose }: { bankId: string | null; onClose: () =
   useEffect(() => {
     if (!bankId || hasStarted.current) return;
     hasStarted.current = true;
-    const begin = window.setTimeout(() => void (bank && !bank.isWaiting ? signInAgain(bankId) : look(bankId)), 0);
+    const begin = window.setTimeout(() => void (bank?.problem === "sign-in" ? signInAgain(bankId) : look(bankId)), 0);
     return () => {
       window.clearTimeout(begin);
       hasStarted.current = false;
@@ -102,7 +102,9 @@ function BankConnect({ bankId, onClose }: { bankId: string | null; onClose: () =
         <DialogHeader className="text-left">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            {stage.name === "review"
+            {stage.name === "review" && bank && !bank.isWaiting
+              ? "Change which of your accounts here each one is."
+              : stage.name === "review"
               ? "Nothing comes in until you’ve looked these over."
               : "Balances and transactions come in by themselves from then on."}
           </DialogDescription>
@@ -119,7 +121,7 @@ function BankConnect({ bankId, onClose }: { bankId: string | null; onClose: () =
           </div>
         )}
         {stage.name === "start" && <Start problem={stage.problem} onConnect={() => void connect()} />}
-        {stage.name === "review" && <Review review={stage.review} onClose={onClose} />}
+        {stage.name === "review" && <Review review={stage.review} isFirst={!bank || bank.isWaiting} onClose={onClose} />}
       </DialogContent>
     </Dialog>
   );
@@ -169,10 +171,11 @@ function Start({ problem, onConnect }: { problem?: string; onConnect: () => void
   );
 }
 
-function Review({ review, onClose }: { review: BankReview; onClose: () => void }) {
+function Review({ review, isFirst, onClose }: { review: BankReview; isFirst: boolean; onClose: () => void }) {
   const [places, setPlaces] = useState<Record<string, Place>>(() => Object.fromEntries(review.accounts.map(({ id, place }) => [id, place])));
   const [isBusy, setIsBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const isChanged = review.accounts.some(({ id, place }) => places[id] !== place);
   const isNothing = review.accounts.every(({ id }) => places[id] === "skip");
 
   const submit = async () => {
@@ -198,18 +201,19 @@ function Review({ review, onClose }: { review: BankReview; onClose: () => void }
             // The bank is in the title already
             name={account.name.startsWith(`${review.name} `) ? account.name.slice(review.name.length + 1) : account.name}
             place={places[account.id]}
+            isFirst={isFirst}
             // One that another account here is taken to be already isn't on offer
-            here={review.here.filter(({ id, side }) =>
-              side === account.side && !Object.entries(places).some(([other, place]) => other !== account.id && place === id))}
+            here={review.here.filter(({ id, side, isOwn }) =>
+              side === account.side && (!isOwn || id === account.place) && !Object.entries(places).some(([other, place]) => other !== account.id && place === id))}
             onChange={(place) => setPlaces((current) => ({ ...current, [account.id]: place }))}
           />
         ))}
       </ul>
       <p role="alert" className="text-sm text-negative empty:hidden">{problem}</p>
       <div className="flex justify-end gap-2">
-        <Button variant="ghost" className="pointer-coarse:h-11" onClick={onClose}>Later</Button>
-        <Button className="pointer-coarse:h-11" disabled={isBusy || isNothing} onClick={() => void submit()}>
-          {isBusy && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />} Bring them in
+        <Button variant="ghost" className="pointer-coarse:h-11" onClick={onClose}>{isFirst ? "Later" : "Cancel"}</Button>
+        <Button className="pointer-coarse:h-11" disabled={isBusy || (isFirst ? isNothing : !isChanged)} onClick={() => void submit()}>
+          {isBusy && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />} {isFirst ? "Bring them in" : "Save"}
         </Button>
       </div>
     </div>
@@ -220,12 +224,13 @@ interface AccountRowProps {
   account: BankAccount;
   name: string;
   place: Place;
+  isFirst: boolean;
   here: BankReview["here"];
   onChange: (place: Place) => void;
 }
 
-function AccountRow({ account, name, place, here, onChange }: AccountRowProps) {
-  const isSame = place !== "new" && place !== "skip";
+function AccountRow({ account, name, place, isFirst, here, onChange }: AccountRowProps) {
+  const isSame = here.some(({ id, isOwn }) => id === place && !isOwn);
   return (
     <li className="grid grid-cols-[minmax(0,1fr)] gap-2 py-4">
       <div className="flex items-baseline justify-between gap-4">
@@ -239,11 +244,12 @@ function AccountRow({ account, name, place, here, onChange }: AccountRowProps) {
         )}
       </div>
       <SelectField label="In Oversight" aria-label={`${name} in Oversight`} value={place} onChange={onChange}>
-        <option value="new">Add as a new account</option>
-        {here.map((other) => <option key={other.id} value={other.id}>Same as {other.name}</option>)}
+        {!here.some(({ isOwn }) => isOwn) && <option value="new">Add as a new account</option>}
+        {here.map((other) => <option key={other.id} value={other.id}>{other.isOwn ? "An account of its own" : `Same as ${other.name}`}</option>)}
         <option value="skip">Leave out</option>
       </SelectField>
       {isSame && <p className="text-xs text-muted-foreground">Here already, so it and its transactions count once.</p>}
+      {place === "skip" && account.place !== "skip" && !isFirst && <p className="text-xs text-muted-foreground">Nothing new comes in. What it brought stays.</p>}
     </li>
   );
 }

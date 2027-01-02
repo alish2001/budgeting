@@ -56,6 +56,10 @@ export interface ImportBatch {
     /** From the broadest to the narrowest. */
     category?: string[];
     note?: string;
+    /** One part of a purchase that was split, so no bank statement has it as a line. */
+    isPart?: boolean;
+    /** The source's ids of what this stands in for: what it was split from, or what was grouped in it. */
+    replaces?: string[];
     /** What the source said, untouched. */
     raw?: unknown;
   }[];

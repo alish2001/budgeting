@@ -65,7 +65,17 @@ test("connect a bank, look over its accounts, and disconnect it", async ({ page 
 
   await expectGroceries(page);
 
+  // What an account is can be changed later
   await openSettings(page);
+  await banks.getByRole("button", { name: "Accounts" }).click();
+  await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+  await dialog.getByLabel("Everyday Chequing in Oversight").selectOption("Leave out");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  await banks.getByRole("button", { name: "Accounts" }).click();
+  await expect(dialog.getByLabel("Everyday Chequing in Oversight")).toHaveValue("skip");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
   await banks.getByRole("button", { name: "Disconnect" }).click();
   await expect(banks).toContainText("What it brought in stays");
   await banks.getByRole("button", { name: "Disconnect" }).click();

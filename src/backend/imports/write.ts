@@ -107,6 +107,8 @@ export async function storeBatch(db: Db, spaceId: string, assets: Map<string, st
       -- The source may correct what happened. Until it says something new, what the person
       -- changed here stands, and so does how they sorted it until it's put elsewhere there.
       select i.*, t.id, e.now_event_id, (i.source_category is distinct from t.source_category
+               -- The first this source says about one that was here already. How the person sorted it stands.
+               and not (nullif(r.payload, 'null') is null and t.source_category is not null and coalesce(t.sorted_by, 'source') <> 'source')
                and (t.source_category is not null or (t.plan_item_id is null and t.category_id is null)))
                -- Grouped there with the other side of the same move.
                or (i.event_id is not null and t.event_id is distinct from i.event_id) as is_resorted
@@ -115,7 +117,7 @@ export async function storeBatch(db: Db, spaceId: string, assets: Map<string, st
       join transactions t on t.space_id = $2 and t.id = r.transaction_id
       -- A group taken apart there comes apart here. A link that was made here stays.
       cross join lateral (select case when i.event_id is null and r.payload->>'group_parent_id' is null then t.event_id else i.event_id end as now_event_id) e
-      where (nullif(i.payload, 'null') is null or nullif(r.payload, 'null') is null or i.payload <> r.payload)
+      where (nullif(i.payload, 'null') is null or nullif(r.payload, 'null') is null or i.payload - 'parts' <> r.payload - 'parts')
         and (t.on_date, t.units, t.base_units, t.label, t.account_id, t.asset_id, t.source_category, coalesce(t.note, ''), t.event_id)
           is distinct from (i.on_date, i.units, i.base_units, i.label, i.account_id, i.asset_id, i.source_category, coalesce(i.note, t.note, ''), e.now_event_id)
     ),
@@ -177,7 +179,7 @@ export async function forgetTransactions(db: Db, connectionId: string, missing: 
 
 /** Keeps what a source said, and what it became when that is given. */
 export function saveRecords(
-  db: Db, spaceId: string, connectionId: string, kind: "account" | "transaction" | "category",
+  db: Db, spaceId: string, connectionId: string, kind: "account" | "transaction" | "category" | "covered",
   rows: { external_id: string; payload?: unknown; account_id?: string | null; transaction_id?: string | null }[],
 ): Promise<unknown> {
   return insertRows(db, "source_records",

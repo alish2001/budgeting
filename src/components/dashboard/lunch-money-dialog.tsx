@@ -568,7 +568,7 @@ function AccountsStep({
             Open a debt to set how it’s repaid.
           </li>
         )}
-        {hasBanks && <li>Untick accounts that a connected bank keeps up to date already, or they count twice.</li>}
+        {hasBanks && <li>Untick accounts that a connected bank keeps up to date already, or they count twice. To have both, match them afterwards in Settings, under Accounts next to the bank.</li>}
         {data.unpriced.length > 0 && <li>No price for some of {data.unpriced.join(", ")}, so that’s left out.</li>}
       </ul>
     </>

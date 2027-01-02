@@ -58,5 +58,11 @@ export interface BankReview {
   name: string;
   accounts: BankAccount[];
   /** What it can be the same as. */
-  here: { id: string; name: string; side: "own" | "owe" }[];
+  here: {
+    id: string;
+    name: string;
+    side: "own" | "owe";
+    /** Made for an account at this bank, so that one alone is it. */
+    isOwn: boolean;
+  }[];
 }
