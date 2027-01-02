@@ -43,13 +43,15 @@ interface HoldingsListProps {
   onOpenPast: (row: HoldingRow) => void;
 }
 
+const THINGS = ["property", "vehicle", "other"];
 const LOANS = ["loan", "mortgage", "line_of_credit"];
 
 /** What there is to do about something's past, if anything. */
 function nameChange(row: HoldingRow, facts: AccountFacts | undefined): string | null {
   if (LOANS.includes(row.accountKind)) return facts?.principal ? "Change" : "Add its past";
-  if (row.assetKind === "currency") return null;
-  return ["property", "vehicle", "other"].includes(row.assetKind) ? "Change" : "Buys and sells";
+  // A source that only knows what it's worth
+  if (row.assetKind === "currency") return THINGS.includes(row.accountKind) ? "Add its past" : null;
+  return THINGS.includes(row.assetKind) ? "Change" : "Buys and sells";
 }
 
 /** One set of holdings, turned either way: each thing and where it is, or each account and what's in it. */

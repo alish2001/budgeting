@@ -38,9 +38,30 @@ export function pricesBetween(known: Known[], annualRate: number | null, until: 
   return result;
 }
 
+/**
+ * What a source says a home or car is worth is an amount of money to it. Where somebody said
+ * when it was bought it's a thing with a price here, so the amount becomes that day's price.
+ * Left as money next to the thing, it would count twice.
+ */
+const takeInFedPrices = (db: Db) => db.query(`
+  with things as (
+    select distinct ac.id as account_id, a.id as asset_id, a.quote, ac.opened_on, ac.closed_on
+    from accounts ac join transactions t on t.account_id = ac.id and t.kind = 'opening' join assets a on a.id = t.asset_id and a.owner_id = ac.space_id
+    where ac.kind in ('property', 'vehicle', 'other')
+  ), moved as (
+    delete from balances b using things t, assets c
+    where b.account_id = t.account_id and c.id = b.asset_id and c.kind = 'currency' and c.symbol = t.quote
+    returning t.asset_id, t.opened_on, t.closed_on, b.on_date, b.units, b.source
+  )
+  insert into prices (asset_id, on_date, price, source)
+  select asset_id, on_date, greatest(0, units), source from moved where on_date > opened_on and (closed_on is null or on_date < closed_on)
+  on conflict (asset_id, on_date) do update set price = excluded.price, source = excluded.source, is_estimate = false
+  where prices.is_estimate or prices.source = excluded.source`);
+
 /** Works every estimate out again from what is known now. Runs as the person. */
 export async function refreshEstimates(db: Db, today: string): Promise<{ balances: number; prices: number }> {
   await db.query("delete from balances where is_estimate");
+  await takeInFedPrices(db);
   await db.query(
     "delete from prices where is_estimate and asset_id in (select id from assets where owner_id = app_space())",
   );

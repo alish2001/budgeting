@@ -5,9 +5,10 @@ import { currency } from "@/backend/imports/batch";
 import { findAssets, writeBatch } from "@/backend/imports/write";
 import { migrate } from "@/backend/migrations";
 import { createMoneySource } from "@/backend/money-source";
-import { listPast, readPast, removePast, savePast, type Past, type PastLoan, type PastShares, type PastThing } from "@/backend/past";
+import { joinPast, listPast, readPast, removePast, savePast, type Past, type PastLoan, type PastShares, type PastThing } from "@/backend/past";
 import { addPerson } from "@/backend/people";
 import { loadState, saveState } from "@/backend/plan-store";
+import { refreshEstimates } from "@/backend/prices/estimates";
 import type { StockMarket } from "@/backend/prices/stocks";
 import { refreshHeldStocks } from "@/backend/prices/stocks";
 import { getHoldings, getMoments, getWorthHistory } from "@/backend/queries";
@@ -15,6 +16,7 @@ import { addSample } from "@/backend/sample";
 import { createDefaultPlan } from "@/lib/budget-plan";
 import { addMonthsTo, loanBalancesSince, regularPayment, type LoanTerms } from "@/lib/loan-history";
 import { toPoints, holdingsAt } from "@/components/rewind/series";
+import type { BudgetPlan } from "@/types/budget";
 
 let database: Database;
 let people = 0;
@@ -284,5 +286,133 @@ describe("everything there is a past for", () => {
     expect(list.find(({ name }) => name === "Van")).toMatchObject({ value: 18_000, owedOnIt: 9_400 });
     expect(list.find(({ name }) => name === "Old loan")).toMatchObject({ closedOn: "2021-01-10", value: 0 });
     expect(await database.asUser(await person(), (db) => listPast(db, TODAY))).toEqual([]);
+  });
+});
+
+describe("one record for the plan, Future and Rewind", () => {
+  const CAR = "0b7e3f7e-0000-4000-8000-000000000011";
+  const LOAN = "0b7e3f7e-0000-4000-8000-000000000012";
+  const LINE = "0b7e3f7e-0000-4000-8000-000000000013";
+  const list = (me: string) => database.asUser(me, (db) => listPast(db, TODAY));
+  const planOf = async (me: string) => (await database.asUser(me, (db, space) => loadState(db, space)))!;
+  const store = (me: string, currentPlan: BudgetPlan, revision: number) =>
+    database.asUser(me, (db, space) => saveState(db, space, { currentPlan }, { revision, today: TODAY }));
+  const refOf = async (me: string, name: string) => {
+    const { accountId, assetId } = (await list(me)).find((listing) => listing.name === name)!;
+    return { accountId, assetId };
+  };
+  const readOne = async (me: string, name: string) => {
+    const ref = await refOf(me, name);
+    return database.asUser(me, (db) => readPast(db, ref));
+  };
+  const feed = (me: string, on: string, accounts: { id: string; name: string; kind: "vehicle" | "loan"; units: number }[]) =>
+    writeBatch(database, me, {
+      source: "test", accounts: accounts.map(({ id, name, kind }) => ({ id, name, kind })),
+      balances: accounts.map(({ id, units }) => ({ account: id, asset: currency("CAD"), on, units })), transactions: [],
+    }).then(() => database.asUser(me, (db) => refreshEstimates(db, TODAY)));
+  /** A plan as somebody typed it: a car, its loan, and a payment that's just a line. */
+  const typed = (rest: Partial<BudgetPlan["budgetItems"][number]> = {}) => {
+    const plan = createDefaultPlan();
+    const [{ id: categoryId }] = plan.categories;
+    plan.settings.assets = [{ id: CAR, label: "Hatch", kind: "vehicle", value: 9000 }];
+    plan.budgetItems = [
+      { id: LOAN, label: "Hatch loan", amount: 0, categoryId: null, sortOrder: 0, debt: { balance: 4000, annualRate: 0 }, ...rest },
+      { id: LINE, label: "Car payment", amount: 520, categoryId, sortOrder: 1 },
+    ];
+    return { plan, categoryId };
+  };
+  const hatchLoan = (events: PastLoan["events"] = []) => loan({ principal: 24_000, down: 6000, annualRate: 0, months: 48, events });
+
+  test("a loan that's in the plan becomes the car's, with its balance, and the line that pays it", async () => {
+    const me = await person();
+    const { plan, categoryId } = typed();
+    await store(me, plan, 0);
+    const bare = (await readOne(me, "Hatch loan")) as Extract<Past, { type: "loan" }>;
+    expect(bare.loan.events).toEqual([{ kind: "owed", on: TODAY, amount: 4000 }]);
+    const known = (await readOne(me, "Hatch")) as PastThing;
+    await save(me, { ...known, boughtOn: "2023-06-10", price: 30_000, loan: hatchLoan(bare.loan.events), loanAccountId: LOAN, plan: { itemId: LINE } });
+
+    const { currentPlan } = await planOf(me);
+    expect(currentPlan.settings.assets).toMatchObject([{ id: CAR, value: 9000 }]);
+    expect(currentPlan.budgetItems).toMatchObject([{ id: LOAN, label: "Hatch loan", amount: 520, categoryId, debt: { balance: 4000 } }]);
+    expect([await total(me, "2023-06-10"), await total(me, TODAY)]).toEqual([6000, 5000]);
+    expect(await list(me)).toMatchObject([{ name: "Hatch", appId: CAR, loanAppId: LOAN, hasPast: true }]);
+    // It's this car's now, so no other can have it.
+    await expect(save(me, car({ loanAccountId: LOAN }))).rejects.toThrow("already belongs");
+  });
+
+  test("a new loan puts its payment in the plan, and both keep to the same amount", async () => {
+    const me = await person();
+    const { plan, categoryId } = typed();
+    plan.budgetItems = [];
+    // Another person in here has that car
+    plan.settings.assets = [];
+    await store(me, plan, 0);
+    const start = { type: "loan" as const, name: "Van loan", startedOn: "2025-06-10", loan: loan({ principal: 24_000, down: null, annualRate: 0, months: 48 }) };
+    await save(me, { ...start, plan: { categoryId } });
+    const stored = await planOf(me);
+    expect(stored.currentPlan.budgetItems).toMatchObject([{ label: "Van loan", amount: 500, categoryId }]);
+
+    // More a month in the plan is more a month for the loan, and taking that back leaves no trace.
+    const change = (amount: number, { currentPlan }: typeof stored) => ({ ...currentPlan, budgetItems: [{ ...currentPlan.budgetItems[0], amount }] });
+    await store(me, change(600, stored), stored.revision);
+    const paid = async () => ((await readOne(me, "Van loan")) as Extract<Past, { type: "loan" }>).loan.events;
+    expect(await paid()).toEqual([{ kind: "payment", on: TODAY, amount: 600, perYear: 12 }]);
+    const again = await planOf(me);
+    await store(me, change(500, again), again.revision);
+    expect(await paid()).toEqual([]);
+
+    // And the other way around.
+    const known = (await readOne(me, "Van loan")) as Extract<Past, { type: "loan" }>;
+    await save(me, { ...known, loan: { ...known.loan, months: 60 } });
+    expect((await planOf(me)).currentPlan.budgetItems).toMatchObject([{ amount: 400 }]);
+  });
+
+  test("a car from Lunch Money gets a past, follows its source, and can go back", async () => {
+    const me = await person();
+    await feed(me, "2026-10-31", [{ id: "c", name: "Civic", kind: "vehicle", units: 21_000 }]);
+    const known = (await readOne(me, "Civic")) as PastThing;
+    expect(known).toMatchObject({ kind: "vehicle", boughtOn: "", price: 0 });
+    await save(me, { ...known, boughtOn: "2022-01-10", price: 34_000, loan: loan({ principal: 30_000, down: 4000, events: [{ kind: "payoff", on: "2023-07-01" }] }) });
+    expect([await total(me, "2022-01-09"), await total(me, "2022-01-10"), await total(me, "2026-10-31")]).toEqual([0, 4000, 21_000]);
+
+    await feed(me, TODAY, [{ id: "c", name: "Civic", kind: "vehicle", units: 20_000 }]);
+    expect(await on(me, TODAY)).toMatchObject([{ account: "Civic", assetKind: "vehicle", units: 1, value: 20_000 }]);
+    expect(await list(me)).toMatchObject([{ name: "Civic", isFed: true, hasPast: true }]);
+
+    await removePast(database, me, await refOf(me, "Civic"), TODAY);
+    expect(await on(me, "2022-06-01")).toEqual([]);
+    expect(await on(me, TODAY)).toMatchObject([{ account: "Civic", assetKind: "currency", value: 20_000 }]);
+    expect(await total(me, "2026-10-31")).toBe(21_000);
+  });
+
+  test("the same car and loan entered twice become one, and the one that's kept up to date stays", async () => {
+    const me = await person();
+    await feed(me, TODAY, [{ id: "c", name: "Civic", kind: "vehicle", units: 20_000 }, { id: "l", name: "Bank loan", kind: "loan", units: -9000 }]);
+    await save(me, car({ name: "My Civic", price: 34_000, worthNow: 22_000, boughtOn: "2024-01-10", loan: loan({ principal: 24_000, down: 10_000, annualRate: 0, months: 48 }) }));
+    await save(me, { type: "loan", name: "Loan again", startedOn: "2024-01-10", loan: loan({ principal: 24_000, down: null, annualRate: 0, months: 48 }) });
+    await database.asUser(me, (db, space) => saveState(db, space, { currentPlan: createDefaultPlan() }, { revision: 0, today: TODAY }));
+    expect(await total(me, TODAY)).toBeLessThan(20_000 + 22_000 - 9000);
+
+    const join = (from: { accountId: string; assetId: string }, into: { accountId: string; assetId: string }) => joinPast(database, me, { from, into }, TODAY);
+    await join(await refOf(me, "Loan again"), await refOf(me, "Bank loan"));
+    await join(await refOf(me, "My Civic"), await refOf(me, "Civic"));
+    const civic = (await readOne(me, "Civic")) as PastThing;
+    expect(civic).toMatchObject({ name: "Civic", price: 34_000, boughtOn: "2024-01-10", loan: { principal: 24_000 } });
+    expect((await on(me, TODAY)).map(({ account, value }) => [account, value]).sort()).toEqual([["Bank loan", -9000], ["Civic", 20_000], ["My Civic loan", expect.any(Number)]]);
+
+    // The loan that came with the car is the bank's too.
+    await save(me, { ...civic, loanAccountId: (await refOf(me, "Bank loan")).accountId });
+    expect((await on(me, TODAY)).map(({ account, value }) => [account, value]).sort()).toEqual([["Bank loan", -9000], ["Civic", 20_000]]);
+    expect(await total(me, "2024-01-10")).toBe(10_000);
+    await expect(join(await refOf(me, "Civic"), await refOf(me, "Civic"))).rejects.toThrow("can’t be joined");
+
+    // Typed by hand before, and nobody said more about it.
+    const { currentPlan, revision } = await planOf(me);
+    const second = { id: crypto.randomUUID(), label: "Bank loan by hand", amount: 300, categoryId: currentPlan.categories[0].id, sortOrder: 9, debt: { balance: 8800, annualRate: 0 } };
+    await store(me, { ...currentPlan, budgetItems: [...currentPlan.budgetItems, second] }, revision);
+    await feed(me, TODAY, [{ id: "l2", name: "Other loan", kind: "loan", units: -100 }]);
+    await join(await refOf(me, "Bank loan by hand"), await refOf(me, "Other loan"));
+    expect((await planOf(me)).currentPlan.budgetItems.filter(({ debt }) => debt).map(({ label, amount }) => [label, amount]).sort()).toEqual([["Bank loan", 0], ["Other loan", 300]]);
   });
 });

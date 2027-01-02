@@ -31,6 +31,7 @@ import {
 } from "@/lib/lab";
 import { toScenario } from "@/lib/lab-request";
 import { getLabBasis, getProjection } from "@/lib/lab-share";
+import type { PastListing } from "@/backend/past";
 import { PastProblem } from "@/lib/past-problem";
 import { getMonthlyContribution, projectNetWorth } from "@/lib/projection";
 import { addRows, CATEGORY_SEPARATOR, findTwins, isTransferTarget, NOT_SPENDING, removeTransactions, TRANSFER, transferWith } from "@/lib/spending";
@@ -992,13 +993,21 @@ export function createDriver(host: Host) {
   /** Whether the model has seen what's in Rewind, or it could add something twice. */
   let knowsPast = false;
 
-  async function changePast({ look, read = [], save = [], remove = [] }: ToolInput<"change_past">): Promise<ToolResult> {
+  async function changePast({ look, read = [], save = [], join = [], remove = [] }: ToolInput<"change_past">): Promise<ToolResult> {
     const { past } = host;
     if (!past) throw new Problem("Only an account remembers the past. The person has to sign in first.");
-    if (!look && read.length + save.length + remove.length === 0) throw new Problem("Say what to do: look, read, save or remove.");
+    if (!look && read.length + save.length + join.length + remove.length === 0) throw new Problem("Say what to do: look, read, save, join or remove.");
+    if (join.length > 0 && save.length + remove.length > 0) throw new Problem("Join first, by itself. What is there changes with it.");
     const today = localToday();
     const listings = await past.list();
-    const here = listings.map((listing) => `${refs.of("p", `${listing.accountId}|${listing.assetId}`)} ${describeListing(listing)}`);
+    /** The same thing has another reference in the plan. */
+    const onScreen = ({ appId, loanAppId }: PastListing) => {
+      const isAsset = plan().settings.assets?.some(({ id }) => id === appId);
+      const named = [isAsset && refs.of("a", appId), plan().budgetItems.some(({ id }) => id === appId) && refs.of("i", appId)].find(Boolean);
+      const itsLoan = loanAppId && plan().budgetItems.some(({ id }) => id === loanAppId) && refs.of("i", loanAppId);
+      return [named && `, ${named} on the screen`, itsLoan && `, its loan is ${itsLoan}`].filter(Boolean).join("");
+    };
+    const here = listings.map((listing) => `${refs.of("p", `${listing.accountId}|${listing.assetId}`)} ${describeListing(listing)}${onScreen(listing)}`);
     const find = (said: string) => {
       const found = refs.find(said);
       const listing = found?.kind === "p" ? listings.find(({ accountId, assetId }) => found.id === `${accountId}|${assetId}`) : undefined;
@@ -1016,20 +1025,29 @@ export function createDriver(host: Host) {
       return { ref: said, ...(known ? toDetails(known) : { nothing: "No past can be told about this one" }) };
     }));
     const looked = { ...(look && { here: here.length > 0 ? here : "nothing yet" }), ...(read.length > 0 && { details }) };
-    if (save.length + remove.length === 0) return { did: "Looked at what’s in Rewind", ...looked };
+    if (save.length + join.length + remove.length === 0) return { did: "Looked at what’s in Rewind", ...looked };
 
     const twice = save.flatMap(({ ref }) => ref ?? []).find((ref, index, all) => all.indexOf(ref) !== index);
     if (twice) throw new Problem(`${twice} is in there twice. Put it in one entry.`);
     const ready = await Promise.all(save.map(async (entry) => {
       const listing = entry.ref ? find(entry.ref) : null;
-      return readEntry(entry, { listing, before: listing && await past.read(listing), others: listings, today });
+      const loanListing = entry.loanRef ? find(entry.loanRef) : null;
+      const payer = entry.paidBy ? findTarget(entry.paidBy) : null;
+      return readEntry(entry, { listing, before: listing && await past.read(listing), others: listings, today,
+        ...(loanListing && { itsLoan: { listing: loanListing, before: await past.read(loanListing) } }),
+        ...(payer && { plan: plan().budgetItems.some(({ id }) => id === payer) ? { itemId: payer } : { categoryId: payer } }) });
     }));
     const going = [...new Set(remove)].map(find);
-    const count = ready.length + going.length;
+    // What's known moves to the one without a past
+    const joining = join.map(({ one, other }) => {
+      const two = [find(one), find(other)];
+      return two[0].hasPast ? { from: two[0], into: two[1] } : { from: two[1], into: two[0] };
+    });
+    const count = ready.length + going.length + joining.length;
     const isAllowed = await host.ask({
-      title: ready.length === 0 ? `Remove ${nameSome(going.map(({ name }) => name), "things")} from Rewind?` : `Save ${count === 1 ? "this" : `these ${count}`} to Rewind?`,
-      lines: [...ready.flatMap(({ lines }) => lines), ...going.map(({ name, isFed }) => `${isFed ? "Forget the past of" : "Remove"} ${name}`), "Undo doesn’t cover this. You can change it in Rewind."],
-      yes: ready.length === 0 ? "Remove" : "Save",
+      title: joining.length > 0 ? `Join ${joining.length === 1 ? "these two" : `these ${joining.length} pairs`} into one?` : ready.length === 0 ? `Remove ${nameSome(going.map(({ name }) => name), "things")} from Rewind?` : `Save ${count === 1 ? "this" : `these ${count}`} to Rewind?`,
+      lines: [...ready.flatMap(({ lines }) => lines), ...joining.map(({ from, into }) => `${from.name} and ${into.name} are the same`), ...going.map(({ name, isFed }) => `${isFed ? "Forget the past of" : "Remove"} ${name}`), "Undo doesn’t cover this. You can change it in Rewind."],
+      yes: joining.length > 0 ? "Join" : ready.length === 0 ? "Remove" : "Save",
     });
     if (!isAllowed) return { did: "Left it as it was", cancelled: true };
 
@@ -1047,6 +1065,7 @@ export function createDriver(host: Host) {
     };
     await books.finish();
     for (const { name, past: entry, facts } of ready) await attempt(name, () => past.save(entry), facts);
+    for (const two of joining) await attempt(`${two.from.name} and ${two.into.name}`, () => past.join(two), { joined: true });
     for (const listing of going) await attempt(listing.name, () => past.remove(listing), { removed: true });
     await past.follow();
     if (saved.length > 0) {

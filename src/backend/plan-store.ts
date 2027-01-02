@@ -263,6 +263,7 @@ async function savePlan(db: Db, spaceId: string, ids: Ids, planId: string, plan:
       repayment: item.debt?.repayment ?? null, pay: null, from_pay: item.fromPay ?? null, is_archived: false,
     })),
   ];
+  await savePayments(db, items, today);
   // An item that purchases point at is kept out of sight, so they don't lose their place.
   await db.query(
     `update plan_items i set is_archived = true, account_id = null where plan_id = $1
@@ -284,6 +285,18 @@ async function savePlan(db: Db, spaceId: string, ids: Ids, planId: string, plan:
        monthly_amount = excluded.monthly_amount, sort_order = excluded.sort_order, account_id = excluded.account_id,
        repayment = excluded.repayment, pay = excluded.pay, from_pay = excluded.from_pay, is_archived = false`);
 
+  await recordPlanHistory(db, planId, month);
+
+  await db.query("delete from scenarios where plan_id = $1", [planId]);
+  await insertRows(db, "scenarios",
+    { id: "uuid", space_id: "uuid", plan_id: "uuid", sort_order: "int", label: "text", document: "jsonb" },
+    (plan.scenarios ?? []).map((scenario, index) => ({
+      id: ids.toRow(scenario.id), space_id: spaceId, plan_id: planId, sort_order: index, label: scenario.label, document: scenario,
+    })));
+}
+
+/** What a month's plan said, for everything that changed. */
+export async function recordPlanHistory(db: Db, planId: string, month: string) {
   // One line per change, at most one a month: the last word on what that month's plan was.
   await db.query(
     `insert into plan_item_history (space_id, plan_item_id, starts_on, monthly_amount, category_id)
@@ -297,13 +310,30 @@ async function savePlan(db: Db, spaceId: string, ids: Ids, planId: string, plan:
                 else (h.monthly_amount, h.category_id) is distinct from (i.monthly_amount, i.category_id) end
      on conflict (plan_item_id, starts_on) do update set monthly_amount = excluded.monthly_amount, category_id = excluded.category_id`,
     [planId, month]);
+}
 
-  await db.query("delete from scenarios where plan_id = $1", [planId]);
-  await insertRows(db, "scenarios",
-    { id: "uuid", space_id: "uuid", plan_id: "uuid", sort_order: "int", label: "text", document: "jsonb" },
-    (plan.scenarios ?? []).map((scenario, index) => ({
-      id: ids.toRow(scenario.id), space_id: spaceId, plan_id: planId, sort_order: index, label: scenario.label, document: scenario,
-    })));
+/**
+ * Someone who changes what a loan costs a month pays that from now on. A line that covers
+ * more than the loan, such as its insurance, says nothing about the loan itself.
+ */
+async function savePayments(db: Db, items: { id: string; account_id: string | null; repayment: unknown; monthly_amount: number }[], today: string) {
+  const paid = items.filter((item) => item.account_id && !item.repayment && item.monthly_amount > 0).map(({ id, monthly_amount }) => ({ id, amount: monthly_amount }));
+  if (paid.length === 0) return;
+  const changed = await db.query<{ account_id: string }>(
+    `insert into loan_payments (space_id, account_id, starts_on, payment, payments_per_year)
+     select i.space_id, i.id, $2, round(w.amount * 12 / p.payments_per_year, 2), p.payments_per_year
+     from jsonb_to_recordset($1::jsonb) as w(id uuid, amount numeric)
+     join plan_items i on i.id = w.id and i.account_id = w.id and i.repayment is null and i.monthly_amount <> w.amount
+     join accounts ac on ac.id = w.id and ac.kind <> 'line_of_credit' and ac.closed_on is null
+     cross join lateral (select payment * payments_per_year / 12 as monthly, payments_per_year from loan_payments
+       where account_id = w.id and starts_on <= $2 order by starts_on desc limit 1) p
+     where abs(p.monthly - w.amount) >= 1 and (i.monthly_amount = 0 or abs(p.monthly - i.monthly_amount) < 0.01)
+     on conflict (account_id, starts_on) do update set payment = excluded.payment returning account_id`, [JSON.stringify(paid), today]);
+  // Undone the same day: then nothing changed.
+  await db.query(
+    `delete from loan_payments n where n.starts_on = $2 and n.account_id = any($1::uuid[]) and abs(n.payment - (
+       select payment from loan_payments b where b.account_id = n.account_id and b.starts_on < n.starts_on order by b.starts_on desc limit 1)) < 0.01`,
+    [changed.map(({ account_id }) => account_id), today]);
 }
 
 /** The plan's assets and debts, written as facts about accounts as of today. */

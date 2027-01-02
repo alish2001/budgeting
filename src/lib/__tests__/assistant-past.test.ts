@@ -7,7 +7,7 @@ import { regularPayment } from "@/lib/loan-history";
 const TODAY = "2026-12-31";
 const listing = (rest: Partial<PastListing>): PastListing => ({
   accountId: "a", assetId: "b", name: "Van loan", accountKind: "loan", assetKind: "currency", symbol: "CAD", asset: "Canadian dollar", quote: "CAD",
-  openedOn: null, closedOn: null, value: -9_000, units: -9_000, isFed: true, hasPast: false, owedOnIt: null, ...rest,
+  openedOn: null, closedOn: null, value: -9_000, units: -9_000, isFed: true, hasPast: false, owedOnIt: null, appId: "a", loanAppId: null, ...rest,
 });
 const fresh = { listing: null, before: null, others: [], today: TODAY };
 const van = { what: "car" as const, name: "Van", on: "2022-01-10", price: 60_000 };
@@ -61,9 +61,21 @@ describe("what the assistant reads from a statement", () => {
     const others = [listing({}), listing({ name: "Brokerage", accountKind: "brokerage", value: 5_000 })];
     expect(readEntry({ ...van, loan: { interest: 5, months: 48 } }, { ...fresh, others }).lines[1]).toContain("Van loan");
     expect(readEntry({ what: "stock", ticker: "xyz", currency: "USD", trades: [{ do: "buy", on: "2024-02-01", units: 1, price: 5 }] }, { ...fresh, others }).lines[1]).toContain("Brokerage");
-    const fed = listing({ name: "Condo", accountKind: "property", value: 400_000 });
-    expect(describeListing(fed)).toContain("only an amount");
-    expect(() => readEntry({ ref: "p1", price: 1 }, { ...fresh, listing: fed })).toThrow("count it twice");
+    const whole = others[1];
+    expect(describeListing(whole)).toContain("only an amount");
+    expect(() => readEntry({ ref: "p1", price: 1 }, { ...fresh, listing: whole })).toThrow("count it twice");
+  });
+
+  test("a car that only had an amount, with the loan that's listed by itself and the line that pays it", () => {
+    const fed = listing({ name: "Civic", accountKind: "vehicle", value: 20_000 });
+    const before: Past = { type: "thing", accountId: "a", kind: "vehicle", name: "Civic", boughtOn: "", price: 0, worthNow: null, sold: null, loan: null };
+    const owed = { isLine: false, principal: 0, down: null, annualRate: 5, months: null, payment: null, perYear: 12 as const, events: [{ kind: "owed" as const, on: "2026-06-30", amount: 9_000 }] };
+    const around = { ...fresh, listing: fed, before, plan: { itemId: "line" },
+      itsLoan: { listing: listing({ accountId: "l" }), before: { type: "loan" as const, accountId: "l", name: "Van loan", startedOn: "", loan: owed } } };
+    expect(readEntry({ ref: "p1", loanRef: "p2", on: "2024-01-10", price: 34_000, loan: { down: 10_000, months: 48 } }, around).past).toMatchObject({
+      accountId: "a", boughtOn: "2024-01-10", loanAccountId: "l", plan: { itemId: "line" }, loan: { principal: 24_000, annualRate: 5, events: [{ kind: "owed", amount: 9_000 }] },
+    });
+    expect(() => readEntry({ ref: "p1", on: "2024-01-10" }, { ...fresh, listing: fed, before })).toThrow("what it cost");
   });
 });
 

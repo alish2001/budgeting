@@ -12,6 +12,8 @@ export interface PastBooks {
   read(ref: PastRef): Promise<Past | null>;
   save(past: Past): Promise<void>;
   remove(ref: PastRef): Promise<void>;
+  /** Makes one of two entries that are the same thing. */
+  join(two: { from: PastRef; into: PastRef }): Promise<void>;
   /** Has the page show what came of it. */
   follow(): Promise<void>;
 }
@@ -43,8 +45,6 @@ function kindOf({ accountKind, assetKind }: PastListing): Kind {
   return kind === "property" ? "home" : kind === "vehicle" ? "car" : "thing";
 }
 
-/** A source gives only an amount for it, so there's nothing to attach a past to. */
-const isOnlyAmount = (listing: PastListing) => listing.assetKind === "currency" && !LOAN_KINDS.includes(listing.accountKind);
 /** An account whose shares and coins are in there as one amount. */
 const isWhole = ({ assetKind, accountKind }: PastListing) => assetKind === "currency" && (accountKind === "brokerage" || accountKind === "retirement");
 const isShares = (kind: Kind) => kind === "stock" || kind === "coin";
@@ -62,7 +62,7 @@ export function describeListing(listing: PastListing): string {
     openedOn && `since ${openedOn}`,
     closedOn && `over ${closedOn}`,
     isFed && "fed by a bank or Lunch Money",
-    isOnlyAmount(listing) ? "only an amount, its past can't be told" : hasPast ? "past known" : "past not known",
+    isWhole(listing) ? "only an amount, its past can't be told" : hasPast ? "past known" : "past not known",
   ].filter(Boolean).join(", ");
 }
 
@@ -152,6 +152,9 @@ interface Around {
   before: Past | null;
   others: PastListing[];
   today: string;
+  /** The loan it was bought with, when that's listed by itself, and what's known about it. */
+  itsLoan?: { listing: PastListing; before: Past | null };
+  plan?: PastThing["plan"];
 }
 
 /** What came of a loan, to compare with a statement. */
@@ -176,15 +179,16 @@ function describeLoan({ loan, isWorkedOut }: ReturnType<typeof readLoan>, starte
 }
 
 /** Turns an entry into what gets saved, on top of what's known already. Throws what's missing, in words. */
-export function readEntry(entry: Entry, { listing, before, others, today }: Around): Ready {
+export function readEntry(entry: Entry, around: Around): Ready {
+  const { listing, before, others, today } = around;
   const what = listing ? kindOf(listing) : entry.what;
   if (!what) throw new PastProblem(`${entry.name ?? entry.ticker ?? "One of them"} needs what it is: home, car, thing, loan, line of credit, stock or coin.`);
-  if (listing && (isOnlyAmount(listing) || !before)) {
+  if (listing && (isWhole(listing) || !before)) {
     throw new PastProblem(`${listing.name} comes in as only an amount, so its past can’t be added. Adding it again would count it twice. Tell the person.`);
   }
   const ready = isShares(what) ? readShares(entry, what, { listing, before, others, today })
-    : what === "loan" || what === "line of credit" ? readBorrowing(entry, what, { listing, before, others, today })
-    : readThing(entry, what, { listing, before, others, today });
+    : what === "loan" || what === "line of credit" ? readBorrowing(entry, what, around)
+    : readThing(entry, what, around);
   if (listing) return { ...ready, lines: ready.lines.map((line, index) => (index === 0 ? `Adds to ${line}` : line)) };
   // Names differ between a report and a bank, so the person gets to see what it could be
   const borrows = ready.past.type === "thing" && ready.past.loan !== null;
@@ -196,7 +200,7 @@ export function readEntry(entry: Entry, { listing, before, others, today }: Arou
   return { ...ready, lines: [`New: ${ready.lines[0]}`, ...(alike.length > 0 ? [`${isCounted}: ${alike.slice(0, 5).map(nameOf).join(", ")}`] : [])] };
 }
 
-function readBorrowing(entry: Entry, what: Kind, { listing, before, today }: Around): Ready {
+function readBorrowing(entry: Entry, what: Kind, { listing, before, today, plan }: Around): Ready {
   const known = before?.type === "loan" ? before : null;
   const name = entry.name ?? known?.name;
   if (!name) throw new PastProblem("A loan needs a name, such as Car loan.");
@@ -206,10 +210,10 @@ function readBorrowing(entry: Entry, what: Kind, { listing, before, today }: Aro
   const compoundsPerYear = listing?.accountKind === "mortgage" ? 2 : 12;
   const read = readLoan(entry.loan ?? {}, known?.loan ?? null, { name, isLine: what === "line of credit", startedOn, compoundsPerYear });
   const { text, facts } = describeLoan(read, startedOn, compoundsPerYear, today);
-  return { name, past: { type: "loan", accountId: known?.accountId, name, startedOn, loan: read.loan }, lines: [`${name}: ${text}`], facts };
+  return { name, past: { type: "loan", accountId: known?.accountId, name, startedOn, loan: read.loan, ...(plan && { plan }) }, lines: [`${name}: ${text}`], facts };
 }
 
-function readThing(entry: Entry, what: Kind, { before, today }: Around): Ready {
+function readThing(entry: Entry, what: Kind, { before, today, itsLoan, plan }: Around): Ready {
   const known = before?.type === "thing" ? before : null;
   const kind = known?.kind ?? THINGS[what]!;
   const name = entry.name ?? known?.name;
@@ -220,14 +224,16 @@ function readThing(entry: Entry, what: Kind, { before, today }: Around): Ready {
   if (price === undefined) throw ask(name, "what it cost (price)");
   const sold = entry.sold ?? known?.sold ?? null;
   const compoundsPerYear = kind === "property" ? 2 : 12;
-  const read = entry.loan || known?.loan
-    ? readLoan(entry.loan ?? {}, known?.loan ?? null, { name: `The loan for ${name}`, isLine: false, price, startedOn: boughtOn, compoundsPerYear })
+  const loanBefore = itsLoan ? (itsLoan.before?.type === "loan" ? itsLoan.before.loan : null) : known?.loan ?? null;
+  const read = entry.loan || loanBefore
+    ? readLoan(entry.loan ?? {}, loanBefore, { name: `The loan for ${name}`, isLine: false, price, startedOn: boughtOn, compoundsPerYear })
     : null;
   const story = read && describeLoan(read, boughtOn, compoundsPerYear, today);
   return {
     name,
-    past: { type: "thing", accountId: known?.accountId, kind, name, boughtOn, price, worthNow: sold ? null : entry.worthNow ?? known?.worthNow ?? null, sold, loan: read?.loan ?? null },
-    lines: [[`${name}: bought ${sayDay(boughtOn)} for ${formatMoney(price)}`, sold && `sold ${sayDay(sold.on)} for ${formatMoney(sold.price)}`, story && `loan of ${story.text}`].filter(Boolean).join(", ")],
+    past: { type: "thing", accountId: known?.accountId, kind, name, boughtOn, price, worthNow: sold ? null : entry.worthNow ?? known?.worthNow ?? null, sold, loan: read?.loan ?? null,
+      ...(itsLoan && { loanAccountId: itsLoan.listing.accountId }), ...(read && plan && { plan }) },
+    lines: [[`${name}: bought ${sayDay(boughtOn)} for ${formatMoney(price)}`, sold && `sold ${sayDay(sold.on)} for ${formatMoney(sold.price)}`, story && `${itsLoan ? `with ${itsLoan.listing.name},` : "loan of"} ${story.text}`].filter(Boolean).join(", ")],
     facts: story ? { loan: story.facts } : {},
   };
 }
