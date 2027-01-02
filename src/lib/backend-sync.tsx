@@ -32,12 +32,10 @@ import { applyDelta } from "@/lib/purchase-delta";
 import { EMPTY_SPENDING, type Transaction } from "@/lib/spending";
 import { NO_TAGS } from "@/lib/spending-tags";
 import { setSaver, setSyncStatus as setStatus, useSyncStatus } from "@/lib/sync-status";
-import { retryDelay } from "@/lib/save-retry";
+import { retryDelay, saveDelay } from "@/lib/save-retry";
 import { markTourSeen } from "@/lib/tour-storage";
 import { cn } from "@/lib/utils";
 import type { BudgetPlan } from "@/types/budget";
-
-const SAVE_AFTER_MS = 900;
 
 const SAVE_TRIES = 12;
 const SAVE_WAIT_MS = 200;
@@ -78,6 +76,8 @@ export function BackendSync() {
   const revision = useRef(0);
   const isBusy = useRef(false);
   const attempts = useRef(0);
+  /** When the last saves started, to slow down if they never end. */
+  const saves = useRef<number[]>([]);
   const [failure, setFailure] = useState<{ at: number | null; status?: number } | null>(null);
   const fail = useCallback((response?: Response) => {
     const delay = retryDelay(attempts.current++, response);
@@ -230,6 +230,7 @@ export function BackendSync() {
       agree(revision.current, now);
       return "saved";
     }
+    saves.current = [...saves.current.slice(-199), Date.now()];
     try {
       const seen = agreed.current.plan ? seenIn(agreed.current.plan) : undefined;
       let first = true;
@@ -375,7 +376,7 @@ export function BackendSync() {
   // Also runs when a save ends, for whatever changed while it was on its way.
   useEffect(() => {
     if (status !== "saving" && status !== "saved") return;
-    const timer = window.setTimeout(() => void push(), SAVE_AFTER_MS);
+    const timer = window.setTimeout(() => void push(), saveDelay(saves.current));
     return () => window.clearTimeout(timer);
   }, [plan, savedBudgets, spending, owed, status, push]);
 
