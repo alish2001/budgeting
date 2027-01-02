@@ -25,6 +25,7 @@ import {
 } from "@/lib/account-import";
 import { ASSET_KINDS, getUnlisted } from "@/lib/assets";
 import { localToday } from "@/lib/bank-csv";
+import { useBanksSync } from "@/lib/banks-sync";
 import { useBudget } from "@/lib/budget-context";
 import { guessRate } from "@/lib/debt-rates";
 import { useDesignLanguage } from "@/lib/design-language-context";
@@ -476,6 +477,7 @@ function AccountsStep({
   replacesUnlisted,
   onReplacesUnlistedChange,
 }: AccountsStepProps) {
+  const hasBanks = useBanksSync().state?.banks.some(({ isWaiting }) => !isWaiting) ?? false;
   const unlisted = getUnlisted(base);
   const picked = accounts.filter(({ id }) => chosen.has(id));
   const owned = picked.filter(({ side }) => side === "own");
@@ -566,6 +568,7 @@ function AccountsStep({
             Open a debt to set how it’s repaid.
           </li>
         )}
+        {hasBanks && <li>Untick accounts that a connected bank keeps up to date already, or they count twice. To have both, match them afterwards in Settings, under Accounts next to the bank.</li>}
         {data.unpriced.length > 0 && <li>No price for some of {data.unpriced.join(", ")}, so that’s left out.</li>}
       </ul>
     </>

@@ -24,8 +24,11 @@ services:
       BETTER_AUTH_URL: http://localhost:3000
       # Fine on one computer. Anywhere else: openssl rand -base64 32
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-only-for-this-computer-Zk3vQ9tLw2Xr7Bn5}
-      # Encrypts the Lunch Money keys people save. Changing it means pasting them again.
+      # Encrypts saved Lunch Money keys and bank connections. Changing it means adding them again.
       KEYS_SECRET: ${KEYS_SECRET:-b25seS1mb3ItdGhpcy1jb21wdXRlci0zMi1ieXRlcyE=}
+      # To connect Plaid's made-up banks: its client ID and Sandbox secret, from an .env file here
+      PLAID_CLIENT_ID: ${PLAID_CLIENT_ID:-}
+      PLAID_SECRET: ${PLAID_SECRET:-}
     ports: ["127.0.0.1:3000:3000"]
 volumes:
   money:

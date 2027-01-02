@@ -43,7 +43,7 @@ export async function storeBatch(db: Db, spaceId: string, assets: Map<string, st
     [spaceId, batch.source, batch.login ?? ""],
   );
   const { accounts, removed } = await linkAccounts(db, spaceId, connection.id, batch);
-  const categories = await findCategories(db, spaceId, batch.transactions.flatMap(({ category }) => (category ? [category] : [])));
+  const categories = await findCategories(db, spaceId, batch.hasOwnCategories ? [] : batch.transactions.flatMap(({ category }) => (category ? [category] : [])));
   const merchants = await findMerchants(db, spaceId, batch.transactions.map(({ label }) => label));
 
   // Two readings of one day in one batch: the later one stands.
@@ -65,7 +65,7 @@ export async function storeBatch(db: Db, spaceId: string, assets: Map<string, st
     account_id: accounts.get(row.account), asset_id: assets.get(assetKey(row.asset)),
     on_date: row.on, units: row.units, base_units: row.baseUnits ?? null, kind: row.kind, label: row.label, unit_price: row.unitPrice ?? null,
     merchant_id: merchants.get(merchantKey(row.label)) ?? null,
-    category_id: row.category ? (categories.get(row.category.join("\n")) ?? null) : null,
+    category_id: row.category && !batch.hasOwnCategories ? (categories.get(row.category.join("\n")) ?? null) : null,
     source_category: row.category?.join(" › ") ?? null, note: row.note ?? null, event_id: row.link ? toUuid(row.link, spaceId) : null,
   }));
   const [{ links, resorted, ...counts }] = await db.query<{ links: { external_id: string; transaction_id: string; is_new: boolean }[]; resorted: string[]; added: number; updated: number; duplicates: number }>(`
@@ -107,6 +107,8 @@ export async function storeBatch(db: Db, spaceId: string, assets: Map<string, st
       -- The source may correct what happened. Until it says something new, what the person
       -- changed here stands, and so does how they sorted it until it's put elsewhere there.
       select i.*, t.id, e.now_event_id, (i.source_category is distinct from t.source_category
+               -- The first this source says about one that was here already. How the person sorted it stands.
+               and not (nullif(r.payload, 'null') is null and t.source_category is not null and coalesce(t.sorted_by, 'source') <> 'source')
                and (t.source_category is not null or (t.plan_item_id is null and t.category_id is null)))
                -- Grouped there with the other side of the same move.
                or (i.event_id is not null and t.event_id is distinct from i.event_id) as is_resorted
@@ -115,7 +117,7 @@ export async function storeBatch(db: Db, spaceId: string, assets: Map<string, st
       join transactions t on t.space_id = $2 and t.id = r.transaction_id
       -- A group taken apart there comes apart here. A link that was made here stays.
       cross join lateral (select case when i.event_id is null and r.payload->>'group_parent_id' is null then t.event_id else i.event_id end as now_event_id) e
-      where (nullif(i.payload, 'null') is null or nullif(r.payload, 'null') is null or i.payload <> r.payload)
+      where (nullif(i.payload, 'null') is null or nullif(r.payload, 'null') is null or i.payload - 'parts' <> r.payload - 'parts')
         and (t.on_date, t.units, t.base_units, t.label, t.account_id, t.asset_id, t.source_category, coalesce(t.note, ''), t.event_id)
           is distinct from (i.on_date, i.units, i.base_units, i.label, i.account_id, i.asset_id, i.source_category, coalesce(i.note, t.note, ''), e.now_event_id)
     ),
@@ -160,19 +162,24 @@ async function removeMissing(db: Db, connectionId: string, present: string[], { 
        and external_id not in (select jsonb_array_elements_text($4::jsonb))
        and transaction_id not in (select id from transactions where on_date not between $2 and $3)`,
     [connectionId, since, until, JSON.stringify(present)]);
-  if (missing.length === 0) return 0;
+  await forgetTransactions(db, connectionId, missing);
+  return missing.length;
+}
+
+/** Takes out what a source no longer has. Another source may still have it. */
+export async function forgetTransactions(db: Db, connectionId: string, missing: { external_id: string; transaction_id: string }[]): Promise<void> {
+  if (missing.length === 0) return;
   // The record goes too: one that points at nothing would mean the person removed it.
   await db.query("delete from source_records where connection_id = $1 and kind = 'transaction' and external_id = any($2::text[])",
     [connectionId, missing.map(({ external_id }) => external_id)]);
   await db.query(
     `delete from transactions t where t.id = any($1::uuid[]) and not exists (select 1 from source_records r where r.transaction_id = t.id)`,
     [missing.map(({ transaction_id }) => transaction_id)]);
-  return missing.length;
 }
 
 /** Keeps what a source said, and what it became when that is given. */
 export function saveRecords(
-  db: Db, spaceId: string, connectionId: string, kind: "account" | "transaction" | "category",
+  db: Db, spaceId: string, connectionId: string, kind: "account" | "transaction" | "category" | "covered",
   rows: { external_id: string; payload?: unknown; account_id?: string | null; transaction_id?: string | null }[],
 ): Promise<unknown> {
   return insertRows(db, "source_records",

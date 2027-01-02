@@ -66,6 +66,7 @@ export type DashboardDialog =
   | "asset"
   | "bank"
   | "lunch-money"
+  | "banks"
   | "sign-out"
   | "start-over";
 

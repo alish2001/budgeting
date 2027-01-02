@@ -114,7 +114,8 @@ export function toAppId({ source, kind, externalId }: RecordName): string | null
   return found ? `${found[0]}:${externalId.slice(found[1].prefix.length)}` : null;
 }
 
-function kindOf(type: string, about: string): AccountKind {
+/** From the words a source uses for an account, such as "credit" and "RRSP savings". */
+export function kindOf(type: string, about: string): AccountKind {
   if (type === "credit") return /line of credit|\bs?loc\b|heloc/i.test(about) ? "line_of_credit" : "credit_card";
   if (type === "mortgage" || (OWED.has(type) && /mortgage/i.test(about))) return "mortgage";
   if (OWED.has(type)) return "loan";
@@ -251,6 +252,7 @@ export function readLunchMoneyData(data: LunchMoneyData, today: string): ImportB
   const known = new Set(accounts.map(({ id }) => id));
   const transactions: ImportBatch["transactions"] = [];
   const { list, moves } = unfoldTransfers(data.transactions, ({ category_id }) => categories.get(category_id)?.kind === "transfer");
+  const members = Map.groupBy(data.transactions.filter(({ group_parent_id }) => typeof group_parent_id === "number"), (raw) => raw.group_parent_id);
   for (const raw of list) {
     const amount = Number(raw.amount);
     if (!Number.isFinite(amount) || !text(raw.date)) continue;
@@ -262,6 +264,13 @@ export function readLunchMoneyData(data: LunchMoneyData, today: string): ImportB
     const own = categories.get(raw.category_id);
     const category = move && own?.kind !== "transfer" ? categories.get(move.category_id) : own;
     const spentIn = (text(raw.currency) || base).toUpperCase();
+    const isPart = typeof raw.split_parent_id === "number";
+    // Kept with the group, as a bank still lists them one by one.
+    const parts = raw.is_group_parent === true ? (members.get(raw.id) ?? []).map((part) => ({
+      id: String(part.id), account: accountIn(part), date: text(part.date).slice(0, 10), label: text(part.payee) || text(part.original_name),
+      amount: typeof part.to_base === "number" ? part.to_base : Number(part.amount),
+    })) : undefined;
+    const replaces = [...(isPart ? [String(raw.split_parent_id)] : []), ...(parts ?? []).map(({ id }) => id)];
     const inBase = typeof raw.to_base === "number" ? -raw.to_base || 0 : undefined;
     // Something bought abroad leaves the account in the account's own currency.
     const isConverted = inBase !== undefined && currencies.get(linked) === base.toUpperCase() && spentIn !== base.toUpperCase();
@@ -279,7 +288,8 @@ export function readLunchMoneyData(data: LunchMoneyData, today: string): ImportB
       label: text(raw.payee) || text(raw.original_name) || "No name",
       ...(category?.path.length ? { category: category.path } : {}),
       ...(text(raw.notes) ? { note: text(raw.notes) } : {}),
-      raw,
+      ...(isPart && { isPart }), ...(replaces.length > 0 && { replaces }),
+      raw: parts ? { ...raw, parts } : raw,
     });
   }
   if (transactions.some(({ account }) => account === NO_ACCOUNT)) {

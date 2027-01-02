@@ -56,6 +56,8 @@ docker compose up --build        # Postgres, login and the app on http://localho
 Sign in as `demo@example.com` with `oversight-demo` to look around ten made-up years. To use another Postgres, build with
 `NEXT_PUBLIC_BACKEND=on`, and set `DATABASE_URL`, `BETTER_AUTH_URL` and `BETTER_AUTH_SECRET` when it runs. On Neon, set `NEON_AUTH_BASE_URL` instead of the last two to use its hosted login.
 
+Set `PLAID_CLIENT_ID` and `PLAID_SECRET` as well as `KEYS_SECRET` to let people connect a bank. Without `PLAID_ENV=production` the banks are made up. Limits are in AGENTS.md.
+
 Set `KEYS_SECRET` (`openssl rand -base64 32`) to let people save a Lunch Money key and stay in sync. It encrypts those keys, so keep it out of the database and give each environment its own. Without it, Oversight only offers a one-time import. On Vercel, tick **Production** only: previews make their own, and can’t open keys saved on the live site.
 
 Set `COINMARKETCAP_API_KEY` (a free key from <https://coinmarketcap.com/api/>) for daily coin prices in Rewind and US share prices by ticker. Without it, a coin is only worth what Lunch Money says on the day of a sync.

@@ -48,6 +48,10 @@ jobs:
       # Only ever encrypts made-up keys, for a made-up Lunch Money
       KEYS_SECRET: b25seS1mb3ItdGhpcy1jb21wdXRlci0zMi1ieXRlcyE=
       LUNCH_MONEY_API: http://localhost:4010
+      # A made-up Plaid with a made-up bank
+      PLAID_API: http://localhost:4011
+      PLAID_CLIENT_ID: made-up
+      PLAID_SECRET: made-up
       # An assistant without AI: fixed answers, no key and no bill
       ASSISTANT_MODEL: stand-in
       TEST_ACCOUNTS: "1"
@@ -62,6 +66,7 @@ jobs:
       - run: bunx playwright install --with-deps chromium
       - run: |
           bun src/backend/__tests__/fake-lunch-money.ts &
+          bun src/backend/__tests__/fake-plaid.ts &
           bunx playwright test accounts
 
   browser:

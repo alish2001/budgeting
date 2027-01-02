@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { DetailDialogsProvider, type DetailDialogs } from "@/components/dashboard/detail-dialogs";
 import { FutureView } from "@/components/dashboard/future-view";
 import { LabView } from "@/components/dashboard/lab-view";
+import { BanksNotice } from "@/components/dashboard/banks-notice";
 import { LunchMoneyNotice } from "@/components/dashboard/lunch-money-notice";
 import { MobileNav } from "@/components/dashboard/mobile-nav";
 import { PlayYear } from "@/components/dashboard/play-year";
@@ -110,6 +111,7 @@ export function Dashboard() {
       openDebt: open("debt"),
       openAsset: open("asset"),
       openBank: () => open("bank")(),
+      openBanks: open("banks"),
       openLunchMoney: () => open("lunch-money")(),
     };
   }, []);
@@ -282,6 +284,7 @@ export function Dashboard() {
       />
       {HAS_BACKEND && owner && <AssistantGate key={owner.id} />}
       {HAS_BACKEND && <LunchMoneyNotice onOpen={detailDialogs.openLunchMoney} />}
+      {HAS_BACKEND && <BanksNotice onOpen={detailDialogs.openBanks} />}
       <Toaster onDownloadBackup={downloadBackup} />
     </div>
     </DetailDialogsProvider>

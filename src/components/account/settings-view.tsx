@@ -8,6 +8,7 @@ import { Loader2 } from "lucide-react";
 import { Avatar } from "@/components/account/avatar";
 import { PeopleSection } from "@/components/assistant/people-section";
 import { TextField } from "@/components/dashboard/form-fields";
+import { BanksSection } from "@/components/dashboard/banks-section";
 import { LunchMoneyConnection } from "@/components/dashboard/lunch-money-connection";
 import { Reveal } from "@/components/dashboard/reveal";
 import { Segmented } from "@/components/dashboard/segmented";
@@ -41,6 +42,7 @@ export function SettingsView({ onOpen, onDownloadBackup, onSignOut }: SettingsVi
 
       <div className="mt-10 divide-y divide-border border-y border-border sm:mt-14">
         {person && status !== "signed-out" && <Password />}
+        {person && status !== "signed-out" && <BanksSection />}
         {connection?.isSaved ? (
           <section aria-label="Lunch Money" className="grid gap-3 py-5">
             <h3 className="font-medium">Lunch Money</h3>

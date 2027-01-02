@@ -56,11 +56,20 @@ export interface ImportBatch {
     /** From the broadest to the narrowest. */
     category?: string[];
     note?: string;
+    /** One part of a purchase that was split, so no bank statement has it as a line. */
+    isPart?: boolean;
+    /** The source's ids of what this stands in for: what it was split from, or what was grouped in it. */
+    replaces?: string[];
     /** What the source said, untouched. */
     raw?: unknown;
   }[];
   /** Set when `transactions` is all there is between two days: any other from there is gone. */
   complete?: { since: string; until: string };
+  /**
+   * The categories are the source's own list, the same for everyone. They help to sort
+   * purchases into the plan, and never become categories in it.
+   */
+  hasOwnCategories?: boolean;
   /** What a unit was worth in the person's own currency today, for what no market here covers. */
   quotes?: { asset: AssetRef; value: number }[];
 }

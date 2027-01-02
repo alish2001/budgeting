@@ -3,13 +3,14 @@ import { assetKey, type ImportBatch } from "@/backend/imports/batch";
 import {
   isClosed, LUNCH_MONEY, NO_ACCOUNT, readCategories, readLunchMoneyData, type LunchMoneyData,
 } from "@/backend/imports/lunch-money";
-import { findBatchAssets, saveRecords, storeBatch, type ImportCounts, type Stored } from "@/backend/imports/write";
+import { coverLines, findElsewhere, findWholeAgain, uncoverLines } from "@/backend/imports/same";
+import { findBatchAssets, forgetTransactions, saveRecords, storeBatch, type ImportCounts, type Stored } from "@/backend/imports/write";
 import { loadState, readIds, saveState } from "@/backend/plan-store";
 import { refreshEstimates } from "@/backend/prices/estimates";
 import { followCategories } from "@/lib/follow-categories";
 import { accountLabel } from "@/lib/lunch-money";
 import { pairTransfers, type Side } from "@/lib/transfers";
-import { CATEGORY_SEPARATOR, categoryKey, chooseImportedTarget, findTwins, getTransferAccount, isTransferTarget, merchantKey, NOT_SPENDING } from "@/lib/spending";
+import { CATEGORY_SEPARATOR, categoryKey, chooseImportedTarget, getTransferAccount, isTransferTarget, merchantKey, NOT_SPENDING } from "@/lib/spending";
 
 type Json = Record<string, unknown>;
 
@@ -48,8 +49,12 @@ export async function syncLunchMoney(database: Database, userId: string, data: L
       : batch.accounts;
 
     await followCategoryChanges(db, spaceId, connection.id, data.categories, today);
-    await linkTwins(db, spaceId, connection.id, transactions);
+    await forgetReplaced(db, connection.id, batch);
+    const whole = await findWholeAgain(db, connection.id, transactions.map(({ id }) => id));
+    await linkTwins(db, spaceId, connection.id, transactions.filter(({ id }) => !whole.has(id)));
     const stored = await storeBatch(db, spaceId, assets, { ...batch, accounts, transactions });
+    await uncoverLines(db, connection.id, [...whole]);
+    if (await coverLines(db, spaceId, connection.id)) await moveOn(db);
     await emptyOtherHoldings(db, spaceId, connection.id, assets, batch, today);
     await sortIntoPlan(db, spaceId, batch, stored);
     await linkSides(db);
@@ -90,7 +95,7 @@ async function saveQuotes(database: Database, assets: Map<string, string>, { quo
 }
 
 /** Tells every open copy of the app that what it read is out of date. */
-const moveOn = (db: Db) => db.query("update plans set revision = revision + 1 where is_current");
+export const moveOn = (db: Db) => db.query("update plans set revision = revision + 1 where is_current");
 
 const DEBTS = new Set(["credit_card", "line_of_credit", "loan", "mortgage"]);
 const isDebt = (kind: string) => DEBTS.has(kind);
@@ -193,25 +198,24 @@ async function followCategoryChanges(db: Db, spaceId: string, connectionId: stri
   await saveState(db, spaceId, { currentPlan: next.plan, spending: next.log }, { revision: state.revision, today });
 }
 
+/** One that was split or grouped since goes at once, however long ago it was. Its parts or its group are here instead. */
+async function forgetReplaced(db: Db, connectionId: string, { transactions }: ImportBatch) {
+  const ids = transactions.flatMap(({ replaces = [] }) => replaces);
+  if (ids.length === 0) return;
+  const gone = await db.query<{ external_id: string; transaction_id: string }>(
+    `select external_id, transaction_id from source_records
+     where connection_id = $1 and kind = 'transaction' and transaction_id is not null and external_id = any($2::text[])`, [connectionId, ids]);
+  await forgetTransactions(db, connectionId, gone);
+  if (gone.length > 0) await moveOn(db);
+}
+
 /** A purchase that was typed in or came from a bank file is the same one, not a second. */
 async function linkTwins(db: Db, spaceId: string, connectionId: string, transactions: ImportBatch["transactions"]) {
   const known = new Set((await db.query<{ external_id: string }>(
     "select external_id from source_records where connection_id = $1 and kind = 'transaction' and external_id = any($2::text[])", [connectionId, transactions.map(row => row.id)])).map(({ external_id }) => external_id));
-  const fresh = transactions.filter(({ id }) => !known.has(id));
-  if (fresh.length === 0) return;
-  const others = await db.query<{ id: string; date: string; label: string; amount: number }>(
-    `select t.id, t.on_date as date, t.label, -coalesce(t.base_units, t.units)::float8 as amount
-     from transactions t join assets a on a.id = t.asset_id
-     where a.kind = 'currency' and t.kind not in ('trade', 'opening')
-       and not exists (select 1 from source_records r where r.connection_id = $1 and r.transaction_id = t.id)`, [connectionId]);
-  if (others.length === 0) return;
-  const rows = fresh.map((row) => ({ id: row.id, date: row.on, label: row.label, amount: -(row.baseUnits ?? row.units) || 0 }));
-  const twins = findTwins(rows, others);
-  await saveRecords(db, spaceId, connectionId, "transaction",
-    rows.flatMap((row) => {
-      const twin = twins.get(row);
-      return twin ? [{ external_id: row.id, transaction_id: twin.id }] : [];
-    }));
+  // Nobody was asked which account is which. Only one that a bank feeds too says where its purchases are.
+  const twins = await findElsewhere(db, connectionId, transactions.filter(({ id }) => !known.has(id)), ({ isShared }) => isShared);
+  await saveRecords(db, spaceId, connectionId, "transaction", twins.map(({ row, other }) => ({ external_id: row.id, transaction_id: other.id })));
 }
 
 /**
@@ -237,7 +241,7 @@ async function emptyOtherHoldings(db: Db, spaceId: string, connectionId: string,
 }
 
 /** Puts new purchases where the app would have: by shop, then by their category. */
-async function sortIntoPlan(db: Db, spaceId: string, batch: ImportBatch, { connectionId, unsorted }: Stored) {
+export async function sortIntoPlan(db: Db, spaceId: string, batch: ImportBatch, { connectionId, unsorted }: Stored) {
   if (unsorted.length === 0) return;
   const state = await loadState(db, spaceId, false);
   if (!state) return;
@@ -279,7 +283,7 @@ async function sortIntoPlan(db: Db, spaceId: string, batch: ImportBatch, { conne
 }
 
 /** Makes both sides of a move one event, for whatever hasn't been looked at yet. */
-async function linkSides(db: Db) {
+export async function linkSides(db: Db) {
   const [fresh] = await db.query("select 1 from transactions where not is_paired limit 1");
   if (!fresh) return;
   const sides = await db.query<Side>(
