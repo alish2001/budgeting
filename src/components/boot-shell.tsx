@@ -1,3 +1,5 @@
+import { REWIND_EDGES, RewindLoading } from "@/components/rewind/rewind-loading";
+import { HAS_BACKEND } from "@/lib/has-backend";
 import { cn } from "@/lib/utils";
 
 /**
@@ -13,7 +15,7 @@ export function BootShell() {
         Loading…
       </p>
       <div aria-hidden="true">
-        <div data-boot-in="plan empty future lab bare" className="border-b border-transparent pt-[env(safe-area-inset-top)]">
+        <div data-boot-in="plan empty future lab bare rewind" className="border-b border-transparent pt-[env(safe-area-inset-top)]">
           <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:px-6 md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
             <div className="flex flex-1 items-center">
               {/* The logo draws itself in here */}
@@ -95,6 +97,11 @@ export function BootShell() {
             <Figure className="w-[4.4em] text-[clamp(1.75rem,8vw,4.5rem)]" />
             <Figure className="w-[3.6em] text-[clamp(3.25rem,16vw,9rem)] sm:-mt-4" />
           </div>
+          {HAS_BACKEND && (
+            <div data-boot-in="rewind" className={REWIND_EDGES}>
+              <RewindLoading />
+            </div>
+          )}
           <div data-boot-in="shared-lab">
             <Block className="h-5 w-48" />
             <Figure className="mt-3 w-[2.6em] text-[clamp(3rem,13vw,6.5rem)]" />

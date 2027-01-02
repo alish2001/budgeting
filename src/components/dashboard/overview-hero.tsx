@@ -1,7 +1,6 @@
 "use client";
 
 import { useId, useMemo, useState } from "react";
-import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { History, Plus } from "lucide-react";
 import type { WorthPoint } from "@/backend/queries";
@@ -14,6 +13,7 @@ import { localToday } from "@/lib/bank-csv";
 import { addDays, formatDay } from "@/lib/days";
 import { HAS_BACKEND } from "@/lib/has-backend";
 import type { DaySpan, MonthSummary } from "@/lib/spending";
+import { setDashboardView } from "@/lib/url-state";
 import { cn, formatWholeMoney } from "@/lib/utils";
 
 type Subject = "spent" | "worth";
@@ -113,8 +113,8 @@ export function OverviewHero({ span, when, summary, hasPurchases, now, history }
           </Figure>
         </div>
         {HAS_BACKEND && (hasWorth || history) && (
-          <Button asChild variant="outline" size="sm" className="order-3 rounded-full pointer-coarse:h-11 pointer-coarse:px-5 sm:order-none sm:ml-auto">
-            <Link href="/rewind"><History /> Rewind</Link>
+          <Button variant="outline" size="sm" onClick={() => setDashboardView("rewind")} className="order-3 rounded-full pointer-coarse:h-11 pointer-coarse:px-5 sm:order-none sm:ml-auto">
+            <History /> Rewind
           </Button>
         )}
       </div>

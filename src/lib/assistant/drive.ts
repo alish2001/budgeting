@@ -2,7 +2,8 @@ import type { AssetKind, BudgetLineItem, BudgetPlan, IncomeItem, StockGrant, Ves
 import { calculate } from "@/lib/assistant/calculate";
 import { readPart, sumBank, type AttachedFile } from "@/lib/assistant/files";
 import { describeListing, readEntry, toDetails, type PastBooks } from "@/lib/assistant/past";
-import { flyTo, playInLab, pointAt, setBoard, showAhead, showInExplore } from "@/lib/assistant/stage";
+import { describeDay } from "@/lib/assistant/rewound";
+import { flyTo, playInLab, pointAt, readRewound, rewindTo, setBoard, showAhead, showInExplore } from "@/lib/assistant/stage";
 import { BooksProblem, type Books, type Change as PurchaseChange } from "@/lib/assistant/books";
 import { createLocalBooks } from "@/lib/assistant/local-books";
 import { describePlan, describeScreen, Refs, toBookQuery, toBriefMoves, withRefs, type Answer } from "@/lib/assistant/look";
@@ -13,6 +14,7 @@ import type { BudgetContextType } from "@/lib/budget-context";
 import { createId, getCategoryPath, getSubtreeCategoryIds, hasPlanData, isSavingsCategory } from "@/lib/budget-plan";
 import { getOwnAccounts } from "@/lib/transfers";
 import { describeRange, getScope, isInRange, rangeBetween, readRange } from "@/lib/date-range";
+import { formatDay } from "@/lib/days";
 import { setCollapsed } from "@/lib/collapsed-sections";
 import { getInterestPlusExtra, suggestDebtCategory } from "@/lib/debt";
 import {
@@ -104,6 +106,7 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count.toLoca
 const nameSome = (names: string[], many: string) => (names.length === 1 ? names[0] : `${names.length} ${many}`);
 const rowOf = (id: string) => `[data-row-id="${id}"]`;
 const NET_WORTH = '[data-figure="Net worth"]';
+const REWIND_DAY = "[data-rewind-day]";
 const sectionOf = (id: string) => `#category-${id}`;
 
 /** A category can only go inside one that's there. */
@@ -120,7 +123,7 @@ function parentsFirst(categories: NewCategory[]): NewCategory[] {
 }
 
 const VIEW_NAMES: Record<DashboardView, string> = {
-  overview: "Overview", plan: "Plan", flow: "Flow", future: "Future", lab: "Lab", settings: "Settings",
+  overview: "Overview", plan: "Plan", flow: "Flow", future: "Future", lab: "Lab", settings: "Settings", rewind: "Rewind",
 };
 
 export function createDriver(host: Host) {
@@ -927,7 +930,22 @@ export function createDriver(host: Host) {
     return { did: `Looked through ${plural(total, "purchase")}`, answers: ready satisfies Answer[], ...(moves && { transfers: toBriefMoves(moves, refs) }) };
   }
 
-  async function show({ page, range: code, list, side, kind = [], look }: ToolInput<"show">): Promise<ToolResult> {
+  async function rewind(day?: string, since?: string): Promise<ToolResult> {
+    if (!host.past) throw new Problem("Only an account remembers the past. The person has to sign in first.");
+    const today = localToday();
+    const ahead = [day, since].find((one) => one && one > today);
+    if (ahead) throw new Problem(`${ahead} hasn’t come yet. Rewind is for the past, look_ahead for what’s coming.`);
+    if (since && since >= (day ?? today)) throw new Problem("since has to be before day.");
+    await visit(goTo("rewind"));
+    const found = await rewindTo(day);
+    if (!found) throw new Problem("Rewind couldn’t be read just now. Try again in a moment.");
+    if (found.past.days.length === 0) throw new Problem("There’s nothing to look back on yet. Rewind fills up from Lunch Money, or from what happened before: change_past.");
+    await flyTo(REWIND_DAY);
+    return { did: `${day ? "Went to" : "Opened Rewind at"} ${formatDay(found.past.days[found.step])}`, ...describeDay(found.past, found.step, { asked: day, since }) };
+  }
+
+  async function show({ page, range: code, list, side, kind = [], look, day, since }: ToolInput<"show">): Promise<ToolResult> {
+    if (page === "rewind") return rewind(day, since);
     const asked = code === undefined ? null : readRange(code);
     if (code !== undefined && !asked) throw new Problem(`${code} isn’t a range. Use one like 2026-11, 2026, 3m, 2026-10-05..2026-11-20 or all.`);
     if (page === "overview") {
@@ -1032,10 +1050,12 @@ export function createDriver(host: Host) {
     for (const listing of going) await attempt(listing.name, () => past.remove(listing), { removed: true });
     await past.follow();
     if (saved.length > 0) {
-      await visit(goTo("overview"));
-      await flyTo(NET_WORTH);
+      // Rewind reads itself again when it's open
+      const isThere = host.page() === "rewind";
+      if (!isThere) await visit(goTo("overview"));
+      await flyTo(isThere ? REWIND_DAY : NET_WORTH);
       // Its line comes with choosing it
-      if (typeof document !== "undefined") host.apply(() => document.querySelector<HTMLElement>(NET_WORTH)?.click());
+      if (!isThere && typeof document !== "undefined") host.apply(() => document.querySelector<HTMLElement>(NET_WORTH)?.click());
     }
     return {
       did: saved.length === 0 ? "That didn’t work" : `${ready.length === 0 ? "Removed" : "Saved"} ${nameSome(saved.map(({ name }) => String(name)), "things")} ${ready.length === 0 ? "from" : "to"} Rewind`,
@@ -1114,7 +1134,8 @@ export function createDriver(host: Host) {
     },
     /** With books elsewhere, whoever keeps those says what's in them. */
     describeScreen: () => {
-      const page = VIEW_NAMES[host.page()];
+      const at = host.page() === "rewind" ? readRewound() : null;
+      const page = VIEW_NAMES[host.page()] + (at ? `, at ${at.day} with a net worth of ${Math.round(at.total)}` : "");
       return host.books ? describePlan(plan(), refs, page, localToday()) : describeScreen(plan(), log(), refs, page, localToday());
     },
   };

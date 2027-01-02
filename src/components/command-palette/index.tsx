@@ -272,7 +272,8 @@ export function CommandPalette({ onOpen, onStartTour }: CommandPaletteProps) {
           break;
         case "rewind":
           closePalette();
-          router.push("/rewind");
+          if (HAS_BACKEND) setDashboardView("rewind");
+          else router.push("/rewind");
           break;
         case "settings":
           closePalette();

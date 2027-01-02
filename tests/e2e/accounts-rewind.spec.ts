@@ -34,6 +34,6 @@ test("there is something to see while the server wakes up, and Overview always l
 
   await page.goto("/?view=overview");
   await expect(page.getByRole("radio", { name: /^Spent/ })).toBeChecked();
-  await page.getByRole("link", { name: "Rewind" }).click();
+  await page.getByRole("button", { name: "Rewind" }).click();
   await expect(page.getByRole("button", { name: "Replay" })).toBeVisible();
 });

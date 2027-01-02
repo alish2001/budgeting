@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useReducedMotion } from "framer-motion";
 import { Pause, Play, Plus } from "lucide-react";
@@ -13,12 +13,16 @@ import { LookInside } from "@/components/rewind/look-inside";
 import type { PageSource } from "@/components/rewind/page-database";
 import { PastDialog } from "@/components/rewind/past-dialog";
 import { RewindLoading } from "@/components/rewind/rewind-loading";
-import { holdingsAt, toPoints } from "@/components/rewind/series";
+import { holdingsAt, stepOf, toPoints } from "@/components/rewind/series";
 import { GROUPS, WorthChart } from "@/components/rewind/worth-chart";
 import { Button } from "@/components/ui/button";
+import { noteRewound, useStage, type RewoundPast } from "@/lib/assistant/stage";
 import { formatWholeMoney } from "@/lib/utils";
+import { useWorthVersion } from "@/lib/worth-history";
 
 const PLAY_MS = 9000;
+/** Going to a day that was asked for. */
+const GLIDE_MS = 700;
 
 const monthOf = (day: string) =>
   new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
@@ -31,7 +35,7 @@ interface RewindProps {
 
 /** Net worth as something to move through: pick a day, and see what you had and where. */
 export function Rewind({ source, today, isSample }: RewindProps) {
-  const [past, setPast] = useState<Awaited<ReturnType<MoneySource["rewind"]>> | null>(null);
+  const [past, setPast] = useState<RewoundPast | null>(null);
   const [index, setIndex] = useState(0);
   const [angle, setAngle] = useState<Angle>("asset");
   const [isPlaying, setIsPlaying] = useState(false);
@@ -49,10 +53,12 @@ export function Rewind({ source, today, isSample }: RewindProps) {
   }, [source]);
 
   useEffect(() => {
-    const start = window.setTimeout(() => load().then(({ days }) => setIndex(Math.max(0, days.length - 1)))
-      .catch(() => setProblem("The database didn’t answer. Reload to try again.")), 0);
+    const start = window.setTimeout(() => source.rewind().then((found) => {
+      setPast(found);
+      setIndex(Math.max(0, found.days.length - 1));
+    }).catch(() => setProblem("The database didn’t answer. Reload to try again.")), 0);
     return () => window.clearTimeout(start);
-  }, [load]);
+  }, [source]);
 
   // The chart keeps up with the finger; the list follows when there's time.
   const listed = useDeferredValue(index);
@@ -98,9 +104,45 @@ export function Rewind({ source, today, isSample }: RewindProps) {
   const reload = async () => {
     const day = points[index]?.on ?? today;
     const { days } = await load();
-    const at = days.findIndex((on) => on >= day);
-    setIndex(at === -1 ? Math.max(0, days.length - 1) : at);
+    setIndex(stepOf(days, day));
   };
+  const reloadLatest = useEffectEvent(() => void reload().catch(() => undefined));
+  const version = useWorthVersion();
+  const shownVersion = useRef(version);
+  useEffect(() => {
+    if (shownVersion.current === version) return;
+    shownVersion.current = version;
+    reloadLatest();
+  }, [version]);
+
+  // The assistant knows which day is on the screen, and can ask for another
+  useEffect(() => noteRewound(point ? { day: point.on, total: point.total } : null), [point]);
+  useEffect(() => () => noteRewound(null), []);
+  const wanted = useStage("rewind");
+  const goTo = useEffectEvent((day: string | undefined, onShown: (past: RewoundPast, step: number) => void) => {
+    if (!past) return;
+    const from = index;
+    const to = day ? stepOf(past.days, day) : index;
+    const lasts = reducesMotion || from === to ? 0 : GLIDE_MS;
+    let frame = 0;
+    let began: number | null = null;
+    const move = (time: number) => {
+      began ??= time;
+      const share = lasts === 0 ? 1 : Math.min(1, (time - began) / lasts);
+      setIsPlaying(false);
+      setIndex(Math.round(from + (1 - (1 - share) ** 3) * (to - from)));
+      if (share < 1) frame = requestAnimationFrame(move);
+      else onShown(past, to);
+    };
+    frame = requestAnimationFrame(move);
+    return () => cancelAnimationFrame(frame);
+  });
+  const isLoaded = past !== null;
+  useEffect(() => {
+    if (!wanted) return;
+    if (problem) return wanted.onShown(null, 0);
+    if (isLoaded) return goTo(wanted.day, wanted.onShown);
+  }, [wanted, isLoaded, problem]);
   const save = async (changed: Past) => {
     await source.savePast(changed);
     await reload();
@@ -131,7 +173,7 @@ export function Rewind({ source, today, isSample }: RewindProps) {
   if (!point) {
     return (
       <div className="mx-auto flex min-h-[70svh] max-w-md flex-col items-center justify-center gap-4 px-5 text-center">
-        <h1 className="font-serif text-3xl">Nothing to look back on yet</h1>
+        <h2 className="font-serif text-3xl">Nothing to look back on yet</h2>
         <p className="text-muted-foreground">Add something you bought or borrowed, or connect Lunch Money in <Link href="/?view=settings" className="underline underline-offset-4 hover:text-foreground">Settings</Link> to bring in your accounts.</p>
         <Button size="lg" onClick={() => openForm()}>Add to the past</Button>
         {dialog}
@@ -140,13 +182,13 @@ export function Rewind({ source, today, isSample }: RewindProps) {
   }
 
   return (
-    <main className="pb-24">
+    <div>
       <section aria-label="Net worth over time">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-end justify-between gap-x-6 gap-y-3 px-5 pb-4 pt-6 sm:px-8 sm:pt-10 [@media(max-height:500px)]:pb-2 [@media(max-height:500px)]:pt-0">
-          <div className="min-w-0">
-            <h1 className="text-sm text-muted-foreground">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-end justify-between gap-x-6 gap-y-3 px-4 pb-4 pt-6 sm:px-6 sm:pt-10 [@media(max-height:500px)]:pb-2 [@media(max-height:500px)]:pt-0">
+          <div data-rewind-day className="min-w-0">
+            <h2 className="text-sm text-muted-foreground">
               Net worth, {point ? (isToday ? "today" : monthOf(point.on)) : "loading"}
-            </h1>
+            </h2>
             <p className="mt-1 font-serif text-[clamp(2.5rem,9vw,5.5rem)] [@media(max-height:500px)]:text-[2.75rem] leading-none tracking-tight tabular-nums">
               {point ? formatWholeMoney(point.total) : "\u00a0"}
             </p>
@@ -166,8 +208,10 @@ export function Rewind({ source, today, isSample }: RewindProps) {
             </Button>
           </div>
         </div>
-        <WorthChart points={points} moments={moments} index={index} onIndex={setIndex} onGrab={() => setIsPlaying(false)} />
-        <ul aria-label="What the colors mean" className="mx-auto flex max-w-5xl flex-wrap gap-x-5 gap-y-1 px-5 pt-4 text-xs text-muted-foreground sm:px-8">
+        <div className="mx-auto max-w-6xl sm:px-6">
+          <WorthChart points={points} moments={moments} index={index} onIndex={setIndex} onGrab={() => setIsPlaying(false)} />
+        </div>
+        <ul aria-label="What the colors mean" className="mx-auto flex max-w-6xl flex-wrap gap-x-5 gap-y-1 px-4 pt-4 text-xs text-muted-foreground sm:px-6">
           {GROUPS.filter(({ id }) => points.some(({ groups }) => groups[id])).map(({ id, label, color }) => (
             <li key={id} className="flex items-center gap-2">
               <span aria-hidden className="size-2 rounded-full" style={{ background: color }} />
@@ -177,7 +221,7 @@ export function Rewind({ source, today, isSample }: RewindProps) {
           ))}
         </ul>
         {gaps.length > 0 && (
-          <ul aria-label="What isn’t counted" className="mx-auto max-w-5xl space-y-1 px-5 pt-3 text-xs text-muted-foreground sm:px-8">
+          <ul aria-label="What isn’t counted" className="mx-auto max-w-6xl space-y-1 px-4 pt-3 text-xs text-muted-foreground sm:px-6">
             {gaps.map(({ asset, pricedFrom }) => (
               <li key={asset}>
                 {pricedFrom ? `${asset} isn’t counted before ${monthOf(pricedFrom)}: there’s no earlier price for it` : `${asset} isn’t counted: there’s no price for it`}
@@ -187,11 +231,11 @@ export function Rewind({ source, today, isSample }: RewindProps) {
         )}
       </section>
 
-      <div className="mx-auto max-w-5xl space-y-14 px-5 pt-12 sm:px-8">
+      <div className="mx-auto max-w-6xl space-y-14 px-4 pt-12 sm:px-6">
         <section aria-labelledby="held">
           <div className="flex flex-wrap items-end justify-between gap-4 pb-3">
             <div>
-              <h2 id="held" className="font-serif text-2xl">{isToday ? "What you have" : `What you had in ${point ? monthOf(point.on) : ""}`}</h2>
+              <h3 id="held" className="font-serif text-2xl">{isToday ? "What you have" : `What you had in ${point ? monthOf(point.on) : ""}`}</h3>
               <p className="mt-1 min-h-5 text-sm text-muted-foreground">
                 {workedOut > 0 && `${workedOut}% of this was worked out from what things cost and loan terms`}
               </p>
@@ -218,6 +262,6 @@ export function Rewind({ source, today, isSample }: RewindProps) {
         )}
       </div>
       {dialog}
-    </main>
+    </div>
   );
 }
