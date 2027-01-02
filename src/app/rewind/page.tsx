@@ -7,6 +7,7 @@ import { MotionConfig } from "framer-motion";
 import { createRemoteSource } from "@/backend/money-source";
 import { openPageDatabase, type PageSource } from "@/components/rewind/page-database";
 import { Rewind } from "@/components/rewind/rewind";
+import { RewindLoading } from "@/components/rewind/rewind-loading";
 import { getToken } from "@/lib/api";
 import { HAS_BACKEND } from "@/lib/has-backend";
 import { localToday } from "@/lib/bank-csv";
@@ -37,6 +38,7 @@ function InPage({ today }: { today: string }) {
 function SignedIn({ today }: { today: string }) {
   const source = useMemo(() => createRemoteSource(), []);
   const router = useRouter();
+  // Checking can take seconds when the server was asleep, so the page shows its outline meanwhile
   const [isIn, setIsIn] = useState(false);
 
   useEffect(() => {
@@ -47,7 +49,7 @@ function SignedIn({ today }: { today: string }) {
     );
   }, [router]);
 
-  return isIn ? <Rewind source={source} today={today} isSample={false} /> : null;
+  return isIn ? <Rewind source={source} today={today} isSample={false} /> : <RewindLoading />;
 }
 
 const emptySubscribe = () => () => {};
@@ -61,7 +63,7 @@ export default function RewindPage() {
         <Link href="/" className="font-serif text-lg outline-none focus-visible:ring-2 focus-visible:ring-ring">Oversight</Link>
         <span className="text-sm text-muted-foreground">{HAS_BACKEND ? "Rewind" : "Rewind, with made-up money"}</span>
       </header>
-      {today && (HAS_BACKEND ? <SignedIn today={today} /> : <InPage today={today} />)}
+      {HAS_BACKEND ? (today ? <SignedIn today={today} /> : <RewindLoading />) : today && <InPage today={today} />}
     </MotionConfig>
   );
 }

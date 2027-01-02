@@ -1034,7 +1034,7 @@ export function createDriver(host: Host) {
     if (saved.length > 0) {
       await visit(goTo("overview"));
       await flyTo(NET_WORTH);
-      // Its line, and the way into Rewind, come with choosing it
+      // Its line comes with choosing it
       if (typeof document !== "undefined") host.apply(() => document.querySelector<HTMLElement>(NET_WORTH)?.click());
     }
     return {
